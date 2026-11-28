@@ -1,0 +1,22 @@
+# local gate 2026-11-29 (CET) on #112 branch claude/hexa-ntk-neuronale-operatoren-ly6bnl, working tree = 32ae2d3 + this README row + results logs
+# Linux container, Python 3.12.3, torch 2.6.0 (PyPI wheel 2.6.0+cu124 on the CPU), numpy 2.5.3, neuraloperator 2.0.0
+
+## full mutation probe (snapshot tree 9b195e9 = 32ae2d3 except the README mutation row)
+[MUTATION-PROBE] baseline green | 295/295 killed | PASS
+exit=0   # full log: results/2026-11-29_full-probe-q7.log
+
+## toolkit unit tests: python -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+Ran 1234 tests in 94.793s
+OK (skipped=3)   exit=0
+# 1236 test cases discovered (countTestCases, the README contract); the run reports 1234 because the two
+# TORCH_DISTRIBUTED_DEBUG=DETAIL classes TestCollectiveOrderCheck / TestCollectiveOrderCheckThreeRanks skip in
+# setUpClass and are reported as one skip each; CI runs them in its DETAIL step
+
+## doc contract: python -m unittest test_hex_timestep_contract.TestDocsContract
+Ran 17 tests -- OK   exit=0
+
+## provenance: python scripts/verify_sources.py
+[VERIFY-SOURCES] 53 Toolkit-Eintraege + 19 Spec-Eintraege + 16 Script-Eintraege | Dateiliste: git (88 Dateien) | PASS
+
+## lint: ruff check .  (ruff 0.17.3)
+All checks passed!
