@@ -1025,3 +1025,4 @@
 | CA6243595270A5D2 | 2026-11-27 19:00 | spec | Amendment 2026-11-27: build_gino marks its model as never data-parallel (owner decision): GINO_ADAPTER_PHASE1_v2.md |
 | E2645758D00CCA56 | 2026-11-27 19:30 | src/toolkit | discrimination run DK-20261127T181922: a missing build_gino mark now fails the assertion (getattr default) instead of an AttributeError: test_gino_training_hex_v3.py |
 | B144D3DD9C930F5A | 2026-11-27 19:30 | src/toolkit | discrimination run DK-20261127T181922: the negative control (unmarked model, non-module) fails as an assertion when refused, not as an error: test_ddp_hex_v3.py |
+| 697C3843CAE10C26 | 2026-11-29 00:30 | scripts | owner Q7 = (a): 6 mutants for the never-data-parallel refusal (mark search, three runner sites, build_gino mark, GinoRunnerModule class attribute), each KILLED by its named test (measured) -> 295: mutation_probe.py |

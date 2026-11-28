@@ -869,6 +869,27 @@ MUTANTS = (
            expect=("test_inputs_are_checked",)),
     Mutant(GT, '            "weight_decay": float(self.weight_decay).hex(),\n', "", GR,
            expect=("test_digest_binds_every_setting",)),
+    # Owner Q7 = (a), never data-parallel (spec/GINO_TRAINING_PHASE1_v1.md 8a v1.4, DDP_RUNNER v1.7):
+    # one guard off per mutant; measured 2026-11-29, each KILLED by its named test.
+    Mutant("ddp_hex_v3.py", "        if reason is _UNSET:\n            continue\n",
+           "        if True:\n            continue\n", "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+           expect=("test_refuse_data_parallel_reads_the_mark_on_any_submodule",)),
+    Mutant(RU, '                refuse_data_parallel(model, what="HexTrainingRunner with a '
+               'DistributedDataParallel model")\n',
+           "", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_runner_refuses_gino_inside_ddp_in_a_gloo_group",)),
+    Mutant(RU, '            refuse_data_parallel(model, what="HexTrainingRunner(config.distributed=True)")\n',
+           "            pass\n", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_distributed_runner_refuses_gino_without_a_process_group",)),
+    Mutant(RU, '        refuse_data_parallel(self.model, what="HexTrainingRunner(config.distributed=True)")\n',
+           "", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_runner_refuses_gino_inside_ddp_in_a_gloo_group",)),
+    Mutant("gino_adapter_hex_v3.py", "    setattr(model, DATA_PARALLEL_REFUSAL_ATTR, GINO_DATA_PARALLEL_REFUSAL)\n", "",
+           "test_gino_training_hex_v3.TestRealBackend",
+           expect=("test_every_built_gino_refuses_data_parallel",)),
+    Mutant(GT, "    hexantk_data_parallel_refusal = GINO_DATA_PARALLEL_REFUSAL\n", "",
+           "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_the_module_class_carries_the_refusal",)),
 )
 
 
