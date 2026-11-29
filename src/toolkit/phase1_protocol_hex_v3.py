@@ -944,6 +944,45 @@ def _raises_leakage(fn: Callable[[], Any]) -> Tuple[bool, str]:
     return False, "accepted without LeakageError"
 
 
+def _factored_relative_distance(a: Tuple[np.ndarray, np.ndarray], b: Tuple[np.ndarray, np.ndarray]) -> float:
+    """``||A - B||_F / ||B||_F`` for ``A = La @ Ra`` and ``B = Lb @ Rb`` without forming an (M, M) matrix.
+
+    ``A - B = [La, -Lb] @ [Ra; Rb]``. With thin QR ``[La, -Lb] = Q1 S1`` and ``[Ra; Rb]^T = Q2 S2``,
+    ``||A - B||_F = ||S1 @ S2^T||_F`` (orthonormal columns preserve the Frobenius norm); likewise
+    ``||B||_F`` from the QR of ``Lb`` and ``Rb^T``. Memory O(M r), time O(M r^2) instead of the
+    3 M^2 float64 of the dense difference (6 GiB on torus_hex_lattice(128), Codex P2 on #114).
+    Householder QR is backward stable, so the rounding is of the order of the dense evaluation's;
+    the Gram form ``||A||^2 + ||B||^2 - 2 tr(A^T B)`` is not used: it cancels catastrophically when
+    ``A ~ B``, which is the case this relation measures. A zero ``B`` gives NaN/inf, and the
+    relation's ``<=`` then fails closed, as the dense quotient did.
+    """
+    la, ra = (np.asarray(f, dtype=np.float64) for f in a)
+    lb, rb = (np.asarray(f, dtype=np.float64) for f in b)
+    s1 = np.linalg.qr(np.hstack([la, -lb]), mode="r")
+    s2 = np.linalg.qr(np.vstack([ra, rb]).T, mode="r")
+    t1 = np.linalg.qr(lb, mode="r")
+    t2 = np.linalg.qr(rb.T, mode="r")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return float(np.linalg.norm(s1 @ s2.T) / np.linalg.norm(t1 @ t2.T))
+
+
+def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set, attempts: int = 64) -> np.ndarray:
+    """Test inputs with every row but ``keep`` overwritten by fresh content disjoint from the training rows.
+
+    The probe's own perturbation must not violate its split precondition: ``2 x + 0.5`` can
+    reproduce a training row (e.g. train ``[2.5]``, test ``[1.0], [2.0]``), and the scored path
+    then rightly raises ``LeakageError`` (Codex P2 on #114). The shift is advanced until no
+    overwritten row hashes like a training row (canonical bytes, ``-0.0 -> 0.0``); deterministic.
+    """
+    for step in range(attempts):
+        others = x_test[::-1] * 2.0 + (0.5 + step)
+        others[keep] = x_test[keep]
+        hashes = _row_hashes(others)
+        if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):
+            return others
+    raise RuntimeError(f"no replacement inputs disjoint from the training rows after {attempts} shifts")
+
+
 def comparator_split_probe(
     config: HeatOperatorTaskConfig,
     lattice: HexLattice,
@@ -973,12 +1012,14 @@ def comparator_split_probe(
       equal (ids feed the guard only);
     - ``refit_bitwise``: a second fit on the same pairs gives the same operator bytes;
     - ``training_order``: the reversed training order gives the operator up to
-      ``order_tolerance`` (relative Frobenius norm; summation order differs in the SVDs);
+      ``order_tolerance`` (relative Frobenius norm; summation order differs in the SVDs),
+      computed from the factors, never from dense (M, M) operators;
     - ``targets_do_not_enter_the_prediction``: replacing the test targets by other finite
-      fields leaves ``operator_sha256`` and the predictions bitwise equal, while the reported
-      error changes (the targets are read by the metrics only);
+      fields leaves ``operator_sha256`` and the predictions bitwise equal, and the reported
+      error changes exactly when an independent evaluation of the same predictions says it
+      must (the targets are read by the metrics only; amendment 2026-11-29);
     - ``samples_are_independent``: reversing the test set and overwriting all other inputs
-      leaves the prediction of every sample bitwise equal (no cross-sample information);
+      (with content disjoint from the training rows) leaves the prediction of every sample bitwise equal (no cross-sample information);
     - ``point_is_bound``: the point's ``operator_sha256``, ``num_train``, ``train_ids_sha256``
       and ``role`` (``"learned_from_train_split"``) match the probe's own fit;
     - ``recovers_reference`` (only with ``reference``, an ``(M, M)`` matrix or factors
@@ -1046,9 +1087,8 @@ def comparator_split_probe(
     same = _factor_digest(fit(x_train, y_train, tr_ids)) == digest
     relations.append(SplitProbeRelation("refit_bitwise", same,
                                         "operator bytes equal" if same else "operator bytes differ"))
-    g = model.matrix()
-    g_rev = fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).matrix()
-    order_rel = float(np.linalg.norm(g_rev - g) / np.linalg.norm(g))
+    order_rel = _factored_relative_distance(fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),
+                                            model.factors())
     relations.append(SplitProbeRelation("training_order", order_rel <= tol,
                                         f"relative Frobenius distance {order_rel:.3e} (tolerance {tol:.1e})"))
 
@@ -1058,17 +1098,29 @@ def comparator_split_probe(
     swapped, swapped_predictions = run(x_test, other_truth, te_ids)
     same_operator = swapped.operator_sha256 == base.operator_sha256
     same_predictions = bool(np.array_equal(swapped_predictions, predictions))
-    error_moved = swapped.mean_rel_l2 != base.mean_rel_l2
+
+    def metric_of(preds: np.ndarray, truth: np.ndarray) -> float:
+        return float(_finite_stat(np.mean, np.asarray(evaluate_predictions(preds, truth, lattice)["rel_l2"],
+                                                       dtype=np.float64)))
+
+    # Control that the metric reads the targets it is given: the reported error moves exactly when an
+    # independent evaluation of the same predictions against the two target sets says it must.
+    # Not "the error moved" unconditionally: a target-independent prediction can leave it unchanged
+    # (inputs in the null space: predictions 0, rel. L2 = 1 for every nonzero target), and that is
+    # no separation failure (Codex P2 on #114). A path that ignores the targets it is given still fails.
+    must_move = metric_of(swapped_predictions, other_truth) != metric_of(predictions, y_test)
+    metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move
     relations.append(SplitProbeRelation(
-        "targets_do_not_enter_the_prediction", same_operator and same_predictions and error_moved,
+        "targets_do_not_enter_the_prediction", same_operator and same_predictions and metric_reads_targets,
         f"operator equal: {same_operator}, predictions equal: {same_predictions}, "
-        f"error moved: {error_moved} ({base.mean_rel_l2:.3e} -> {swapped.mean_rel_l2:.3e})"))
+        f"metric reads the given targets: {metric_reads_targets} "
+        f"({base.mean_rel_l2:.3e} -> {swapped.mean_rel_l2:.3e})"))
 
     reversed_pred = run(x_test[::-1], y_test[::-1], te_ids[::-1])[1][::-1]
     independent = bool(np.array_equal(reversed_pred, predictions))
+    train_rows = set(_row_hashes(x_train))
     for i in range(x_test.shape[0]):
-        others = x_test[::-1] * 2.0 + 0.5             # every other row overwritten (fresh content)
-        others[i] = x_test[i]
+        others = _replacement_inputs(x_test, i, train_rows)
         independent = independent and bool(np.array_equal(run(others, y_test, te_ids)[1][i], predictions[i]))
     relations.append(SplitProbeRelation(
         "samples_are_independent", independent,

@@ -241,11 +241,26 @@ the predictions of its timed call through the internal
 | `row_leak_refused` | a training input under a fresh id raises `LeakageError` in the scored path |
 | `ids_do_not_enter_the_fit` | relabelled training ids give bitwise the same operator (ids feed the guard only) |
 | `refit_bitwise` | a second fit on the same pairs gives the same operator bytes |
-| `training_order` | the reversed training order gives the operator within `order_tolerance` (relative Frobenius; SVD summation order differs) |
-| `targets_do_not_enter_the_prediction` | other finite test targets leave `operator_sha256` and the timed predictions bitwise equal, while the reported error changes |
-| `samples_are_independent` | reversing the test set, and overwriting every other input, leaves each prediction bitwise equal |
+| `training_order` | the reversed training order gives the operator within `order_tolerance` (relative Frobenius; SVD summation order differs), computed from the factors `(L, R)`, never from two dense `(M, M)` operators |
+| `targets_do_not_enter_the_prediction` | other finite test targets leave `operator_sha256` and the timed predictions bitwise equal, and the reported error changes exactly when an independent evaluation of those predictions against the two target sets changes |
+| `samples_are_independent` | reversing the test set, and overwriting every other input with content disjoint from the training rows, leaves each prediction bitwise equal |
 | `point_is_bound` | the point's `operator_sha256`, `num_train`, `train_ids_sha256`, `kind` and `role` match the probe's own fit |
 | `recovers_reference` | only with `reference` (an `(M, M)` matrix or factors `(L, R)`): every learned prediction within `recovery_tolerance` (relative L2) of the reference's |
+
+**Amendment 2026-11-29 (Codex review of #114, three P2).** (1) `training_order`
+materialised two dense operators and their difference, at least 6 GiB on
+`torus_hex_lattice(128)`; it is now `||[La, -Lb] [Ra; Rb]||_F / ||Lb Rb||_F`
+through thin QR of the stacked factors (orthonormal columns keep the Frobenius
+norm), O(M r) memory, rounding of the order of the dense evaluation; the Gram
+form is not used because it cancels catastrophically when the two operators
+agree, the case the relation measures. (2) The overwrite `2 u + 0.5` could
+reproduce a training row, and the scored path then rightly raised
+`LeakageError`; the shift is advanced until no overwritten row hashes like a
+training row. (3) "The reported error changes" failed for target-independent
+predictions (inputs in the fitted map's null space predict 0, relative L2 is 1
+for every nonzero target); the error now has to move exactly when an
+independent evaluation says it must, so a path that scores against stale
+targets still turns the relation red.
 
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256

@@ -2182,6 +2182,52 @@ class TestComparatorSplitProbe(unittest.TestCase):
             with self.subTest(coupling=name), mock.patch.object(pp, "_linear_comparator_run", coupled):
                 self.assertEqual(self.probe().failed(), ("samples_are_independent",))
 
+    def test_replacement_inputs_never_reproduce_a_training_row(self):
+        """Codex P2 on #114 @0d3b432 (its example): 2 x + 0.5 turned test [1.0] into train [2.5]."""
+        lattice = triangle_hex_lattice(3)
+        self.assertEqual(lattice.num_nodes, 1)
+        result = pp.comparator_split_probe(self.config, lattice, np.array([[2.5]]), np.array([[2.5]]), [0],
+                                           np.array([[1.0], [2.0]]), np.array([[1.0], [2.0]]), [10, 11])
+        self.assertIn("samples_are_independent", [r.name for r in result.relations])
+        self.assertNotIn("samples_are_independent", result.failed())
+
+    def test_target_independent_predictions_are_no_separation_failure(self):
+        """Codex P2 on #114 (its example): test inputs in the fitted map's null space predict 0."""
+        lattice = triangle_hex_lattice(4)
+        self.assertEqual(lattice.num_nodes, 3)
+        e = np.eye(3)
+        result = pp.comparator_split_probe(self.config, lattice, e[:1], e[:1], [0],
+                                           np.stack([e[1], 2 * e[1]]), np.stack([e[1], 2 * e[1]]), [10, 11])
+        self.assertNotIn("targets_do_not_enter_the_prediction", result.failed())
+
+    def test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red(self):
+        from unittest import mock
+        original = pp._linear_comparator_run
+        first_truth = {}
+
+        def stale(config, u0, truth, lattice, **kwargs):
+            # Scores every call against the first targets of its shape (a cached, stale truth).
+            cached = first_truth.setdefault(np.shape(truth), np.array(truth, copy=True))
+            return original(config, u0, cached, lattice, **kwargs)
+
+        with mock.patch.object(pp, "_linear_comparator_run", stale):
+            self.assertIn("targets_do_not_enter_the_prediction", self.probe().failed())
+
+    def test_training_order_is_measured_without_the_dense_operator(self):
+        """Codex P2 on #114: two dense (M, M) operators were 6 GiB on torus_hex_lattice(128)."""
+        from unittest import mock
+        dense = self.probe().order_max_rel
+        with mock.patch.object(pp.PODRidgeBaseline, "matrix", side_effect=AssertionError("dense operator built")):
+            factored = self.probe()
+        self.assertTrue(factored.passed, factored.failed())
+        self.assertLess(abs(factored.order_max_rel - dense), 1e-15)
+        rng = np.random.default_rng(5)
+        left, right = rng.standard_normal((40, 4)), rng.standard_normal((4, 40))
+        moved = left * (1 + 1e-6 * rng.standard_normal(left.shape))
+        exact = np.linalg.norm(moved @ right - left @ right) / np.linalg.norm(left @ right)
+        self.assertLess(abs(pp._factored_relative_distance((moved, right), (left, right)) - exact), 1e-15)
+        self.assertFalse(pp._factored_relative_distance((left, right), (0 * left, right)) <= 1e-12)
+
     def test_order_and_recovery_tolerances_are_enforced(self):
         tight = self.probe(order_tolerance=1e-300)
         self.assertEqual(tight.failed(), () if tight.order_max_rel == 0.0 else ("training_order",))
