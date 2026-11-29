@@ -41,18 +41,28 @@ equal seeds the ranks start equal, yet the first backward fails: DDP's reducer
 hands the complex gradient bucket to gloo without the real view. So a torch
 bump that only adds ``init_sync`` would not make part A pass.
 
+Part F, "refusal" (added 2026-11-29): the owner decision of 2026-11-27 (section
+8a v1.4, GINO is never trained data-parallel). Two gloo ranks build part C's
+model, the DDP wrapper that constructs, and hand it to HexTrainingRunner with
+distributed=True, then the bare module: the runner must refuse both on every
+rank with DataParallelRefusedError (HEXANTK-DDP-REFUSED) before any step.
+Part C measures an option the decision did not adopt, so since then it lifts the
+refusal mark for its own run (``_refusal_lifted``: rank process only, measurement
+only, restored afterwards); without that it would only meet the refusal.
+
 Exit 0 only if part A fails as recorded on both ranks, part B is refused as
 recorded, part C ends on both ranks with bitwise equal weights and, with SGD,
 within 1e-6 of the single-process run, part D shows SGD within 1e-6 and Adam
-above 1e-6, part E fails in backward as recorded on both ranks, the backend is
-neuraloperator 2.0.0 and the source revision is bound (clean work tree,
-verified HEAD); otherwise 1.
+above 1e-6, part E fails in backward as recorded on both ranks, part F refuses
+on both ranks as decided, the backend is neuraloperator 2.0.0 and the source
+revision is bound (clean work tree, verified HEAD); otherwise 1.
 
     python scripts/oracles/gino_ddp_gloo_oracle.py --output results/<name>.json
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.metadata
 import json
 import logging
@@ -74,7 +84,7 @@ import torch.nn as nn  # noqa: E402
 from torch.nn.parallel import DistributedDataParallel as DDP  # noqa: E402
 from torch.utils.data import DataLoader, DistributedSampler  # noqa: E402
 
-from ddp_hex_v3 import ExactDistributedEvalSampler  # noqa: E402
+from ddp_hex_v3 import DATA_PARALLEL_REFUSAL_ATTR, DataParallelRefusedError, ExactDistributedEvalSampler  # noqa: E402
 from gino_adapter_hex_v3 import GinoPhase1Config  # noqa: E402
 from gino_training_hex_v3 import GinoRunnerModule, RelativeL2Loss, RunnerPairDataset  # noqa: E402
 from hex_fv_solver_hex_v3 import triangle_hex_lattice  # noqa: E402
@@ -156,6 +166,47 @@ def _exclude_and_average(module: nn.Module) -> DDP:
     return DDP(module)
 
 
+@contextlib.contextmanager
+def _refusal_lifted(module: nn.Module):
+    """Measurement only: ``module`` without the never-data-parallel mark while the block runs.
+
+    The owner decision of 2026-11-27 (section 8a v1.4) makes the runner refuse GINO
+    with distributed=True. Part C here and part E of gino_ddp_realview_oracle.py
+    measure options that decision did not adopt; they lift the mark from the
+    module's instances and classes for their own run, in the rank process only,
+    and put it back afterwards. Part F checks the refusal with the mark in place.
+    Nothing in the toolkit does this.
+    """
+    instances, classes = [], []
+    for sub in module.modules():
+        if DATA_PARALLEL_REFUSAL_ATTR in vars(sub):
+            instances.append((sub, vars(sub)[DATA_PARALLEL_REFUSAL_ATTR]))
+            delattr(sub, DATA_PARALLEL_REFUSAL_ATTR)
+        for klass in type(sub).__mro__:
+            if DATA_PARALLEL_REFUSAL_ATTR in vars(klass) and all(k is not klass for k, _ in classes):
+                classes.append((klass, vars(klass)[DATA_PARALLEL_REFUSAL_ATTR]))
+                delattr(klass, DATA_PARALLEL_REFUSAL_ATTR)
+    try:
+        yield
+    finally:
+        for klass, reason in classes:
+            setattr(klass, DATA_PARALLEL_REFUSAL_ATTR, reason)
+        for sub, reason in instances:
+            setattr(sub, DATA_PARALLEL_REFUSAL_ATTR, reason)
+
+
+def _refused(build) -> dict:
+    """Part F: ``build()`` must raise DataParallelRefusedError; anything else is recorded as not refused."""
+    try:
+        build()
+    except DataParallelRefusedError as exc:
+        return {"refused": True, "code_in_message": str(exc).startswith(DataParallelRefusedError.code),
+                "error": str(exc)[:300]}
+    except Exception as exc:  # recorded, judged by the parent
+        return {"refused": False, "error_type": type(exc).__name__, "error": str(exc)[:300]}
+    return {"refused": False, "error": "no error"}
+
+
 def _outcome(fn) -> dict:
     try:
         return {"ok": True, "value": fn()}
@@ -193,17 +244,32 @@ def _worker(rank: int, root: str, part: str, optimizer: str) -> None:
                       "broadcast_complex": _outcome(lambda: dist.broadcast(
                           torch.ones(2, dtype=torch.complex64), 0) and None),
                       "ddp_construction": _outcome(lambda: DDP(_module()) and None)}
+        elif part == "refusal":
+            train, val = _data()
+
+            def loaders() -> tuple:
+                return (DataLoader(train, batch_size=_PER_RANK,
+                                   sampler=DistributedSampler(train, _WORLD, rank, shuffle=False)),
+                        DataLoader(val, batch_size=_PER_RANK, sampler=ExactDistributedEvalSampler(val)))
+
+            wrapped = _exclude_and_average(_module())
+            result = {"ddp_wrapped": _refused(lambda: _runner(Path(root) / "out_ddp", wrapped, *loaders(), "sgd",
+                                                              distributed=True, rank=rank)),
+                      "bare_module": _refused(lambda: _runner(Path(root) / "out_bare", _module(), *loaders(),
+                                                              "sgd", distributed=True, rank=rank))}
         else:
             def run() -> list:
                 module = _module()
                 train, val = _data()
                 model = _exclude_and_average(module)
-                runner = _runner(Path(root) / "out", model,
-                                 DataLoader(train, batch_size=_PER_RANK,
-                                            sampler=DistributedSampler(train, _WORLD, rank, shuffle=False)),
-                                 DataLoader(val, batch_size=_PER_RANK, sampler=ExactDistributedEvalSampler(val)),
-                                 optimizer, distributed=True, rank=rank)
-                runner.run()
+                with _refusal_lifted(model):
+                    runner = _runner(Path(root) / "out", model,
+                                     DataLoader(train, batch_size=_PER_RANK,
+                                                sampler=DistributedSampler(train, _WORLD, rank, shuffle=False)),
+                                     DataLoader(val, batch_size=_PER_RANK,
+                                                sampler=ExactDistributedEvalSampler(val)),
+                                     optimizer, distributed=True, rank=rank)
+                    runner.run()
                 return _flat(module).tolist()
             result = {"run": _outcome(run)}
     finally:
@@ -321,6 +387,13 @@ def _init_sync_false_report() -> dict:
     return {"ranks": ranks, "as_recorded": as_recorded}
 
 
+def _refusal_report() -> dict:
+    ranks = _job("refusal")
+    as_decided = all(r[case]["refused"] and r[case]["code_in_message"]
+                     for r in ranks for case in ("ddp_wrapped", "bare_module"))
+    return {"ranks": ranks, "as_decided": as_decided}
+
+
 def build_report() -> dict:
     return {
         "source": _source_revision(),
@@ -337,6 +410,7 @@ def build_report() -> dict:
         "exclude_and_average": _exclude_and_average_report(),
         "rounding_control": _rounding_control_report(),
         "init_sync_false": _init_sync_false_report(),
+        "refusal": _refusal_report(),
     }
 
 
@@ -358,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         "exclude_and_average_holds": report["exclude_and_average"]["holds"],
         "rounding_control_holds": report["rounding_control"]["holds"],
         "init_sync_false_as_recorded": report["init_sync_false"]["as_recorded"],
+        "refusal_as_decided": report["refusal"]["as_decided"],
     }
     for name, passed in checks.items():
         print(f"[GINO-DDP] {name:34s} {'PASS' if passed else 'FAIL'}", file=sys.stderr)

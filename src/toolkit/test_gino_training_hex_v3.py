@@ -518,6 +518,22 @@ class TestBuildPhase1Runner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "val_data is empty"):
             build_phase1_runner(_recipe(), _CFG, _pairs(8, 1), RunnerPairDataset([], _NODES), output_dir=self.tmp)
 
+    def test_numpy_integer_settings_build_the_run_of_their_python_ints(self) -> None:
+        """Codex P2 on #112 (2026-11-29): a NumPy integer passed the recipe check and gave the digest
+        of the Python int, but RunnerConfig, DataLoader and torch.manual_seed refused it in the build."""
+        python_ints = _recipe(epochs=4, batch_size=4, seed=3, warmup_steps=1)
+        numpy_ints = _recipe(epochs=np.int64(4), batch_size=np.int32(4), seed=np.int64(3),
+                             warmup_steps=np.int16(1))
+        self.assertEqual(numpy_ints, python_ints)
+        self.assertEqual(numpy_ints.digest(), python_ints.digest())
+        for name in ("epochs", "batch_size", "seed", "warmup_steps"):
+            with self.subTest(name=name):
+                self.assertIs(type(getattr(numpy_ints, name)), int)
+        runner, _ = self._build(numpy_ints)
+        self.assertEqual((runner.config.num_epochs, runner.config.warmup_steps, runner.train_loader.batch_size),
+                         (4, 1, 4))
+        self.assertEqual(runner.run()["global_step"], 8)
+
     def test_checkpoints_load_with_weights_only(self) -> None:
         for use_ema in (False, True):
             with self.subTest(use_ema=use_ema), tempfile.TemporaryDirectory() as tmp:

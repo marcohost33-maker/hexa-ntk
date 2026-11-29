@@ -308,10 +308,12 @@ class Phase1TrainingRecipe:
     shuffle: bool = True
 
     def __post_init__(self) -> None:
-        _int_field(self.epochs, "epochs", 1)
-        _int_field(self.batch_size, "batch_size", 1)
-        _int_field(self.seed, "seed", 0)
-        _int_field(self.warmup_steps, "warmup_steps", 0)
+        # The checked value is stored, not only checked: a NumPy integer passes
+        # the check and gives the digest of the Python int, so the builder must
+        # get that Python int too (RunnerConfig, DataLoader and torch.manual_seed
+        # refuse np.int64; Codex P2 on #112, 2026-11-29).
+        for name, minimum in (("epochs", 1), ("batch_size", 1), ("seed", 0), ("warmup_steps", 0)):
+            object.__setattr__(self, name, _int_field(getattr(self, name), name, minimum))
         lr = _real_field(self.learning_rate, "learning_rate")
         if not (math.isfinite(lr) and lr > 0.0):
             raise ValueError("learning_rate must be finite and > 0")

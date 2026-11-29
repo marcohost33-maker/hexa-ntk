@@ -48,6 +48,12 @@ weights. Against one process (batch 4) the distance is recorded only: it is the
 batch-split rounding that part D of gino_ddp_gloo_oracle.py measured. Resume from
 such a checkpoint is not measured.
 
+Since the owner decision of 2026-11-27 (GINO is never trained data-parallel,
+spec/GINO_TRAINING_PHASE1_v1.md 8a v1.4) the runner refuses the marked module;
+part E measures the option that decision did not adopt, so it lifts the refusal
+mark for its own run (``gino_ddp_gloo_oracle._refusal_lifted``, rank process
+only, measurement only). gino_ddp_gloo_oracle.py part F checks the refusal.
+
 Exit 0 only if A fails as recorded, I1 and I2 hold, D holds, E "aliases saved"
 fails as recorded and E "views dropped" finishes on both ranks with equal
 weights, the backend is neuraloperator 2.0.0 and the source revision is bound
@@ -82,7 +88,9 @@ from torch.nn.parallel import DistributedDataParallel as DDP  # noqa: E402
 from torch.utils.data import DataLoader, DistributedSampler  # noqa: E402
 
 from ddp_hex_v3 import ExactDistributedEvalSampler  # noqa: E402
-from gino_ddp_gloo_oracle import _CONFIG, _EPOCHS, _LR, _PREMISE_ERROR, _data, _module, _runner  # noqa: E402
+from gino_ddp_gloo_oracle import (  # noqa: E402
+    _CONFIG, _EPOCHS, _LR, _PREMISE_ERROR, _data, _module, _refusal_lifted, _runner,
+)
 from gino_training_hex_v3 import RelativeL2Loss  # noqa: E402
 from hex_heat_tri_reference_oracle import _report_source_binding, _source_revision  # noqa: E402
 from runner_hex_v3 import HexTrainingRunner, RunnerConfig  # noqa: E402
@@ -177,9 +185,13 @@ def _worker(rank: int, root: str, part: str, optimizer: str) -> None:
                 wrapped = RealViews(module, drop_views_from_state=part == "runner_views_dropped")
                 train, val = _data()
                 model = DDP(wrapped)
-                runner = _runner_on(Path(root) / "out", model, wrapped.trainable(), _loader(train, rank),
-                                    _loader(val, rank, True), optimizer, distributed=True, rank=rank)
-                runner.run()
+                # Measurement only: option 4 was not adopted (owner decision 2026-11-27, GINO is never
+                # data-parallel); the runner refuses the marked module, so the mark is lifted for this run.
+                # gino_ddp_gloo_oracle.py part F checks the refusal itself.
+                with _refusal_lifted(model):
+                    runner = _runner_on(Path(root) / "out", model, wrapped.trainable(), _loader(train, rank),
+                                        _loader(val, rank, True), optimizer, distributed=True, rank=rank)
+                    runner.run()
                 return _flat(module).tolist()
             result = {"run": _outcome(run)}
     finally:

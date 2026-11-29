@@ -1,24 +1,28 @@
 # GINO_TRAINING_PHASE1_v1 — the pinned GINO through the training runner
 
-**Version:** 1.4 (2026-11-27; 1.0 of 2026-11-19, 1.1 added section 8a, 1.2 sharpened 8a: mechanism at
+**Version:** 1.5 (2026-11-29; 1.0 of 2026-11-19, 1.1 added section 8a, 1.2 sharpened 8a: mechanism at
 source level, rounding control, emulated `init_sync=False`; 1.3 added option 4 of 8a, real views inside
 DDP's reducer, measured, not adopted; 1.4 records the owner decision on question 7: GINO is never trained
-data-parallel, and the runner refuses it with a typed error, section 8a)
+data-parallel, and the runner refuses it with a typed error, section 8a; 1.5 after two Codex P2 findings
+on #112: the recipe stores its integer settings as Python ints, section 5, and both DDP oracles measure
+under the decision, part F of the gloo oracle checks the refusal, section 8a)
 **Status:** PROPOSED. Training code only. No model is fit, tuned or evaluated on T1 data
 under this contract; `spec/PREREGISTRATION_PHASE1_v1.md` (lines 14-15) forbids that until
 the owner approves it and allows "writing training code and running smoke tests on
 synthetic tensors". Every test here uses standard-normal tensors on lattice coordinates.
 **Implementation:** `src/toolkit/gino_training_hex_v3.py`.
 **Tests:** `src/toolkit/test_gino_training_hex_v3.py` (contract tests with a stand-in for
-the backend; `TestRealBackend` with neuraloperator 2.0.0); 22 mutants in
-`scripts/mutation_probe.py`.
+the backend; `TestRealBackend` with neuraloperator 2.0.0); 24 mutants of `gino_training_hex_v3.py` in
+`scripts/mutation_probe.py` (22 of 1.0, the class mark of 1.4, the stored recipe integers of 1.5).
 **Evidence:** `scripts/oracles/gino_runner_integration_oracle.py` runs the real backend
 through the runner without this module (the failures of section 1) and with it, and writes
 `results/2026-11-19_gino_runner_integration.json`, bound to the source revision.
 `scripts/oracles/gino_ddp_gloo_oracle.py` measures the module under DDP on gloo (section 8a) and
-writes `results/2026-11-23_gino_ddp_gloo.json` (parts A-C) and `results/2026-11-23_gino_ddp_gloo_r2.json`
-(parts A-E, current). `scripts/oracles/gino_ddp_realview_oracle.py` measures option 4 of 8a and
-writes `results/2026-11-27_gino_ddp_realview.json`.
+writes `results/2026-11-23_gino_ddp_gloo.json` (parts A-C), `results/2026-11-23_gino_ddp_gloo_r2.json`
+(parts A-E) and `results/2026-11-29_gino_ddp_gloo_r3.json` (parts A-F, current, under the owner
+decision). `scripts/oracles/gino_ddp_realview_oracle.py` measures option 4 of 8a and writes
+`results/2026-11-27_gino_ddp_realview.json` and `results/2026-11-29_gino_ddp_realview_r2.json` (current,
+under the owner decision).
 **Depends on:** `spec/GINO_ADAPTER_PHASE1_v2.md` (model, geometry, config digest),
 `spec/DDP_RUNNER_v1.md` and `spec/MID_EPOCH_RESUME_v1.md` (runner), `spec/HEAT_OPERATOR_TASK_v1.md`
 (metric `rel_l2`).
@@ -109,6 +113,13 @@ The recipe is a frozen dataclass with one digest (SHA-256 of its canonical JSON,
 | `use_ema`, `ema_decay` | False, 0.9999 | not named |
 | `warmup_steps` | 0 | not named |
 | `shuffle` | True (`drop_last` is always False) | not named |
+
+The integer settings (`epochs`, `batch_size`, `seed`, `warmup_steps`) accept any
+`numbers.Integral` except `bool` and are stored as Python `int` (since 1.5). Before, a NumPy
+integer passed the check and gave the digest of the Python int, but the build refused it
+(`RunnerConfig` for `epochs` and `warmup_steps`, `DataLoader` for `batch_size`,
+`torch.manual_seed` for `seed`), so one digest named a run that could not be built (Codex P2 on
+#112, 2026-11-29; `TestBuildPhase1Runner.test_numpy_integer_settings_build_the_run_of_their_python_ints`).
 
 `build_phase1_runner(recipe, gino_config, train_data, val_data, output_dir=...)`:
 
@@ -229,6 +240,15 @@ Implemented as a typed refusal instead of the backend's raw error:
   instead. The premise test above stays as it is: it pins the backend behaviour, not the refusal.
 - Limit: the mark is on the instance `build_gino` returns and on `GinoRunnerModule`. A GINO
   built directly from `neuralop.models.GINO` outside both is not recognised.
+
+Oracles under the decision (since 1.5, Codex P2 on #112): option 2 (part C of
+`scripts/oracles/gino_ddp_gloo_oracle.py`) and option 4 (part E of
+`scripts/oracles/gino_ddp_realview_oracle.py`) run the runner with `distributed=True` on a GINO, which
+it now refuses, so rerun as they were they only met the refusal and exited 1. They measure options the
+decision did not adopt, so they lift the mark for their own run (`_refusal_lifted` in the gloo oracle:
+rank process only, measurement only, restored afterwards). Part F of the gloo oracle checks the
+decision itself on two gloo ranks with the mark in place: the runner refuses both part C's DDP
+wrapper and the bare module with `DataParallelRefusedError` on every rank, before any step.
 
 Tests: `TestNeverDataParallel` (stand-in backend, no process group and an in-process gloo group of
 world size 1; negative controls: a non-GINO model takes the unchanged path, the single-process GINO

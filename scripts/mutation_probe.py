@@ -890,6 +890,13 @@ MUTANTS = (
     Mutant(GT, "    hexantk_data_parallel_refusal = GINO_DATA_PARALLEL_REFUSAL\n", "",
            "test_gino_training_hex_v3.TestNeverDataParallel",
            expect=("test_the_module_class_carries_the_refusal",)),
+    # Codex P2 on #112 (2026-11-29): the recipe checks its integer settings and stores them as
+    # Python ints; checked but not stored, a NumPy integer gives the Python int's digest and the
+    # build refuses it (spec/GINO_TRAINING_PHASE1_v1.md section 5, v1.5).
+    Mutant(GT, "            object.__setattr__(self, name, _int_field(getattr(self, name), name, minimum))\n",
+           "            _int_field(getattr(self, name), name, minimum)\n",
+           "test_gino_training_hex_v3.TestBuildPhase1Runner",
+           expect=("test_numpy_integer_settings_build_the_run_of_their_python_ints",)),
 )
 
 
