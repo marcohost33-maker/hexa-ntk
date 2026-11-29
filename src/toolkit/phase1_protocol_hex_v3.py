@@ -1019,7 +1019,8 @@ def comparator_split_probe(
       error changes exactly when an independent evaluation of the same predictions says it
       must (the targets are read by the metrics only; amendment 2026-11-29);
     - ``samples_are_independent``: reversing the test set and overwriting all other inputs
-      (with content disjoint from the training rows) leaves the prediction of every sample bitwise equal (no cross-sample information);
+      (with content disjoint from the training rows) leaves the prediction of every sample
+      bitwise equal (no cross-sample information);
     - ``point_is_bound``: the point's ``operator_sha256``, ``num_train``, ``train_ids_sha256``
       and ``role`` (``"learned_from_train_split"``) match the probe's own fit;
     - ``recovers_reference`` (only with ``reference``, an ``(M, M)`` matrix or factors
