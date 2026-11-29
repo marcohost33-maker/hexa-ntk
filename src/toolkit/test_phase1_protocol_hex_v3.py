@@ -2213,6 +2213,30 @@ class TestComparatorSplitProbe(unittest.TestCase):
         with mock.patch.object(pp, "_linear_comparator_run", stale):
             self.assertIn("targets_do_not_enter_the_prediction", self.probe().failed())
 
+    def test_substituted_targets_stay_inside_the_metrics_domain(self):
+        """Codex P2 on #114 (7e83ba2, its example): "+ 1.0" turned a target row of -1 into a zero target,
+        which the metrics refuse, so the probe of a valid split raised ValueError."""
+        result = pp.comparator_split_probe(self.config, triangle_hex_lattice(3), [[2.5]], [[2.5]], [0],
+                                           [[-1.0], [-2.0]], [[-1.0], [-2.0]], [10, 11])
+        self.assertTrue(result.passed, result.failed())
+
+    def test_antisymmetric_targets_still_get_other_targets(self):
+        """Where negation would give the targets back (y_j = -y_(n-1-j)), the rows are only reversed: the
+        swap stays visible to the metric, so a path that ignores the given targets is still caught."""
+        from unittest import mock
+        args = (self.config, triangle_hex_lattice(3), [[2.5]], [[2.5]], [0], [[1.0], [-1.0]], [[1.0], [-1.0]],
+                [10, 11])
+        self.assertTrue(pp.comparator_split_probe(*args).passed)
+        original = pp._linear_comparator_run
+        first_truth = {}
+
+        def stale(config, u0, truth, lattice, **kwargs):
+            cached = first_truth.setdefault(np.shape(truth), np.array(truth, copy=True))
+            return original(config, u0, cached, lattice, **kwargs)
+
+        with mock.patch.object(pp, "_linear_comparator_run", stale):
+            self.assertIn("targets_do_not_enter_the_prediction", pp.comparator_split_probe(*args).failed())
+
     def test_training_order_is_measured_without_the_dense_operator(self):
         """Codex P2 on #114: two dense (M, M) operators were 6 GiB on torus_hex_lattice(128)."""
         from unittest import mock

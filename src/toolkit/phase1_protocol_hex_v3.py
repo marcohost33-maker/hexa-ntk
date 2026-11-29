@@ -1094,8 +1094,14 @@ def comparator_split_probe(
                                         f"relative Frobenius distance {order_rel:.3e} (tolerance {tol:.1e})"))
 
     base, predictions = run(x_test, y_test, te_ids)
-    # Other finite targets: the rows reversed and shifted, so no row keeps its target.
-    other_truth = y_test[::-1] + 1.0
+    # Other finite targets inside the metrics' domain: the rows reversed and negated. Both are exact and
+    # keep every metric denominator of the given targets (nonzero row, L2, H1 seminorm and max norm), so
+    # the swapped run is defined wherever the base run is; the former "+ 1.0" made a row of -1 a zero
+    # target and the probe raised ValueError (Codex P2 on #114, 2026-11-29). The negation is dropped
+    # only where it gives the targets back (y_j = -y_(n-1-j) for every j); both at once need zero rows.
+    other_truth = -y_test[::-1]
+    if np.array_equal(other_truth, y_test):
+        other_truth = y_test[::-1].copy()
     swapped, swapped_predictions = run(x_test, other_truth, te_ids)
     same_operator = swapped.operator_sha256 == base.operator_sha256
     same_predictions = bool(np.array_equal(swapped_predictions, predictions))

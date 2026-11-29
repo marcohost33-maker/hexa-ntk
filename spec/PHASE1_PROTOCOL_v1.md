@@ -261,6 +261,17 @@ predictions (inputs in the fitted map's null space predict 0, relative L2 is 1
 for every nonzero target); the error now has to move exactly when an
 independent evaluation says it must, so a path that scores against stale
 targets still turns the relation red.
+(4) A second Codex P2 on `7e83ba2`: the substituted targets were
+`y[::-1] + 1.0`, so a target row of -1 became a zero target, which the
+metrics refuse, and the probe of a valid split raised `ValueError`. They are
+now `-y[::-1]`: reversal and negation are exact and keep every metric
+denominator of the given targets (nonzero row, L2, H1 seminorm, max norm), so
+the swapped run is defined wherever the base run is. Where negation gives the
+targets back (`y_j = -y_(n-1-j)` for every j) the rows are only reversed, so the
+swap stays visible to the metric; both at once would need zero rows, which the
+base run already refuses. Tests: `test_substituted_targets_stay_inside_the_metrics_domain`
+(Codex's example, red at `7e83ba2`) and `test_antisymmetric_targets_still_get_other_targets`
+(red without the reversal fallback: a stale-target path then passes).
 
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256
