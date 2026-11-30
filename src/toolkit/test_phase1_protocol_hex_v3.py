@@ -2241,7 +2241,7 @@ class TestComparatorSplitProbe(unittest.TestCase):
         """The probe of a valid split reports its relations; a raise is a test failure, not an error."""
         try:
             return pp.comparator_split_probe(*args)
-        except ValueError as exc:
+        except Exception as exc:  # noqa: BLE001 -- any raise of the probe on a valid split is the failure
             self.fail(f"the probe of a valid split raised {type(exc).__name__}: {exc}")
 
     def test_substituted_targets_keep_the_numerators_finite(self):
