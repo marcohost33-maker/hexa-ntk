@@ -7,8 +7,8 @@
 (`k = 1` "none", `k = 2` "linear"); der E1-Teil des Textbausteins unten steht in
 `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 4 (Zeilen 134-137 unveraendert gezaehlt), der
 Abweichungsvermerk in Abschnitt 8. Die Vorregistrierung bleibt **DRAFT — NOT binding** (Freigabe ist
-der Owner-Akt); der Survey-Rerun auf D5 vor dem ersten Fit steht aus; kein Fit auf T1-Daten. Abweichung
-von der Code-Folge unten: umgesetzt vor #91 (offen, Konflikt mit `main`), nicht danach. Erste Fassung 2026-11-05 (zweite Fassung nach Selbstpruefung), Status damals PROPOSED / NOT APPROVED · betrifft
+der Owner-Akt); der Survey-Rerun auf D5 vor dem ersten Fit steht aus; kein Fit auf T1-Daten. Gebaut vor #91,
+zusammengefuehrt nach #91 (main f221d26, 2026-12-01; §8 traegt beide Absaetze, zuerst #91, dann E1). Erste Fassung 2026-11-05 (zweite Fassung nach Selbstpruefung), Status damals PROPOSED / NOT APPROVED · betrifft
 `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitte 4-6 und 8 (DRAFT) sowie den Freigabekandidaten
 Draft-PR #91. Entscheider: Owner `[M]`.
 
