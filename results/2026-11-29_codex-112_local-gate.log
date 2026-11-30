@@ -1,0 +1,23 @@
+# local gate 2026-11-29 (CET) on #112 branch claude/hexa-ntk-neuronale-operatoren-ly6bnl, working tree = 1fb5233 + this README row + results logs
+# Linux container, Python 3.12.3, torch 2.6.0 (PyPI wheel 2.6.0+cu124 on the CPU), numpy 2.5.3, neuraloperator 2.0.0
+
+## Codex P2 findings on 7738647, each reproduced before the fix
+# 1. Phase1TrainingRecipe(epochs=np.int64(4)) etc.: digest equal to the Python int, build_phase1_runner refused it
+#    (epochs/warmup_steps: RunnerConfig ValueError; batch_size: DataLoader ValueError; seed: torch.manual_seed TypeError)
+# 2. gino_ddp_gloo_oracle part C on 2 gloo ranks: HEXANTK-DDP-REFUSED on both ranks, exclude_and_average_holds false
+## after the fix
+# new test test_numpy_integer_settings_build_the_run_of_their_python_ints: OK; red with the fix taken back
+# oracles at 4034914 (clean tree, source bound): gino_ddp_gloo_oracle PASS (A-F), gino_ddp_realview_oracle PASS
+
+## full mutation probe at 4034914 (tree f07d203)
+[MUTATION-PROBE] baseline green | 296/296 killed | PASS
+exit=0   # full log: results/2026-11-29_full-probe-codex-112.log
+
+## toolkit unit tests: python -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+Ran 1235 tests in 92.461s
+OK (skipped=3)   exit=0   # 1237 test cases discovered; the 2 DETAIL-only classes skip in setUpClass (one skip each)
+
+## doc contract, provenance, lint
+doc contract: OK
+[VERIFY-SOURCES] 53 Toolkit-Eintraege + 19 Spec-Eintraege + 16 Script-Eintraege | Dateiliste: git (88 Dateien) | PASS
+ruff: All checks passed!

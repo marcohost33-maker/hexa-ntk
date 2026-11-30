@@ -1,0 +1,17 @@
+# local gate 2026-11-30 on #114 branch claude/hexa-ntk-phase1-split-probe, working tree = a5f2ddb + this README row + results logs
+# Linux container, Python 3.12.3, torch 2.6.0 (PyPI wheel 2.6.0+cu124 on the CPU), numpy 2.5.3, neuraloperator 2.0.0
+# merge: main 5292579 (#112) into the #114 line at 675c366; conflicts only README/SOURCES/ROADMAP, both sides kept
+
+## 13 split-probe mutants, discrimination first (each alone in a fresh copy of phase1_protocol_hex_v3.py at 675c366)
+# scale off, dense op, unit shift, count bound, collision, halving, skip equal, domain check, swap first,
+# conditioned, reads targets, indep reports, target reports: every one red at its named test, none survived
+
+## full mutation probe at a5f2ddb (tree 1af13b0)
+[MUTATION-PROBE] baseline green | 332/332 killed | PASS
+exit=0   # full log: results/2026-11-30_full-probe-merge-112-into-114.log
+
+## toolkit unit tests at a5f2ddb (README row placeholder the only red then): python -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+Ran 1297 tests in 116.687s   # 1299 test cases discovered; 2 DETAIL-only classes skip in setUpClass
+doc contract: OK
+[VERIFY-SOURCES] 53 Toolkit-Eintraege + 19 Spec-Eintraege + 17 Script-Eintraege | Dateiliste: git (89 Dateien) | PASS
+ruff: All checks passed!
