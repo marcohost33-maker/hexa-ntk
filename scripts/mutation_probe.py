@@ -74,17 +74,28 @@ RC = "reference_case_hex_v3.py"
 FV = "hex_fv_solver_hex_v3.py"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
+LB = "linear_baseline_hex_v3.py"
 NT = "ntk_trajectory_hex_v3.py"
 DDP = "ddp_hex_v3.py"
 T2 = "test_ddp_hex_v3.TestTwoRanks"
 I82 = "test_phase1_protocol_hex_v3.TestIssue82Residuals"
+RBC = "test_phase1_protocol_hex_v3.TestRefinedBaselineCurve"
+FRR = "test_phase1_protocol_hex_v3.TestFairRefinementAndRichardson"
 ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
 NF = "test_runner_hex_v3.TestNonFiniteGradient"
 CS = "test_runner_hex_v3.TestConsecutiveSkips"
+SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
 SD = "test_ddp_hex_v3.TestResumeStateDigest"
 CS8 = "test_ddp_hex_v3.TestComparableState"
 W1 = "test_ddp_hex_v3.TestWorldSizeOne"
 W3 = "test_ddp_hex_v3.TestCarriersWP3"
+GT = "gino_training_hex_v3.py"
+GM = "test_gino_training_hex_v3.TestGinoRunnerModule"
+GL = "test_gino_training_hex_v3.TestRelativeL2Loss"
+GD = "test_gino_training_hex_v3.TestRunnerPairDataset"
+GS = "test_gino_training_hex_v3.TestMeanRelL2"
+GB = "test_gino_training_hex_v3.TestBuildPhase1Runner"
+GR = "test_gino_training_hex_v3.TestPhase1TrainingRecipe"
 _SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
                 " and _is_method(inspect.getattr_static(cls, attr, None))\n")
 RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
@@ -563,6 +574,111 @@ MUTANTS = (
     Mutant(P1, "        if not isinstance(dirty, bool):\n", "        if False:\n", I82),
     Mutant(P1, "    if upper < float(fe[-1]) or upper > float(fe[0]):\n        return None\n", "", I82),
     Mutant(P1, "    return np.where(np.isfinite(out), out, fallback)\n", "    return fallback\n", I82),
+    # 2026-11-05 D-T1-2 (spec/PHASE1_PROTOCOL_v1.md section 2a, HEX_FV_SOLVER_v1.md nesting): the refined
+    # baseline solve, its injection, the input identity and the registered-refinement binding.
+    Mutant(FV, "    if k & (k - 1):\n", "    if False:\n", "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
+    Mutant(FV, "    index = table[k * ci, k * cj]\n", "    index = table[ci, cj]\n",
+           "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
+    Mutant(P1, "        if k & (k - 1):\n", "        if False:\n", RBC),
+    Mutant(P1, "    if deviation > _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n", "    if False:\n", RBC),
+    Mutant(P1, '        return (out if inject is None else out[inject]), int(info["cg_iterations"])\n',
+           '        return (out if inject is None else out[:len(inject)]), int(info["cg_iterations"])\n', RBC),
+    Mutant(P1, '        if p["n_solve"] != k * n:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-11-05 fair prolongation and Richardson (section 2a, second round): the P1 interpolant's
+    # midpoint rule and its boundary value, the extrapolation formula, the k = 1 label, and the
+    # scheme / prolongation binding of the decision.
+    Mutant(FV, "        out[fine.neighbors[index, slot]] = 0.5 * (u + partner_value)\n",
+           "        out[fine.neighbors[index, slot]] = u\n", "test_hex_fv_solver_hex_v3.TestProlongateLinear"),
+    Mutant(FV, "        partner_value = np.where(partner >= 0, u[np.maximum(partner, 0)], 0.0)\n",
+           "        partner_value = u[np.maximum(partner, 0)]\n", "test_hex_fv_solver_hex_v3.TestProlongateLinear"),
+    Mutant(P1, '                holder["out"] = ((4.0 * out_f - out_c) / 3.0, it_c + it_f)\n',
+           '                holder["out"] = (out_f, it_c + it_f)\n', FRR),
+    Mutant(P1, '            n_solve=n_solve, prolongation="none" if k == 1 and scheme == _REGISTERED_SCHEME else '
+           'prolongation,\n', '            n_solve=n_solve, prolongation=prolongation,\n', FRR),
+    Mutant(P1, '        if p["scheme"] != _REGISTERED_SCHEME:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    Mutant(P1, '        if p["prolongation"] != expected_prolongation:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-11-05 D-T1-1 (section 2b): the oracle's rank refusal and the comparator's leakage guard.
+    Mutant(P1, "    if rank < len(basis):\n", "    if False:\n", "test_phase1_protocol_hex_v3.TestExactLinearMap"),
+    Mutant(P1, "        comparator.predict(inputs, sample_ids)\n", "        pass\n",
+           "test_phase1_protocol_hex_v3.TestLinearComparatorPoint"),
+    Mutant(LB, '        return fit["p_out"] @ fit["b"].T, (fit["p_in"].T * self.weights[None, :])\n',
+           '        return fit["p_out"] @ fit["b"], (fit["p_in"].T * self.weights[None, :])\n',
+           "test_linear_baseline_hex_v3.TestViewsAndInvariance"),
+    # 2026-11-10 HNTK-98-01 (section 2c): role label and the end-to-end split probe.
+    Mutant(P1, '    "pod_ridge": "learned_from_train_split",\n', '    "pod_ridge": "oracle_upper_bound",\n',
+           "test_phase1_protocol_hex_v3.TestLinearComparatorPoint"),
+    Mutant(P1, "    if shared_ids:\n", "    if False:\n", SPP),
+    Mutant(P1, "    if shared_rows:\n", "    if False:\n", SPP),
+    Mutant(P1, "    same = _factor_digest(fit(x_train, y_train, relabelled)) == digest\n",
+           "    same = _factor_digest(fit(x_train, y_train, tr_ids)) == digest\n", SPP),
+    Mutant(P1, "    same_predictions = bool(np.array_equal(swapped_predictions, predictions))\n",
+           "    same_predictions = bool(np.array_equal(predictions, predictions))\n", SPP),
+    Mutant(P1, "    independent = bool(np.array_equal(reversed_pred, predictions))\n",
+           "    independent = True\n", SPP),
+    Mutant(P1, "        independent = independent and bool(np.array_equal(run(others, y_test, te_ids)[1][i], "
+           "predictions[i]))\n", "        pass\n", SPP),
+    Mutant(P1, "    predictions.flags.writeable = False\n    return LinearComparatorPoint(\n",
+           "    return LinearComparatorPoint(\n", SPP),
+    # Split-probe guards of the Codex/review rounds on #114 (2026-11-29/30, PHASE1_PROTOCOL 2c items
+    # (1)-(7)); each measured first by a single discrimination run, red exactly at its named test.
+    Mutant(P1, "    exponent = math.frexp(top)[1]\n    return float(np.ldexp(",
+           "    exponent = 0\n    return float(np.ldexp(", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    # Independent review 2026-11-30 of d902897/675c366 (2c item 8): factors and products unscaled, only
+    # the norms; numpy division (fail closed); the shift unit sized to the number of steps.
+    Mutant(P1, "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n",
+           "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n"
+           "    s1 = np.ldexp(s1, -math.frexp(float(np.max(np.abs(s1))))[1])\n", SPP,
+           expect=("test_training_order_keeps_the_cross_terms_of_unbalanced_factors",)),
+    Mutant(P1, "        return float(np.float64(_frobenius_norm(s1 @ s2.T)) / "
+           "np.float64(_frobenius_norm(t1 @ t2.T)))\n",
+           "        return float(_frobenius_norm(s1 @ s2.T) / _frobenius_norm(t1 @ t2.T))\n", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.maximum(1.0, np.ldexp(1.0, exponents - 20))\n", SPP,
+           expect=("test_replacement_shift_unit_keeps_every_step_finite_and_distinct",)),
+    Mutant(P1, "    order_rel = _factored_relative_distance("
+           "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n",
+           "    order_rel = 0.0 * model.matrix().sum() + _factored_relative_distance("
+           "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n", SPP,
+           expect=("test_training_order_is_measured_without_the_dense_operator",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.ones(len(exponents))\n", SPP,
+           expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
+    Mutant(P1, "    steps = 2 * rows * len(train_rows) + 1\n", "    steps = 64\n", SPP,
+           expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
+    Mutant(P1, "        if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):\n",
+           "        if True:\n", SPP, expect=("test_replacement_inputs_never_reproduce_a_training_row",)),
+    Mutant(P1, "        for factor in (2.0, 0.5):\n", "        for factor in (2.0,):\n", SPP,
+           expect=("test_replacement_inputs_stay_finite",)),
+    Mutant(P1, "        if np.array_equal(candidate, y_test):\n            continue\n", "", SPP,
+           expect=("test_antisymmetric_targets_still_get_other_targets",)),
+    Mutant(P1, "        try:\n            with np.errstate(over=\"ignore\", invalid=\"ignore\"):\n"
+           "                evaluate_predictions(predictions, candidate, lattice)\n        except ValueError:\n"
+           "            continue\n", "", SPP,
+           expect=("test_substituted_targets_keep_the_numerators_finite",)),
+    Mutant(P1, "    for candidate in (-y_test[::-1], y_test[::-1], -y_test, "
+           "np.ldexp(y_test, -1), np.ldexp(y_test, 1)):\n",
+           "    for candidate in (np.ldexp(y_test, -1), -y_test[::-1], y_test[::-1], -y_test, "
+           "np.ldexp(y_test, 1)):\n",
+           SPP, expect=("test_substitute_targets_prefer_the_exact_swap",)),
+    Mutant(P1, "            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move\n",
+           "            metric_reads_targets = swapped.mean_rel_l2 != base.mean_rel_l2\n", SPP,
+           expect=("test_target_independent_predictions_are_no_separation_failure",)),
+    Mutant(P1, "            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move\n",
+           "            metric_reads_targets = True\n", SPP,
+           expect=("test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red",)),
+    Mutant(P1, "    except ValueError as exc:\n        # The other rows' predictions are scored too",
+           "    except KeyError as exc:\n        # The other rows' predictions are scored too", SPP,
+           expect=("test_a_replaced_test_set_outside_the_metrics_domain_is_reported",)),
+    Mutant(P1, "        except ValueError as exc:  # LeakageError included: ids and inputs are those the base run "
+           "accepted\n",
+           "        except KeyError as exc:  # LeakageError included: ids and inputs are those the base run "
+           "accepted\n",
+           SPP, expect=("test_targets_relation_reports_instead_of_raising",)),
     # Resume agreement over every shared state (2026-11-10, DDP_RUNNER v1.3):
     # each component, the stop itself and the canonical digest.
     Mutant(RU, '            ("optimizer state", _state_digest(optimizer)),\n',
@@ -810,6 +926,86 @@ MUTANTS = (
            "            return (_MISSING, (), None)\n", W3,
            expect=("test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change",
                    "test_real_graph_holds_every_carrier_and_has_none_unheld")),
+    # GINO through the runner (spec/GINO_TRAINING_PHASE1_v1.md, 2026-11-19): one guard off per mutant
+    Mutant(GT, "            del state[_BACKEND_METADATA_KEY]\n", "            pass\n", GM,
+           expect=("test_backend_state_holds_a_function_and_the_module_state_does_not",)),
+    Mutant(GT, "        had_metadata = destination is not None and _BACKEND_METADATA_KEY in destination\n",
+           "        had_metadata = False\n", GM,
+           expect=("test_metadata_of_another_module_in_the_destination_is_kept",)),
+    Mutant(GT, "        if foreign:\n", "        if False:\n", GM,
+           expect=("test_other_non_tensor_backend_state_is_refused",)),
+    Mutant(GT, "        destination[prefix + CONFIG_DIGEST_KEY] = _digest_tensor(self.config.digest())\n",
+           "        pass\n", GM,
+           expect=("test_backend_state_holds_a_function_and_the_module_state_does_not",)),
+    Mutant(GT, "        elif (not isinstance(saved, torch.Tensor) or saved.dtype != torch.uint8\n",
+           "        elif False and (not isinstance(saved, torch.Tensor) or saved.dtype != torch.uint8\n", GM,
+           expect=("test_load_checks_the_config_binding",)),
+    Mutant(GT, " or saved.dtype != torch.uint8\n", " or False\n", GM,
+           expect=("test_load_checks_the_config_binding",)),
+    Mutant(GT, "            missing_keys.append(key)\n", "            pass\n", GM,
+           expect=("test_load_checks_the_config_binding",)),
+    Mutant(GT, "        if x.dtype != self.input_geom.dtype:\n", "        if False:\n", GM,
+           expect=("test_forward_is_predict_gino_and_refuses_other_inputs",)),
+    Mutant(GT, "        self.gino.eval()\n", "        pass\n", GM,
+           expect=("test_predict_runs_in_eval_mode_and_restores_the_mode",)),
+    Mutant(GT, "            self.gino.train(was_training)\n", "            pass\n", GM,
+           expect=("test_predict_runs_in_eval_mode_and_restores_the_mode",)),
+    Mutant(GT, "        if bool((reference == 0).any()):\n", "        if False:\n", GL,
+           expect=("test_gradient_and_refusals",)),
+    Mutant(GT, "        return (torch.linalg.vector_norm(pred - target, dim=1) / reference).mean()\n",
+           "        return torch.linalg.vector_norm(pred - target) / torch.linalg.vector_norm(target)\n", GL,
+           expect=("test_equals_the_task_metric",)),
+    Mutant(GT, "        if np.any((field != 0.0) & (narrow == 0.0)):\n", "        if False:\n", GD,
+           expect=("test_lossy_or_malformed_fields_are_refused",)),
+    Mutant(GT, "        if not np.all(np.isfinite(narrow)):\n", "        if False:\n", GD,
+           expect=("test_lossy_or_malformed_fields_are_refused",)),
+    Mutant(GT, "        model.train(was_training)\n", "        pass\n", GS,
+           expect=("test_mode_is_restored_and_inputs_are_checked",)),
+    Mutant(GT, "    return math.fsum(values) / len(values)\n",
+           "    return math.fsum(values[:-1]) / (len(values) - 1)\n", GS,
+           expect=("test_is_the_mean_of_the_per_sample_metric",)),
+    Mutant(GT, "        grad_clip_max_norm=float(recipe.grad_clip_max_norm),\n", "", GB,
+           expect=("test_runner_is_built_from_the_recipe_alone",)),
+    Mutant(GT, "        use_ema=recipe.use_ema,\n", "", GB,
+           expect=("test_runner_is_built_from_the_recipe_alone",)),
+    Mutant(GT, "    torch.manual_seed(recipe.seed)\n", "    pass\n", GB,
+           expect=("test_the_seed_fixes_the_run",)),
+    Mutant(GT, "        optimizer, T_max=recipe.epochs, eta_min=float(recipe.cosine_eta_min)\n",
+           "        optimizer, T_max=recipe.epochs + 1, eta_min=float(recipe.cosine_eta_min)\n", GB,
+           expect=("test_learning_rate_follows_the_cosine_per_epoch",)),
+    Mutant(GT, "        if not isinstance(data, RunnerPairDataset) or data.num_nodes != lattice.num_nodes:\n",
+           "        if not isinstance(data, RunnerPairDataset):\n", GB,
+           expect=("test_inputs_are_checked",)),
+    Mutant(GT, '            "weight_decay": float(self.weight_decay).hex(),\n', "", GR,
+           expect=("test_digest_binds_every_setting",)),
+    # Owner Q7 = (a), never data-parallel (spec/GINO_TRAINING_PHASE1_v1.md 8a v1.4, DDP_RUNNER v1.7):
+    # one guard off per mutant; measured 2026-11-29, each KILLED by its named test.
+    Mutant("ddp_hex_v3.py", "        if reason is _UNSET:\n            continue\n",
+           "        if True:\n            continue\n", "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+           expect=("test_refuse_data_parallel_reads_the_mark_on_any_submodule",)),
+    Mutant(RU, '                refuse_data_parallel(model, what="HexTrainingRunner with a '
+               'DistributedDataParallel model")\n',
+           "", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_runner_refuses_gino_inside_ddp_in_a_gloo_group",)),
+    Mutant(RU, '            refuse_data_parallel(model, what="HexTrainingRunner(config.distributed=True)")\n',
+           "            pass\n", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_distributed_runner_refuses_gino_without_a_process_group",)),
+    Mutant(RU, '        refuse_data_parallel(self.model, what="HexTrainingRunner(config.distributed=True)")\n',
+           "", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_runner_refuses_gino_inside_ddp_in_a_gloo_group",)),
+    Mutant("gino_adapter_hex_v3.py", "    setattr(model, DATA_PARALLEL_REFUSAL_ATTR, GINO_DATA_PARALLEL_REFUSAL)\n", "",
+           "test_gino_training_hex_v3.TestRealBackend",
+           expect=("test_every_built_gino_refuses_data_parallel",)),
+    Mutant(GT, "    hexantk_data_parallel_refusal = GINO_DATA_PARALLEL_REFUSAL\n", "",
+           "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_the_module_class_carries_the_refusal",)),
+    # Codex P2 on #112 (2026-11-29): the recipe checks its integer settings and stores them as
+    # Python ints; checked but not stored, a NumPy integer gives the Python int's digest and the
+    # build refuses it (spec/GINO_TRAINING_PHASE1_v1.md section 5, v1.5).
+    Mutant(GT, "            object.__setattr__(self, name, _int_field(getattr(self, name), name, minimum))\n",
+           "            _int_field(getattr(self, name), name, minimum)\n",
+           "test_gino_training_hex_v3.TestBuildPhase1Runner",
+           expect=("test_numpy_integer_settings_build_the_run_of_their_python_ints",)),
 )
 
 
