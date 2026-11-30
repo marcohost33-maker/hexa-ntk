@@ -2237,6 +2237,94 @@ class TestComparatorSplitProbe(unittest.TestCase):
         with mock.patch.object(pp, "_linear_comparator_run", stale):
             self.assertIn("targets_do_not_enter_the_prediction", pp.comparator_split_probe(*args).failed())
 
+    def _probe_or_fail(self, *args):
+        """The probe of a valid split reports its relations; a raise is a test failure, not an error."""
+        try:
+            return pp.comparator_split_probe(*args)
+        except ValueError as exc:
+            self.fail(f"the probe of a valid split raised {type(exc).__name__}: {exc}")
+
+    def test_substituted_targets_keep_the_numerators_finite(self):
+        """Review 2026-11-30 on #114: -y[::-1] keeps every denominator, but the H1 energy of p + y is formed
+        unscaled; near the binary64 limit it overflowed where p - y did not, and the probe raised."""
+        import heat_operator_task_hex_v3 as ht
+        lattice = triangle_hex_lattice(3)
+
+        def energy_finite(v: float) -> bool:
+            try:
+                with np.errstate(over="ignore"):
+                    ht._energy_seminorm(np.array([[v]]), lattice)
+            except ValueError:
+                return False
+            return True
+
+        # The smallest 10^(k/100) whose 1.9-fold has no finite H1 energy (measured: s = 1.2e153).
+        s = next(10.0 ** (k / 100) for k in range(15000, 15600) if not energy_finite(1.9 * 10.0 ** (k / 100)))
+        self.assertTrue(energy_finite(s))
+        targets = np.array([[s], [0.9 * s]])
+        ht.evaluate_predictions(targets, targets, lattice)               # precondition: base metrics defined
+        with np.errstate(over="ignore"), self.assertRaises(ValueError):  # precondition: the old swap leaves
+            ht.evaluate_predictions(targets, -targets[::-1], lattice)    # the domain
+        result = self._probe_or_fail(self.config, lattice, [[2.5]], [[2.5]], [0], targets, targets, [10, 11])
+        self.assertTrue(result.passed, result.failed())
+
+    def test_replacement_inputs_stay_finite(self):
+        """Review 2026-11-30 on #114: 2 x + 0.5 of a finite input above 2^1023 is inf, and the scored path
+        refused the probe's own replacement input (ValueError: u0 must be finite)."""
+        lattice = triangle_hex_lattice(3)
+        result = self._probe_or_fail(self.config, lattice, [[1e300]], [[1.0]], [0], [[1e308], [5e307]],
+                                     [[1.0], [2.0]], [10, 11])
+        self.assertNotIn("samples_are_independent", result.failed())
+        train_rows = set(pp._row_hashes(np.array([[1e300]])))
+        others = pp._replacement_inputs(np.array([[1e308], [5e307]]), 0, train_rows)
+        self.assertTrue(np.all(np.isfinite(others)))
+        self.assertEqual(others[0, 0], 1e308)
+
+    def test_a_replaced_test_set_outside_the_metrics_domain_is_reported(self):
+        """Near the binary64 limit the replaced rows' errors leave the metrics' domain: the relation is
+        reported as not evaluable (not holding), the probe does not raise."""
+        lattice = triangle_hex_lattice(3)
+        rows = [[1.0e153], [-1.0e153]]
+        result = self._probe_or_fail(self.config, lattice, [[2.5]], [[2.5]], [0], rows, rows, [10, 11])
+        self.assertIn("samples_are_independent", result.failed())
+        detail = {r.name: r.detail for r in result.relations}["samples_are_independent"]
+        self.assertIn("not evaluable", detail)
+
+    def test_targets_relation_reports_instead_of_raising(self):
+        """No in-domain substitute, or a scored path that refuses accepted substitutes: reported as failing."""
+        from unittest import mock
+        with mock.patch.object(pp, "_substitute_targets", return_value=None):
+            result = self._probe_or_fail(*self._codex_args())
+        self.assertIn("targets_do_not_enter_the_prediction", result.failed())
+        self.assertIn("not evaluable", {r.name: r.detail for r in result.relations}[
+            "targets_do_not_enter_the_prediction"])
+        original = pp._linear_comparator_run
+
+        def refusing(config, u0, truth, lattice, **kwargs):
+            # Only full test sets with other targets (the leak checks score one row and must still run).
+            given = np.asarray(self._codex_args()[6], dtype=np.float64)
+            if np.shape(truth) == given.shape and not np.array_equal(truth, given):
+                raise ValueError("refused (injected)")
+            return original(config, u0, truth, lattice, **kwargs)
+
+        with mock.patch.object(pp, "_linear_comparator_run", refusing):
+            result = self._probe_or_fail(*self._codex_args())
+        self.assertIn("targets_do_not_enter_the_prediction", result.failed())
+        self.assertIn("refused (injected)", {r.name: r.detail for r in result.relations}[
+            "targets_do_not_enter_the_prediction"])
+
+    def _codex_args(self):
+        return (self.config, triangle_hex_lattice(3), [[2.5]], [[2.5]], [0], [[-1.0], [-2.0]],
+                [[-1.0], [-2.0]], [10, 11])
+
+    def test_substitute_targets_prefer_the_exact_swap(self):
+        """Negative control: ordinary targets get -y[::-1], as before the review (results unchanged)."""
+        lattice = triangle_hex_lattice(3)
+        y = np.array([[-1.0], [-2.0]])
+        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), -y[::-1])
+        y = np.array([[1.0], [-1.0]])
+        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y[::-1])
+
     def test_training_order_is_measured_without_the_dense_operator(self):
         """Codex P2 on #114: two dense (M, M) operators were 6 GiB on torus_hex_lattice(128)."""
         from unittest import mock

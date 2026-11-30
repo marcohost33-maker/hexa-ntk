@@ -273,6 +273,27 @@ base run already refuses. Tests: `test_substituted_targets_stay_inside_the_metri
 (Codex's example, red at `7e83ba2`) and `test_antisymmetric_targets_still_get_other_targets`
 (red without the reversal fallback: a stale-target path then passes).
 
+(5) Review 2026-11-30 at `294625d`: the sentence "the swapped run is defined
+wherever the base run is" in item (4) held for the denominators only. The
+numerators `p - y'` are new, and the H1 energy is formed unscaled: on
+`triangle_hex_lattice(3)` with targets `[[s], [0.9 s]]`, `s = 1.2e153`, the
+base run is defined, the energy of `p + y` overflowed and the probe raised
+`ValueError`. Likewise the replacement inputs `2 x + 0.5` of a finite input
+above `2^1023` were `inf` (the scored path refused the probe's own input), and
+the replaced rows' errors can leave the metrics' domain. Now: the substitute
+targets are the first of `-y[::-1]`, `y[::-1]`, `-y`, `y / 2`, `2 y` that differ
+from `y` and that the metrics accept against the base predictions (ordinary
+targets keep `-y[::-1]`, so earlier results are unchanged); replacement inputs
+fall back to `x / 2 + shift` where `2 x` overflows; and where the scored path or
+the metrics still refuse (no in-domain substitute, a refused substitute or
+replaced test set), the relation is reported as not holding with the reason --
+the probe reports its relations instead of raising, never as holding. Tests:
+`test_substituted_targets_keep_the_numerators_finite`,
+`test_replacement_inputs_stay_finite`,
+`test_a_replaced_test_set_outside_the_metrics_domain_is_reported`,
+`test_targets_relation_reports_instead_of_raising`, and the control
+`test_substitute_targets_prefer_the_exact_swap`.
+
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256
 of the sorted train and test ids, `operator_sha256`, `order_max_rel` and

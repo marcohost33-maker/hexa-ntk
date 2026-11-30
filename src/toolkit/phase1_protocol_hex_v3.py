@@ -973,14 +973,43 @@ def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set, attempts
     reproduce a training row (e.g. train ``[2.5]``, test ``[1.0], [2.0]``), and the scored path
     then rightly raises ``LeakageError`` (Codex P2 on #114). The shift is advanced until no
     overwritten row hashes like a training row (canonical bytes, ``-0.0 -> 0.0``); deterministic.
+    Where ``2 x`` leaves binary64 (``|x| > 2^1023``, a finite input), ``x / 2 + shift`` is used, which
+    cannot overflow: a non-finite replacement would make the scored path refuse its own input
+    (``ValueError``, review 2026-11-30 on #114).
     """
     for step in range(attempts):
-        others = x_test[::-1] * 2.0 + (0.5 + step)
+        with np.errstate(over="ignore", invalid="ignore"):
+            others = x_test[::-1] * 2.0 + (0.5 + step)
+        if not np.all(np.isfinite(others)):
+            others = x_test[::-1] * 0.5 + (0.5 + step)
         others[keep] = x_test[keep]
         hashes = _row_hashes(others)
         if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):
             return others
     raise RuntimeError(f"no replacement inputs disjoint from the training rows after {attempts} shifts")
+
+
+def _substitute_targets(y_test: np.ndarray, predictions: np.ndarray, lattice: HexLattice) -> Optional[np.ndarray]:
+    """Other finite targets for ``targets_do_not_enter_the_prediction`` on which the metrics are defined.
+
+    Candidates, in order: ``-y[::-1]`` (reversal and negation are exact and keep every metric
+    denominator of the given targets), ``y[::-1]`` (where negation gives the targets back), ``-y``,
+    ``y / 2`` and ``2 y`` (powers of two). Kept denominators are not enough: the numerators
+    ``p - y'`` are new, and the H1 energy is formed unscaled, so near the binary64 limit ``p + y``
+    overflows where ``p - y`` did not (``|y| ~ 1.2e153`` on ``triangle_hex_lattice(3)``, review
+    2026-11-30 on #114). The first candidate that differs from ``y`` and that the metrics accept
+    against the base predictions is returned; ``None`` if there is none.
+    """
+    for candidate in (-y_test[::-1], y_test[::-1], -y_test, np.ldexp(y_test, -1), np.ldexp(y_test, 1)):
+        if np.array_equal(candidate, y_test):
+            continue
+        try:
+            with np.errstate(over="ignore", invalid="ignore"):
+                evaluate_predictions(predictions, candidate, lattice)
+        except ValueError:
+            continue
+        return np.ascontiguousarray(candidate)
+    return None
 
 
 def comparator_split_probe(
@@ -1094,45 +1123,56 @@ def comparator_split_probe(
                                         f"relative Frobenius distance {order_rel:.3e} (tolerance {tol:.1e})"))
 
     base, predictions = run(x_test, y_test, te_ids)
-    # Other finite targets inside the metrics' domain: the rows reversed and negated. Both are exact and
-    # keep every metric denominator of the given targets (nonzero row, L2, H1 seminorm and max norm), so
-    # the swapped run is defined wherever the base run is; the former "+ 1.0" made a row of -1 a zero
-    # target and the probe raised ValueError (Codex P2 on #114, 2026-11-29). The negation is dropped
-    # only where it gives the targets back (y_j = -y_(n-1-j) for every j); both at once need zero rows.
-    other_truth = -y_test[::-1]
-    if np.array_equal(other_truth, y_test):
-        other_truth = y_test[::-1].copy()
-    swapped, swapped_predictions = run(x_test, other_truth, te_ids)
-    same_operator = swapped.operator_sha256 == base.operator_sha256
-    same_predictions = bool(np.array_equal(swapped_predictions, predictions))
+    # Other finite targets inside the metrics' domain (_substitute_targets): first the rows reversed and
+    # negated, which keeps every metric denominator; the former "+ 1.0" made a row of -1 a zero target
+    # and the probe raised ValueError (Codex P2 on #114, 2026-11-29). Kept denominators do not keep the
+    # numerators finite (review 2026-11-30), so each candidate is first evaluated against the base
+    # predictions. Where the scored path or the metrics still refuse, the relation is reported as not
+    # holding, with the reason: the probe reports its relations instead of raising (fail closed).
 
     def metric_of(preds: np.ndarray, truth: np.ndarray) -> float:
         return float(_finite_stat(np.mean, np.asarray(evaluate_predictions(preds, truth, lattice)["rel_l2"],
                                                        dtype=np.float64)))
 
-    # Control that the metric reads the targets it is given: the reported error moves exactly when an
-    # independent evaluation of the same predictions against the two target sets says it must.
-    # Not "the error moved" unconditionally: a target-independent prediction can leave it unchanged
-    # (inputs in the null space: predictions 0, rel. L2 = 1 for every nonzero target), and that is
-    # no separation failure (Codex P2 on #114). A path that ignores the targets it is given still fails.
-    must_move = metric_of(swapped_predictions, other_truth) != metric_of(predictions, y_test)
-    metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move
-    relations.append(SplitProbeRelation(
-        "targets_do_not_enter_the_prediction", same_operator and same_predictions and metric_reads_targets,
-        f"operator equal: {same_operator}, predictions equal: {same_predictions}, "
-        f"metric reads the given targets: {metric_reads_targets} "
-        f"({base.mean_rel_l2:.3e} -> {swapped.mean_rel_l2:.3e})"))
+    other_truth = _substitute_targets(y_test, predictions, lattice)
+    if other_truth is None:
+        holds, detail = False, "not evaluable: no substitute targets on which the metrics accept the predictions"
+    else:
+        try:
+            swapped, swapped_predictions = run(x_test, other_truth, te_ids)
+            same_operator = swapped.operator_sha256 == base.operator_sha256
+            same_predictions = bool(np.array_equal(swapped_predictions, predictions))
+            # Control that the metric reads the targets it is given: the reported error moves exactly when
+            # an independent evaluation of the same predictions against the two target sets says it must.
+            # Not "the error moved" unconditionally: a target-independent prediction can leave it unchanged
+            # (inputs in the null space: predictions 0, rel. L2 = 1 for every nonzero target), and that is
+            # no separation failure (Codex P2 on #114). A path that ignores the targets it is given fails.
+            must_move = metric_of(swapped_predictions, other_truth) != metric_of(predictions, y_test)
+            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move
+            holds = same_operator and same_predictions and metric_reads_targets
+            detail = (f"operator equal: {same_operator}, predictions equal: {same_predictions}, "
+                      f"metric reads the given targets: {metric_reads_targets} "
+                      f"({base.mean_rel_l2:.3e} -> {swapped.mean_rel_l2:.3e})")
+        except ValueError as exc:  # LeakageError included: ids and inputs are those the base run accepted
+            holds, detail = False, f"the scored path refused substitute targets: {type(exc).__name__}: {exc}"
+    relations.append(SplitProbeRelation("targets_do_not_enter_the_prediction", holds, detail))
 
-    reversed_pred = run(x_test[::-1], y_test[::-1], te_ids[::-1])[1][::-1]
-    independent = bool(np.array_equal(reversed_pred, predictions))
-    train_rows = set(_row_hashes(x_train))
-    for i in range(x_test.shape[0]):
-        others = _replacement_inputs(x_test, i, train_rows)
-        independent = independent and bool(np.array_equal(run(others, y_test, te_ids)[1][i], predictions[i]))
-    relations.append(SplitProbeRelation(
-        "samples_are_independent", independent,
-        "every prediction bitwise equal under reversal and replacement of the other inputs"
-        if independent else "a prediction depends on another test input"))
+    detail = "every prediction bitwise equal under reversal and replacement of the other inputs"
+    try:
+        reversed_pred = run(x_test[::-1], y_test[::-1], te_ids[::-1])[1][::-1]
+        independent = bool(np.array_equal(reversed_pred, predictions))
+        train_rows = set(_row_hashes(x_train))
+        for i in range(x_test.shape[0]):
+            others = _replacement_inputs(x_test, i, train_rows)
+            independent = independent and bool(np.array_equal(run(others, y_test, te_ids)[1][i], predictions[i]))
+        if not independent:
+            detail = "a prediction depends on another test input"
+    except ValueError as exc:
+        # The other rows' predictions are scored too, and near the binary64 limit their errors can leave
+        # the metrics' domain (H1 energy overflow, review 2026-11-30): not evaluable, so not holding.
+        independent = False
+        detail = f"not evaluable: the scored path refused a replaced test set: {type(exc).__name__}: {exc}"
+    relations.append(SplitProbeRelation("samples_are_independent", independent, detail))
 
     bound = (base.operator_sha256 == digest and base.num_train == len(tr_ids)
              and base.train_ids_sha256 == _ids_digest(tr_ids) and base.kind == "pod_ridge"
