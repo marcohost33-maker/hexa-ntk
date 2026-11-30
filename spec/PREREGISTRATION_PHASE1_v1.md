@@ -131,10 +131,10 @@ in Phase 0 and in the instrument tests (second order in `h` and `dt`). It is
 the efficient implicit method. Explicit Euler, with `dt = O(h^2)`, would be a
 weak baseline (rule 2).
 
-**Cost-accuracy curve.** For each evaluation lattice `N_eval` in
-`16, 32, 64, 128`, the baseline runs with `steps` in `1, 2, 4, 8, 16, 32, 64`
-on the same test inputs. Per point it records the mean `rel_l2` and the median
-wall time per sample.
+**Cost-accuracy curve.** For each evaluation lattice `N_eval` in `16, 32, 64, 128`, the baseline solves on `N_solve = k N_eval` for `k` in `1, 2`, with `steps` in
+`1, 2, 4, 8, 16, 32, 64`, on the same test inputs; for `k = 2` the initial condition is the piecewise-linear prolongation of `u0` from `N_eval`, inside the timed call, and the solution is
+injected onto the evaluation nodes (`spec/PHASE1_PROTOCOL_v1.md` section 2a). Per point it records the mean `rel_l2` on `N_eval` and the median
+wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.)
 
 **Timing protocol.**
 - Primary algorithmic comparison: GINO and the mechanistic baseline run on the
@@ -285,6 +285,15 @@ second review (Equalita R2, 2026-10-20) found that (48, 2.75) flips under 248 of
 summation orders, the other eight under none; it is therefore not recommended, leaving 8 candidates
 (latent 16 and 24). The D4 grid must name a tie-free and flip-free pair for every evaluation lattice. The required margin and a wider tie band in the adapter are open owner
 questions.
+
+2026-11-08 (owner decision E1108-01, ADR-003 E1 = A, "faire lineare Prolongation k in (1,2)"),
+entered 2026-11-30: section 4, cost-accuracy curve, now solves for `k` in `1, 2` with the timed
+linear prolongation for `k = 2` (deviation from the text up to this amendment, which ran the curve on
+`N_eval` alone; reason: decidability, the fair `k = 2` front reaches the latency range of a CPU GINO,
+`docs/ADR/ADR-003-Phase1-baseline-refinement-and-linear-comparator.md`). The code constant
+`_REGISTERED_REFINEMENTS = (1, 2)` changed in the same commit. Not registered: `k = 4`, the oracle
+initial condition, Richardson (ADR-003 E1b) and the linear comparator (E2); E1b, E1c and E2 stay
+PROPOSED. The survey rerun on the D5 machine comes before the first fit (E1108-01).
 
 The status line therefore stays DRAFT; nothing here allows a fit on T1 data.
 
