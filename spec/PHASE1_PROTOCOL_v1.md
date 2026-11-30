@@ -305,6 +305,19 @@ A zero `B` still fails closed. Test:
 `test_training_order_does_not_depend_on_the_operators_units` (Codex's example,
 and power-of-two units from `2^-1000` to `2^1000` split between the factors give
 the bitwise same distance), red at `7dbaa5f`.
+(7) Codex P2 on `7dbaa5f`, second finding: the replacement inputs shifted by
+`0.5 + k`, which rounds away on a row near `1e307`. A halved test row equal to a
+training row (train `[[5e307]]`, test `[[1e308], [8e307]]`) stayed equal under
+every shift, and after 64 attempts the probe raised `RuntimeError`. The shift of
+row j is now `(0.5 + k) * u_j` with `u_j = max(1, 2^(e_j - 20))` (`e_j` the binary
+exponent of the row's largest entry): ordinary rows (`|x| < 2^20`) keep the unit
+shift, so earlier results are unchanged; every step moves a row by at least
+`2^33` of its ulps, and the halved branch stays finite. A row meets a given
+training row at most once per branch, so `2 * rows * train + 1` steps always
+find a free shift (counting, not a fixed number of attempts); exhaustion would
+be a `ValueError`, reported by the relation as not holding. Test:
+`test_replacement_shifts_move_every_row_and_always_find_a_free_one` (Codex's
+example; 100 training rows blocking the first 100 shifts), red at `d902897`.
 
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256

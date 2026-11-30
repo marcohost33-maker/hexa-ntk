@@ -981,7 +981,7 @@ def _factored_relative_distance(a: Tuple[np.ndarray, np.ndarray], b: Tuple[np.nd
         return float(np.ldexp(np.linalg.norm(s1 @ s2.T) / np.linalg.norm(t1 @ t2.T), e1 + e2 - f1 - f2))
 
 
-def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set, attempts: int = 64) -> np.ndarray:
+def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set) -> np.ndarray:
     """Test inputs with every row but ``keep`` overwritten by fresh content disjoint from the training rows.
 
     The probe's own perturbation must not violate its split precondition: ``2 x + 0.5`` can
@@ -991,17 +991,38 @@ def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set, attempts
     Where ``2 x`` leaves binary64 (``|x| > 2^1023``, a finite input), ``x / 2 + shift`` is used, which
     cannot overflow: a non-finite replacement would make the scored path refuse its own input
     (``ValueError``, review 2026-11-30 on #114).
+
+    The shift of row j is ``(0.5 + step) * u_j`` with ``u_j = max(1, 2^(e_j - 20))`` and ``e_j`` the
+    binary exponent of the row's largest entry: a unit shift rounds away on a row near ``1e307``,
+    so every step gave the same row and a halved test row equal to a training row exhausted the
+    attempts (train ``[[5e307]]``, test ``[[1e308], [8e307]]``; Codex P2 on #114 at 7dbaa5f). With
+    ``u_j`` each step moves the row by at least ``2^33`` of its ulps, and the halved branch stays
+    finite (``|x / 2| < 2^1023``, shift below ``2^1010``). A row meets a given training row at most
+    once per branch, so ``2 * rows * train + 1`` steps always find a free shift; exhaustion would
+    raise ``ValueError``, which the relation reports as not holding instead of aborting the probe.
     """
-    for step in range(attempts):
-        with np.errstate(over="ignore", invalid="ignore"):
-            others = x_test[::-1] * 2.0 + (0.5 + step)
-        if not np.all(np.isfinite(others)):
-            others = x_test[::-1] * 0.5 + (0.5 + step)
+    rows = x_test.shape[0]
+    for step in range(2 * rows * len(train_rows) + 1):
+        others = None
+        for factor in (2.0, 0.5):
+            with np.errstate(over="ignore", invalid="ignore"):
+                base = x_test[::-1] * factor
+                if not np.all(np.isfinite(base)):
+                    continue
+                top = np.max(np.abs(base), axis=1)
+                exponents = np.array([math.frexp(float(t))[1] for t in top])
+                unit = np.maximum(1.0, np.ldexp(1.0, exponents - 20))
+                candidate = base + ((0.5 + step) * unit)[:, None]
+            if np.all(np.isfinite(candidate)):
+                others = candidate
+                break
+        if others is None:
+            continue
         others[keep] = x_test[keep]
         hashes = _row_hashes(others)
         if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):
             return others
-    raise RuntimeError(f"no replacement inputs disjoint from the training rows after {attempts} shifts")
+    raise ValueError("no replacement inputs disjoint from the training rows (unreachable by counting)")
 
 
 def _substitute_targets(y_test: np.ndarray, predictions: np.ndarray, lattice: HexLattice) -> Optional[np.ndarray]:

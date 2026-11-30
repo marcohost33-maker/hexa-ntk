@@ -2280,6 +2280,24 @@ class TestComparatorSplitProbe(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(others)))
         self.assertEqual(others[0, 0], 1e308)
 
+    def test_replacement_shifts_move_every_row_and_always_find_a_free_one(self):
+        """Codex P2 on #114 at 7dbaa5f (its example): a halved test row equal to a training row near 1e307
+        stayed equal under every unit shift (rounded away) and the 64 attempts raised RuntimeError."""
+        lattice = triangle_hex_lattice(3)
+        result = self._probe_or_fail(self.config, lattice, [[5e307]], [[1.0]], [0], [[1e308], [8e307]],
+                                     [[1.0], [2.0]], [10, 11])
+        self.assertNotIn("samples_are_independent", result.failed())
+        others = pp._replacement_inputs(np.array([[1e308], [8e307]]), 0, set(pp._row_hashes(np.array([[5e307]]))))
+        self.assertTrue(np.all(np.isfinite(others)) and others[1, 0] != 5e307)
+        # Counting, not a fixed number of attempts: 100 training rows block the first 100 shifts of the
+        # overwritten row (2 * 2 + 0.5 + k); a free shift is still found and the probe reports.
+        blocked = np.array([[4.5 + k] for k in range(100)])
+        others = pp._replacement_inputs(np.array([[1.0], [2.0]]), 1, set(pp._row_hashes(blocked)))
+        self.assertEqual(others[0, 0], 104.5)
+        result = self._probe_or_fail(self.config, lattice, blocked, blocked, list(range(100)), [[1.0], [2.0]],
+                                     [[1.0], [2.0]], [1000, 1001])
+        self.assertNotIn("samples_are_independent", result.failed())
+
     def test_a_replaced_test_set_outside_the_metrics_domain_is_reported(self):
         """Near the binary64 limit the replaced rows' errors leave the metrics' domain: the relation is
         reported as not evaluable (not holding), the probe does not raise."""
