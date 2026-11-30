@@ -955,15 +955,30 @@ def _factored_relative_distance(a: Tuple[np.ndarray, np.ndarray], b: Tuple[np.nd
     the Gram form ``||A||^2 + ||B||^2 - 2 tr(A^T B)`` is not used: it cancels catastrophically when
     ``A ~ B``, which is the case this relation measures. A zero ``B`` gives NaN/inf, and the
     relation's ``<=`` then fails closed, as the dense quotient did.
+
+    Each triangular factor is scaled by a power of two (its largest entry to [0.5, 1)) before the
+    products and norms, and the exponents are put back at the end: exact, so wherever the plain
+    evaluation neither underflows nor overflows the result is bitwise the same; but the quotient no
+    longer depends on the operator's units. Unscaled, a nonzero operator with entries near 1e-200
+    squared to zero in the norms (0/0, NaN) and one near 1e200 to inf (inf/inf), and
+    ``training_order`` failed for a representable map (Codex P2 on #114 at 7dbaa5f).
     """
     la, ra = (np.asarray(f, dtype=np.float64) for f in a)
     lb, rb = (np.asarray(f, dtype=np.float64) for f in b)
-    s1 = np.linalg.qr(np.hstack([la, -lb]), mode="r")
-    s2 = np.linalg.qr(np.vstack([ra, rb]).T, mode="r")
-    t1 = np.linalg.qr(lb, mode="r")
-    t2 = np.linalg.qr(rb.T, mode="r")
-    with np.errstate(divide="ignore", invalid="ignore"):
-        return float(np.linalg.norm(s1 @ s2.T) / np.linalg.norm(t1 @ t2.T))
+
+    def unit(x: np.ndarray) -> Tuple[np.ndarray, int]:
+        top = float(np.max(np.abs(x))) if x.size else 0.0
+        if top == 0.0 or not math.isfinite(top):
+            return x, 0
+        exponent = math.frexp(top)[1]
+        return np.ldexp(x, -exponent), exponent
+
+    s1, e1 = unit(np.linalg.qr(np.hstack([la, -lb]), mode="r"))
+    s2, e2 = unit(np.linalg.qr(np.vstack([ra, rb]).T, mode="r"))
+    t1, f1 = unit(np.linalg.qr(lb, mode="r"))
+    t2, f2 = unit(np.linalg.qr(rb.T, mode="r"))
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return float(np.ldexp(np.linalg.norm(s1 @ s2.T) / np.linalg.norm(t1 @ t2.T), e1 + e2 - f1 - f2))
 
 
 def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set, attempts: int = 64) -> np.ndarray:

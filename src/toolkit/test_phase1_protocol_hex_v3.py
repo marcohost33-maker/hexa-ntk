@@ -2325,6 +2325,27 @@ class TestComparatorSplitProbe(unittest.TestCase):
         y = np.array([[1.0], [-1.0]])
         np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y[::-1])
 
+    def test_training_order_does_not_depend_on_the_operators_units(self):
+        """Codex P2 on #114 at 7dbaa5f (its example): a nonzero operator near 1e-200 squared to zero in
+        the unscaled norms, the quotient was 0/0 = NaN and training_order failed for a representable map."""
+        result = pp.comparator_split_probe(self.config, triangle_hex_lattice(3), [[1e200]], [[1.0]], [0],
+                                           [[1.0], [2.0]], [[1.0], [2.0]], [10, 11])
+        self.assertTrue(result.passed, result.failed())
+        self.assertLessEqual(result.order_max_rel, 1e-15)
+        rng = np.random.default_rng(11)
+        a = (rng.standard_normal((30, 3)), rng.standard_normal((3, 30)))
+        b = (a[0] + 1e-3 * rng.standard_normal((30, 3)), a[1])
+        plain = pp._factored_relative_distance(a, b)
+        self.assertTrue(math.isfinite(plain) and plain > 0.0)
+        # Power-of-two units are exact: the distance is bitwise the same, tiny or huge (squares under-
+        # or overflow there unscaled), and with the scale split unevenly between the two factors.
+        for left, right in ((-500, -500), (500, 500), (-900, 0), (0, 900), (-1000, 1000)):
+            with self.subTest(left=left, right=right):
+                scaled = tuple((np.ldexp(lf, left), np.ldexp(rf, right)) for lf, rf in (a, b))
+                self.assertEqual(pp._factored_relative_distance(*scaled), plain)
+        zero = (np.zeros((30, 3)), np.zeros((3, 30)))
+        self.assertFalse(pp._factored_relative_distance(a, zero) <= 1.0)   # zero B still fails closed
+
     def test_training_order_is_measured_without_the_dense_operator(self):
         """Codex P2 on #114: two dense (M, M) operators were 6 GiB on torus_hex_lattice(128)."""
         from unittest import mock

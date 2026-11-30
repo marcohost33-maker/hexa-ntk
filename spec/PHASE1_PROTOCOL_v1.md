@@ -293,6 +293,18 @@ the probe reports its relations instead of raising, never as holding. Tests:
 `test_a_replaced_test_set_outside_the_metrics_domain_is_reported`,
 `test_targets_relation_reports_instead_of_raising`, and the control
 `test_substitute_targets_prefer_the_exact_swap`.
+(6) Codex P2 on `7dbaa5f`: `training_order` formed the Frobenius norms of
+the QR products unscaled, so a nonzero, representable operator near `1e-200`
+squared to zero in both norms (`0/0`, NaN; train `[[1e200]] -> [[1.0]]` on
+`triangle_hex_lattice(3)`) and one near `1e200` to `inf/inf`, and the relation
+failed although the reversed fit was identical. Each triangular factor is now
+scaled by a power of two before the products and norms and the exponents are
+put back at the end: exact, so every result that did not under- or overflow is
+bitwise unchanged, and the quotient no longer depends on the operator's units.
+A zero `B` still fails closed. Test:
+`test_training_order_does_not_depend_on_the_operators_units` (Codex's example,
+and power-of-two units from `2^-1000` to `2^1000` split between the factors give
+the bitwise same distance), red at `7dbaa5f`.
 
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256
