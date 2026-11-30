@@ -340,6 +340,11 @@ holds; sized for fewer than `2^48` steps. Tests:
 `test_training_order_keeps_the_cross_terms_of_unbalanced_factors` (red at
 `9d9cdb9`) and `test_replacement_shift_unit_keeps_every_step_finite_and_distinct`
 (red with the `2^(e_j - 20)` unit); 3 mutants retargeted, 3 new.
+Limit (same review): the QR works on the factors as given, so factors near the
+subnormal range (around `2^-1020`) lose precision inside the QR itself (relative
+about `1e-7` on the distance); this matters only at the tolerance edge and is not
+claimed away. Full probe 335/335 at `a974783`
+(`results/2026-11-30_full-probe-review-114.log`).
 
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256
