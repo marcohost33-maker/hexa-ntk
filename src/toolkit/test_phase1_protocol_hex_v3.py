@@ -2364,6 +2364,44 @@ class TestComparatorSplitProbe(unittest.TestCase):
         zero = (np.zeros((30, 3)), np.zeros((3, 30)))
         self.assertFalse(pp._factored_relative_distance(a, zero) <= 1.0)   # zero B still fails closed
 
+    def test_training_order_keeps_the_cross_terms_of_unbalanced_factors(self):
+        """Independent review 2026-11-30 of d902897: scaling each QR factor by its own largest entry
+        flushed the small cross terms to zero and returned 0.0 (passing any tolerance) for operators
+        that differ; only the norms of the products may be scaled."""
+        e1, e2 = np.array([[1.0], [0.0]]), np.array([[0.0], [1.0]])
+        a = (np.ldexp(e1, 1000), np.ldexp(e1.T, -1000))
+        b = (np.ldexp(e2, -100), np.ldexp(e2.T, 100))
+        self.assertEqual(pp._factored_relative_distance(a, b), math.sqrt(2.0))
+        # Bitwise the plain quotient of the 7dbaa5f evaluation wherever its squares neither under- nor
+        # overflow (random factors of ordinary size, ranks 1-4, unequal ranks).
+        rng = np.random.default_rng(3)
+        for ra, rb in ((1, 1), (2, 3), (4, 2)):
+            fa = (rng.standard_normal((25, ra)), rng.standard_normal((ra, 25)))
+            fb = (rng.standard_normal((25, rb)), rng.standard_normal((rb, 25)))
+            s1 = np.linalg.qr(np.hstack([fa[0], -fb[0]]), mode="r")
+            s2 = np.linalg.qr(np.vstack([fa[1], fb[1]]).T, mode="r")
+            t1, t2 = np.linalg.qr(fb[0], mode="r"), np.linalg.qr(fb[1].T, mode="r")
+            plain = float(np.linalg.norm(s1 @ s2.T) / np.linalg.norm(t1 @ t2.T))
+            with self.subTest(ranks=(ra, rb)):
+                self.assertEqual(pp._factored_relative_distance(fa, fb), plain)
+
+    def test_replacement_shift_unit_keeps_every_step_finite_and_distinct(self):
+        """Independent review 2026-11-30 of 675c366: with u = 2^(e - 20) the halved branch overflowed
+        from step 2^20 on, those steps gave no candidate and crafted training rows exhausted the
+        counting bound. u = max(1, 2^(e - 2 - L)) keeps every step finite and every step distinct."""
+        big = np.finfo(np.float64).max
+        for steps in (1, 5, 2 ** 20 + 1, 2 ** 30, 2 ** 48 - 1):
+            for top in (1.0, 3.0e5, 1.0e200, big / 2.0):
+                with self.subTest(steps=steps, top=top):
+                    unit = float(pp._replacement_shift_unit(np.array([top]), steps)[0])
+                    last = top + (steps - 0.5) * unit                     # the halved branch's largest value
+                    self.assertTrue(math.isfinite(last))
+                    self.assertGreaterEqual(unit, 2.0 * np.spacing(max(last, 1.0)))
+                    self.assertGreater(top + (steps - 0.5) * unit, top + (steps - 1.5) * unit)
+        self.assertEqual(float(pp._replacement_shift_unit(np.array([2.0]), 801)[0]), 1.0)  # ordinary rows
+        with self.assertRaises(ValueError):
+            pp._replacement_shift_unit(np.array([1.0]), 2 ** 48)
+
     def test_training_order_is_measured_without_the_dense_operator(self):
         """Codex P2 on #114: two dense (M, M) operators were 6 GiB on torus_hex_lattice(128)."""
         from unittest import mock

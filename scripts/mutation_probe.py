@@ -624,17 +624,31 @@ MUTANTS = (
            "    return LinearComparatorPoint(\n", SPP),
     # Split-probe guards of the Codex/review rounds on #114 (2026-11-29/30, PHASE1_PROTOCOL 2c items
     # (1)-(7)); each measured first by a single discrimination run, red exactly at its named test.
-    Mutant(P1, "        exponent = math.frexp(top)[1]\n", "        exponent = 0\n", SPP,
+    Mutant(P1, "    exponent = math.frexp(top)[1]\n    return float(np.ldexp(",
+           "    exponent = 0\n    return float(np.ldexp(", SPP,
            expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    # Independent review 2026-11-30 of d902897/675c366 (2c item 8): factors and products unscaled, only
+    # the norms; numpy division (fail closed); the shift unit sized to the number of steps.
+    Mutant(P1, "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n",
+           "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n"
+           "    s1 = np.ldexp(s1, -math.frexp(float(np.max(np.abs(s1))))[1])\n", SPP,
+           expect=("test_training_order_keeps_the_cross_terms_of_unbalanced_factors",)),
+    Mutant(P1, "        return float(np.float64(_frobenius_norm(s1 @ s2.T)) / "
+           "np.float64(_frobenius_norm(t1 @ t2.T)))\n",
+           "        return float(_frobenius_norm(s1 @ s2.T) / _frobenius_norm(t1 @ t2.T))\n", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.maximum(1.0, np.ldexp(1.0, exponents - 20))\n", SPP,
+           expect=("test_replacement_shift_unit_keeps_every_step_finite_and_distinct",)),
     Mutant(P1, "    order_rel = _factored_relative_distance("
            "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n",
            "    order_rel = 0.0 * model.matrix().sum() + _factored_relative_distance("
            "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n", SPP,
            expect=("test_training_order_is_measured_without_the_dense_operator",)),
-    Mutant(P1, "                unit = np.maximum(1.0, np.ldexp(1.0, exponents - 20))\n",
-           "                unit = np.ones_like(top)\n", SPP,
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.ones(len(exponents))\n", SPP,
            expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
-    Mutant(P1, "    for step in range(2 * rows * len(train_rows) + 1):\n", "    for step in range(64):\n", SPP,
+    Mutant(P1, "    steps = 2 * rows * len(train_rows) + 1\n", "    steps = 64\n", SPP,
            expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
     Mutant(P1, "        if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):\n",
            "        if True:\n", SPP, expect=("test_replacement_inputs_never_reproduce_a_training_row",)),

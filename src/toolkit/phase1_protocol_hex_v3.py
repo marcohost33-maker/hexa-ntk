@@ -956,29 +956,37 @@ def _factored_relative_distance(a: Tuple[np.ndarray, np.ndarray], b: Tuple[np.nd
     ``A ~ B``, which is the case this relation measures. A zero ``B`` gives NaN/inf, and the
     relation's ``<=`` then fails closed, as the dense quotient did.
 
-    Each triangular factor is scaled by a power of two (its largest entry to [0.5, 1)) before the
-    products and norms, and the exponents are put back at the end: exact, so wherever the plain
-    evaluation neither underflows nor overflows the result is bitwise the same; but the quotient no
-    longer depends on the operator's units. Unscaled, a nonzero operator with entries near 1e-200
-    squared to zero in the norms (0/0, NaN) and one near 1e200 to inf (inf/inf), and
-    ``training_order`` failed for a representable map (Codex P2 on #114 at 7dbaa5f).
+    The Frobenius norm of each product is taken with an exact power-of-two scaling of that product
+    (its largest entry to [0.5, 1)): numpy squares the entries unscaled, so a nonzero, representable
+    operator near 1e-200 gave 0/0 (NaN) and one near 1e200 inf/inf, and ``training_order`` failed for
+    a representable map (Codex P2 on #114 at 7dbaa5f). Wherever the squares neither under- nor
+    overflow the result is bitwise the one of the plain norm. The factors and their products are
+    not scaled: scaling each triangular factor by its own largest entry (d902897) flushed the small
+    cross terms that carry ``A - B`` to zero and returned 0.0 for operators that differ
+    (``La = 2^1000 e1``, ``Ra = 2^-1000 e1^T``, ``Lb = 2^-100 e2``, ``Rb = 2^100 e2^T``: 0.0 instead
+    of sqrt(2); independent review 2026-11-30), which passes any tolerance.
     """
     la, ra = (np.asarray(f, dtype=np.float64) for f in a)
     lb, rb = (np.asarray(f, dtype=np.float64) for f in b)
-
-    def unit(x: np.ndarray) -> Tuple[np.ndarray, int]:
-        top = float(np.max(np.abs(x))) if x.size else 0.0
-        if top == 0.0 or not math.isfinite(top):
-            return x, 0
-        exponent = math.frexp(top)[1]
-        return np.ldexp(x, -exponent), exponent
-
-    s1, e1 = unit(np.linalg.qr(np.hstack([la, -lb]), mode="r"))
-    s2, e2 = unit(np.linalg.qr(np.vstack([ra, rb]).T, mode="r"))
-    t1, f1 = unit(np.linalg.qr(lb, mode="r"))
-    t2, f2 = unit(np.linalg.qr(rb.T, mode="r"))
+    s1 = np.linalg.qr(np.hstack([la, -lb]), mode="r")
+    s2 = np.linalg.qr(np.vstack([ra, rb]).T, mode="r")
+    t1 = np.linalg.qr(lb, mode="r")
+    t2 = np.linalg.qr(rb.T, mode="r")
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        return float(np.ldexp(np.linalg.norm(s1 @ s2.T) / np.linalg.norm(t1 @ t2.T), e1 + e2 - f1 - f2))
+        return float(np.float64(_frobenius_norm(s1 @ s2.T)) / np.float64(_frobenius_norm(t1 @ t2.T)))
+
+
+def _frobenius_norm(x: np.ndarray) -> float:
+    """``||x||_F`` with an exact power-of-two scaling, so the squares neither under- nor overflow.
+
+    Bitwise ``np.linalg.norm(x)`` wherever that one neither under- nor overflows; non-finite entries
+    give a non-finite norm, a zero matrix 0.0.
+    """
+    top = float(np.max(np.abs(x))) if x.size else 0.0
+    if top == 0.0 or not math.isfinite(top):
+        return float(np.linalg.norm(x))
+    exponent = math.frexp(top)[1]
+    return float(np.ldexp(np.linalg.norm(np.ldexp(x, -exponent)), exponent))
 
 
 def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set) -> np.ndarray:
@@ -992,37 +1000,56 @@ def _replacement_inputs(x_test: np.ndarray, keep: int, train_rows: set) -> np.nd
     cannot overflow: a non-finite replacement would make the scored path refuse its own input
     (``ValueError``, review 2026-11-30 on #114).
 
-    The shift of row j is ``(0.5 + step) * u_j`` with ``u_j = max(1, 2^(e_j - 20))`` and ``e_j`` the
-    binary exponent of the row's largest entry: a unit shift rounds away on a row near ``1e307``,
-    so every step gave the same row and a halved test row equal to a training row exhausted the
-    attempts (train ``[[5e307]]``, test ``[[1e308], [8e307]]``; Codex P2 on #114 at 7dbaa5f). With
-    ``u_j`` each step moves the row by at least ``2^33`` of its ulps, and the halved branch stays
-    finite (``|x / 2| < 2^1023``, shift below ``2^1010``). A row meets a given training row at most
-    once per branch, so ``2 * rows * train + 1`` steps always find a free shift; exhaustion would
-    raise ``ValueError``, which the relation reports as not holding instead of aborting the probe.
+    The shift of row j is ``(0.5 + step) * u_j`` with ``u_j = max(1, 2^(e_j - 2 - L))``, ``e_j`` the
+    binary exponent of the row's largest entry and ``L`` the bit length of the number of steps ``n``.
+    A unit shift rounds away on a row near ``1e307``, so every step gave the same row and a halved
+    test row equal to a training row exhausted the attempts (train ``[[5e307]]``, test
+    ``[[1e308], [8e307]]``; Codex P2 on #114 at 7dbaa5f). With ``u_j``: (a) ordinary rows
+    (``|x| < 2^(1 + L)``) keep the unit shift; (b) every step moves a row by at least two of its ulps
+    (``L <= 48``), so the steps of one branch give distinct rows; (c) the whole shift stays below
+    ``2^(e_j - 2)``, so the halved branch (``|x / 2| < 2^1023``) is finite for every step and each
+    step yields a candidate. A row then meets a given training row at most once per branch, so
+    ``n = 2 * rows * train + 1`` steps always find a free shift. A first version tied ``u_j`` to
+    ``2^(e_j - 20)``; the halved branch overflowed from step ``2^20`` on, those steps gave no
+    candidate and ``2^20`` crafted training rows exhausted the bound (independent review
+    2026-11-30). Exhaustion would raise ``ValueError``, which the relation reports as not holding.
     """
     rows = x_test.shape[0]
-    for step in range(2 * rows * len(train_rows) + 1):
+    steps = 2 * rows * len(train_rows) + 1
+    for step in range(steps):
         others = None
         for factor in (2.0, 0.5):
             with np.errstate(over="ignore", invalid="ignore"):
                 base = x_test[::-1] * factor
                 if not np.all(np.isfinite(base)):
                     continue
-                top = np.max(np.abs(base), axis=1)
-                exponents = np.array([math.frexp(float(t))[1] for t in top])
-                unit = np.maximum(1.0, np.ldexp(1.0, exponents - 20))
+                unit = _replacement_shift_unit(np.max(np.abs(base), axis=1), steps)
                 candidate = base + ((0.5 + step) * unit)[:, None]
             if np.all(np.isfinite(candidate)):
                 others = candidate
                 break
         if others is None:
-            continue
+            raise ValueError("no finite replacement inputs (unreachable: the halved branch is finite)")
         others[keep] = x_test[keep]
         hashes = _row_hashes(others)
         if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):
             return others
     raise ValueError("no replacement inputs disjoint from the training rows (unreachable by counting)")
+
+
+def _replacement_shift_unit(top: np.ndarray, steps: int) -> np.ndarray:
+    """Shift unit ``u_j = max(1, 2^(e_j - 2 - L))`` of ``_replacement_inputs``; ``top`` = each row's max |entry|.
+
+    ``e_j`` is the binary exponent of ``top_j`` and ``L`` the bit length of ``steps``. For every
+    step ``k < steps``: ``(0.5 + k) * u_j < 2^(e_j - 2)`` where ``u_j > 1`` (the halved branch,
+    ``top < 2^1023``, stays finite), and ``u_j`` is at least two ulps of any value below
+    ``2^(e_j + 1)`` (distinct steps give distinct rows). Sized for ``steps < 2^48``; more raise.
+    """
+    bits = int(steps).bit_length()
+    if bits > 48:
+        raise ValueError(f"{steps} replacement steps exceed the 2^48 the shift unit is sized for")
+    exponents = np.array([math.frexp(float(t))[1] for t in np.ravel(top)], dtype=np.int64)
+    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))
 
 
 def _substitute_targets(y_test: np.ndarray, predictions: np.ndarray, lattice: HexLattice) -> Optional[np.ndarray]:

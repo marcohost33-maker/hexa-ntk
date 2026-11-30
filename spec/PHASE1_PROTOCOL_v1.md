@@ -318,6 +318,28 @@ find a free shift (counting, not a fixed number of attempts); exhaustion would
 be a `ValueError`, reported by the relation as not holding. Test:
 `test_replacement_shifts_move_every_row_and_always_find_a_free_one` (Codex's
 example; 100 training rows blocking the first 100 shifts), red at `d902897`.
+(8) Independent review 2026-11-30 of items (6) and (7), each finding reproduced
+first. (a) Item (6) scaled each triangular QR factor by its own largest entry;
+entries far below it flushed to zero and the cross terms that carry `A - B` with
+them, so the distance was 0.0 (passing any tolerance) for operators that differ
+(`La = 2^1000 e1`, `Ra = 2^-1000 e1^T`, `Lb = 2^-100 e2`, `Rb = 2^100 e2^T`: 0.0
+instead of `sqrt(2)`), and "bitwise unchanged" did not hold. Now the factors and
+their products are unscaled, as at `7dbaa5f`, and only the Frobenius norm of each
+product is taken with an exact power-of-two scaling (`_frobenius_norm`): bitwise
+the plain norm wherever its squares neither under- nor overflow, and item (6)'s
+`1e-200` example still passes; the quotient is a numpy division, so a zero `B`
+gives inf/NaN (fail closed) instead of `ZeroDivisionError`. The probe could not
+reach the flush (the POD factors are balanced), the helper could. (b) Item (7)'s
+unit `2^(e_j - 20)` let the halved branch overflow from step `2^20` on; those
+steps gave no candidate and `2^20` crafted training rows exhausted the "always"
+bound (a `ValueError`, reported as not holding: a false negative, never a false
+pass). The unit is now `max(1, 2^(e_j - 2 - L))` with `L` the bit length of the
+number of steps (`_replacement_shift_unit`): the whole shift stays below
+`2^(e_j - 2)`, so every step yields a finite candidate and the counting argument
+holds; sized for fewer than `2^48` steps. Tests:
+`test_training_order_keeps_the_cross_terms_of_unbalanced_factors` (red at
+`9d9cdb9`) and `test_replacement_shift_unit_keeps_every_step_finite_and_distinct`
+(red with the `2^(e_j - 20)` unit); 3 mutants retargeted, 3 new.
 
 `ComparatorSplitProbe` carries `passed` (AND of all relations), the
 relations with a measured detail each, `num_train`, `num_test`, the SHA-256
