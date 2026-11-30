@@ -86,6 +86,36 @@
     the D4 criterion. Which budget D4 uses, and whether a frozen order is acceptable, stay open owner
     questions; the preregistration is not changed.
 
+- **Amendment 2026-11-10 (config binding is fail-closed).** `predict_gino(model, lattice, u0, config,
+  *, allow_unbound=False)` requires the digest of `config` bound to the model by `build_gino`
+  (attribute `_hexantk_gino_config_digest`), found on the model or on any submodule, so a wrapper
+  (DistributedDataParallel, a caller's module) keeps the binding of the model inside it; two different
+  bindings in one model are refused. A model without a binding (a test double, a GINO built outside
+  `build_gino`) is refused unless the caller passes `allow_unbound=True` and vouches for its config.
+  Before, an unbound model passed silently, so a run of a foreign GINO (other modes, channels or radius)
+  could be attributed to any config's digest -- internal NR SF-R46-01 ("an optional checker whose absence
+  skips the guard is fail-open"; a docstring does not make it safe in a public API). Measured red on
+  0b3f21d with a foreign model under the default config; with the real neuraloperator 2.0.0 backend the
+  existing wrapper test passes without `allow_unbound`, five dtype tests on test doubles pass it explicitly.
+- **Amendment 2026-11-23 (two readings checked against the real backend).** (1) *Spectral budget.* An
+  external review (007acc2, 2026-11-21) read `m * (m/2 + 1)` as `9 * 5.5` for an odd mode count. In this
+  contract `m` is the mode count rounded UP to an even number, so `m/2` is an integer and the formula is
+  `m * (m // 2 + 1)`, as `GinoPhase1Config.__post_init__` computes it. Now checked against the pinned
+  backend (`test_spectral_budget_formula_bounds_the_real_spectral_weights`, n_modes 3-6): every dense
+  spectral weight has shape `[H, H, n_modes, n_modes // 2 + 1]` in complex64, the formula equals the real
+  bytes for an even count and bounds them for an odd one. The formula text above stays as written.
+  (2) *DistributedDataParallel as a wrapper.* The amendment of 2026-11-10 names DDP as a wrapper behind
+  which the config binding is found. The binding search is wrapper-agnostic and is tested with a generic
+  wrapper module. With the real backend, DDP on gloo cannot wrap the GINO at all in torch 2.6.0: its
+  construction broadcast refuses the complex64 spectral weights (`spec/GINO_TRAINING_PHASE1_v1.md`
+  section 8a). NCCL was not run.
+- **Amendment 2026-11-27 (never data-parallel, owner decision).** The owner decided owner question 7 of
+  `spec/GINO_TRAINING_PHASE1_v1.md`: GINO is never trained data-parallel. `build_gino` sets
+  `ddp_hex_v3.DATA_PARALLEL_REFUSAL_ATTR` on every model it returns, with the reason
+  `GINO_DATA_PARALLEL_REFUSAL` (names that spec's section 8a); `HexTrainingRunner` and
+  `ddp_hex_v3.refuse_data_parallel` then raise `DataParallelRefusedError`. Nothing else about the model
+  changes (the attribute is not part of `state_dict()`).
+
 ## Testing and falsification
 
 - Construct a config with `(R=128, m=63, C=512, L=16)` without allocating neuraloperator; it MUST be rejected due to the combined budget even though every *individual* ceiling passes.

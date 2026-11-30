@@ -1,0 +1,371 @@
+{
+  "alias": {
+    "holds": true,
+    "per_parameter": {
+      "gino.fno_blocks.convs.0.weight.tensor": {
+        "moved": true,
+        "same_storage": true,
+        "values_equal": true
+      },
+      "gino.fno_blocks.convs.1.weight.tensor": {
+        "moved": true,
+        "same_storage": true,
+        "values_equal": true
+      }
+    }
+  },
+  "data": "synthetic standard-normal tensors on the N = 32 triangle lattice; no T1 data",
+  "environment": {
+    "neuraloperator": "2.0.0",
+    "numpy": "2.5.3",
+    "platform": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "torch": "2.6.0+cu124",
+    "torch_threads_in_ranks": 1
+  },
+  "gino_config": {
+    "backend": "neuraloperator==2.0.0",
+    "geometry_semantics": "shared-euclidean-v1",
+    "hidden_channels": 8,
+    "latent_resolution": 16,
+    "n_layers": 2,
+    "n_modes": 4,
+    "radius_factor": 2.5,
+    "resource_policy": "GINO_ADAPTER_PHASE1_v2"
+  },
+  "gradients": {
+    "I1_bitwise_vs_halves": true,
+    "I2_within_tolerance_vs_full_batch": true,
+    "names_match": true,
+    "per_parameter": {
+      "gino.fno_blocks.channel_mlp.0.fcs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 9.094947017729282e-13,
+        "operand_scale": 9.710152517072856e-05,
+        "tolerance": 7.408258451135907e-10
+      },
+      "gino.fno_blocks.channel_mlp.0.fcs.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 9.094947017729282e-13,
+        "operand_scale": 4.2366467823740095e-05,
+        "tolerance": 3.2323049792282177e-10
+      },
+      "gino.fno_blocks.channel_mlp.0.fcs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 3.637978807091713e-12,
+        "operand_scale": 0.00028385984478518367,
+        "tolerance": 2.165678747445554e-09
+      },
+      "gino.fno_blocks.channel_mlp.0.fcs.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 9.094947017729282e-13,
+        "operand_scale": 3.60263220500201e-05,
+        "tolerance": 2.7485902442947463e-10
+      },
+      "gino.fno_blocks.channel_mlp.1.fcs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 3.637978807091713e-12,
+        "operand_scale": 0.0002688111853785813,
+        "tolerance": 2.050866587666178e-09
+      },
+      "gino.fno_blocks.channel_mlp.1.fcs.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 3.637978807091713e-12,
+        "operand_scale": 0.00013802792818751186,
+        "tolerance": 1.0530695204735707e-09
+      },
+      "gino.fno_blocks.channel_mlp.1.fcs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.6370904631912708e-11,
+        "operand_scale": 0.0005137581611052155,
+        "tolerance": 3.919663704721188e-09
+      },
+      "gino.fno_blocks.channel_mlp.1.fcs.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.8189894035458565e-12,
+        "operand_scale": 9.15100026759319e-05,
+        "tolerance": 6.981659139704277e-10
+      },
+      "gino.fno_blocks.channel_mlp_skips.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 4.547473508864641e-13,
+        "operand_scale": 4.059146885992959e-05,
+        "tolerance": 3.096883305353515e-10
+      },
+      "gino.fno_blocks.channel_mlp_skips.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 3.865352482534945e-12,
+        "operand_scale": 8.783219527686015e-05,
+        "tolerance": 6.701064703129589e-10
+      },
+      "gino.fno_blocks.convs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.2737367544323206e-13,
+        "operand_scale": 1.9440085452515632e-05,
+        "tolerance": 1.4831608163845544e-10
+      },
+      "gino.fno_blocks.convs.0.weight.tensor": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.1368683772161603e-13,
+        "operand_scale": 4.637081019609468e-06,
+        "tolerance": 3.537812057197165e-11
+      },
+      "gino.fno_blocks.convs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.8189894035458565e-12,
+        "operand_scale": 0.0001464663801016286,
+        "tolerance": 1.117449799359349e-09
+      },
+      "gino.fno_blocks.convs.1.weight.tensor": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.8189894035458565e-12,
+        "operand_scale": 6.261035741772503e-05,
+        "tolerance": 4.776791184823992e-10
+      },
+      "gino.fno_blocks.fno_skips.0.conv.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.1368683772161603e-13,
+        "operand_scale": 4.64295044366736e-06,
+        "tolerance": 3.5422900723780515e-11
+      },
+      "gino.fno_blocks.fno_skips.1.conv.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 9.094947017729282e-13,
+        "operand_scale": 6.250431761145592e-05,
+        "tolerance": 4.768700989643548e-10
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.4868995751603507e-14,
+        "operand_scale": 8.82331434581829e-08,
+        "tolerance": 6.731654621748573e-13
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 5.3290705182007514e-14,
+        "operand_scale": 8.823315056361025e-08,
+        "tolerance": 6.731655163849659e-13
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 4.263256414560601e-14,
+        "operand_scale": 2.7703237037712825e-07,
+        "tolerance": 2.1135892515344867e-12
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 9.237055564881302e-14,
+        "operand_scale": 2.2617746253672522e-07,
+        "tolerance": 1.7255970957696931e-12
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.2.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 8.526512829121202e-14,
+        "operand_scale": 8.485725402351818e-07,
+        "tolerance": 6.474094697839217e-12
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.2.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 6.750155989720952e-14,
+        "operand_scale": 1.994112892589328e-07,
+        "tolerance": 1.5213873997416139e-12
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.3.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 4.547473508864641e-13,
+        "operand_scale": 1.1418425856390968e-05,
+        "tolerance": 8.711567578423285e-11
+      },
+      "gino.gno_in.integral_transform.channel_mlp.fcs.3.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.8421709430404007e-13,
+        "operand_scale": 9.938653420249466e-07,
+        "tolerance": 7.582590805244038e-12
+      },
+      "gino.gno_out.integral_transform.channel_mlp.fcs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 3.8198777474462986e-11,
+        "operand_scale": 0.00017296121222898364,
+        "tolerance": 1.3195893266981784e-09
+      },
+      "gino.gno_out.integral_transform.channel_mlp.fcs.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.4733814168721437e-10,
+        "operand_scale": 0.00017296125588472933,
+        "tolerance": 1.3195896597650858e-09
+      },
+      "gino.gno_out.integral_transform.channel_mlp.fcs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.2369127944111824e-10,
+        "operand_scale": 0.000726441154256463,
+        "tolerance": 5.542306169559197e-09
+      },
+      "gino.gno_out.integral_transform.channel_mlp.fcs.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.837623469531536e-10,
+        "operand_scale": 0.0008403033716604114,
+        "tolerance": 6.411005948336879e-09
+      },
+      "gino.gno_out.integral_transform.channel_mlp.fcs.2.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 4.0745362639427185e-10,
+        "operand_scale": 0.005352613981813192,
+        "tolerance": 4.083720384073786e-08
+      },
+      "gino.gno_out.integral_transform.channel_mlp.fcs.2.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 4.3655745685100555e-10,
+        "operand_scale": 0.0012004510499536991,
+        "tolerance": 9.158714675550073e-09
+      },
+      "gino.lifting.fcs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 9.094947017729282e-13,
+        "operand_scale": 8.069421164691448e-05,
+        "tolerance": 6.156479770424994e-10
+      },
+      "gino.lifting.fcs.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.842170943040401e-14,
+        "operand_scale": 1.356155848952767e-06,
+        "tolerance": 1.0346648017522941e-11
+      },
+      "gino.lifting.fcs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 7.275957614183426e-12,
+        "operand_scale": 0.00028547426336444914,
+        "tolerance": 2.1779957837253505e-09
+      },
+      "gino.lifting.fcs.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.8189894035458565e-12,
+        "operand_scale": 0.00011533740325830877,
+        "tolerance": 8.799545536675168e-10
+      },
+      "gino.projection.fcs.0.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 5.820766091346741e-11,
+        "operand_scale": 0.004128245171159506,
+        "tolerance": 3.1496011132503554e-08
+      },
+      "gino.projection.fcs.0.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.546585164964199e-11,
+        "operand_scale": 0.000578080303966999,
+        "tolerance": 4.41040270970916e-09
+      },
+      "gino.projection.fcs.1.bias": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 2.7939677238464355e-09,
+        "operand_scale": 0.038911331444978714,
+        "tolerance": 2.9686989932997676e-07
+      },
+      "gino.projection.fcs.1.weight": {
+        "bitwise_vs_halves": true,
+        "max_abs_diff_vs_full_batch": 1.1641532182693481e-10,
+        "operand_scale": 0.007163678295910358,
+        "tolerance": 5.465452801445281e-08
+      }
+    },
+    "ran": true,
+    "ranks": [
+      {
+        "run": {
+          "ok": true,
+          "value": {
+            "complex_params_without_grad": true
+          }
+        }
+      },
+      {
+        "run": {
+          "ok": true,
+          "value": {
+            "complex_params_without_grad": true
+          }
+        }
+      }
+    ]
+  },
+  "optimizer": {
+    "adam": {
+      "bitwise": true,
+      "entries": 1536,
+      "entries_differing": 0,
+      "max_abs_diff": 0.0
+    },
+    "sgd": {
+      "bitwise": false,
+      "entries": 1536,
+      "entries_differing": 50,
+      "max_abs_diff": 1.7881393432617188e-07
+    }
+  },
+  "premise": {
+    "as_recorded": true,
+    "ranks": [
+      {
+        "ddp_construction": {
+          "error": "Invalid scalar type",
+          "error_type": "RuntimeError",
+          "ok": false
+        }
+      },
+      {
+        "ddp_construction": {
+          "error": "Invalid scalar type",
+          "error_type": "RuntimeError",
+          "ok": false
+        }
+      }
+    ]
+  },
+  "runner": {
+    "aliases_saved": {
+      "adam": {
+        "errors": [
+          "Cannot save multiple tensors or storages that view the same data as different types",
+          "checkpoint save at epoch 0 failed on rank(s) [0] (see their logs)"
+        ],
+        "ranks_bitwise_equal": false,
+        "ranks_ok": false
+      },
+      "sgd": {
+        "errors": [
+          "Cannot save multiple tensors or storages that view the same data as different types",
+          "checkpoint save at epoch 0 failed on rank(s) [0] (see their logs)"
+        ],
+        "ranks_bitwise_equal": false,
+        "ranks_ok": false
+      }
+    },
+    "aliases_saved_refused_as_recorded": true,
+    "views_dropped": {
+      "adam": {
+        "errors": [],
+        "max_abs_diff_vs_single_process": 0.0005874871276319027,
+        "ranks_bitwise_equal": true,
+        "ranks_ok": true
+      },
+      "sgd": {
+        "errors": [],
+        "max_abs_diff_vs_single_process": 3.725290298461914e-09,
+        "ranks_bitwise_equal": true,
+        "ranks_ok": true
+      }
+    },
+    "views_dropped_ranks_equal": true
+  },
+  "setup": {
+    "eps32": 1.1920928955078125e-07,
+    "per_rank_batch": 2,
+    "tolerance_factor": 64,
+    "world": 2
+  },
+  "source": {
+    "bound": true,
+    "git_sha": "403491494ab50349e2ec1011e9323b0a74fd1fe2",
+    "github_sha": null,
+    "worktree_dirty": false
+  }
+}

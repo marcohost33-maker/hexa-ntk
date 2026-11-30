@@ -18,17 +18,38 @@ missing dependencies or import errors would make every mutant look killed. A
 mutant counts as KILLED only if its run executed tests ("Ran N tests", N > 0)
 and ended in "FAILED (...)".
 
+Static validity (2026-11-09, PR #102): a red run is no kill when the mutant
+itself is broken. A mutant that calls ``self.<name>`` which the module never
+defines (a helper removed after the mutant was written: 40ff255 removed
+``_scaler_active`` and a mutant calling it was "killed" by an AttributeError,
+not by a test) or that leaves the module unparsable is INVALID before any test
+runs (``static_invalid``). ``test_hex_timestep_contract`` checks the whole
+catalogue the same way in the fast unit gate.
+
+Which test killed it (2026-11-10, internal NR "Handdiskriminierung als
+Sammelzahl verdeckte blinde Falsifier", Digi #21): a red test class says
+nothing about WHICH test saw the mutant; a test named after a guard can stay
+green while another test of the class happens to fail. Every run therefore
+records the failing test methods (``killed_by``, as the Stryker
+mutation-testing report schema does), and a mutant may name the tests that
+must fail (``expect``). If one of them stays green the verdict is
+KILLED_ELSEWHERE: the mutant died, but not of the test meant to pin it, and
+that counts as not killed.
+
 Run from anywhere (every file is restored, also on failure):
     python scripts/mutation_probe.py
-Exit codes: 0 every mutant killed; 1 a mutant survived or a run was not a
-valid test failure; 2 a mutant no longer applies (source moved on); 3 the
+Exit codes: 0 every mutant killed; 1 a mutant survived, was killed elsewhere
+than its expected tests, or a run was not a valid test failure; 2 a mutant no longer applies (source moved on); 3 the
 baseline is red (the probe proves nothing then).
 """
 from __future__ import annotations
 
+import builtins
+import functools
 import pathlib
 import re
 import subprocess
+import symtable
 import sys
 from typing import NamedTuple
 
@@ -41,6 +62,8 @@ class Mutant(NamedTuple):
     original: str
     mutated: str
     test: str
+    # test methods (names without class) that must be among the failures
+    expect: tuple[str, ...] = ()
 
 
 CK = "checkpoint_integration_hex_v3.py"
@@ -51,11 +74,34 @@ RC = "reference_case_hex_v3.py"
 FV = "hex_fv_solver_hex_v3.py"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
+LB = "linear_baseline_hex_v3.py"
 NT = "ntk_trajectory_hex_v3.py"
 DDP = "ddp_hex_v3.py"
 T2 = "test_ddp_hex_v3.TestTwoRanks"
 I82 = "test_phase1_protocol_hex_v3.TestIssue82Residuals"
+RBC = "test_phase1_protocol_hex_v3.TestRefinedBaselineCurve"
+FRR = "test_phase1_protocol_hex_v3.TestFairRefinementAndRichardson"
 ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
+NF = "test_runner_hex_v3.TestNonFiniteGradient"
+CS = "test_runner_hex_v3.TestConsecutiveSkips"
+SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
+SD = "test_ddp_hex_v3.TestResumeStateDigest"
+CS8 = "test_ddp_hex_v3.TestComparableState"
+W1 = "test_ddp_hex_v3.TestWorldSizeOne"
+W3 = "test_ddp_hex_v3.TestCarriersWP3"
+GT = "gino_training_hex_v3.py"
+GM = "test_gino_training_hex_v3.TestGinoRunnerModule"
+GL = "test_gino_training_hex_v3.TestRelativeL2Loss"
+GD = "test_gino_training_hex_v3.TestRunnerPairDataset"
+GS = "test_gino_training_hex_v3.TestMeanRelL2"
+GB = "test_gino_training_hex_v3.TestBuildPhase1Runner"
+GR = "test_gino_training_hex_v3.TestPhase1TrainingRecipe"
+_SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
+                " and _is_method(inspect.getattr_static(cls, attr, None))\n")
+RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
+CO = "test_other_optimizer_or_scheduler_at_construction_fails_both"
+RW = "test_resume_with_other_weights_on_one_rank_fails_both"
+DV = "test_ranks_applying_other_gradients_stop_before_any_checkpoint"
 
 MUTANTS = (
     # #40 P3-2: non-main ranks store the raw metric object.
@@ -346,9 +392,10 @@ MUTANTS = (
     Mutant(RU, "        if self.dist is None:\n            return self._save_checkpoints_local(",
            "        if True:\n            return self._save_checkpoints_local(", T2),
     Mutant(RU, "        if self.dist is not None:\n            self._require_equal_batch_count()\n", "", T2),
-    Mutant(RU, "        if self.dist.any_true(ref != mine):\n"
-           "            raise DistributedContractError(\"resumed model",
-           "        if False:\n            raise DistributedContractError(\"resumed model", T2),
+    # v1.3: the weights are one of five resume digests; the stop itself has its own mutant below
+    Mutant(RU, '            ("model weights", _module_digest(self.raw_model, model_skip)),\n',
+           '            ("model weights", _state_digest(None)),\n', T2,
+           expect=(RW,)),
     Mutant(RU, '        report = self.dist.run_agreed(self._resume_local, what="resume")\n',
            "        report = self._resume_local()\n", T2),
     Mutant(RU, "            loss_sum, loss_n, grad_sum, grad_n = self.dist.all_reduce_sum(\n"
@@ -452,6 +499,74 @@ MUTANTS = (
            "        padded = -(-self.dataset_len // self.num_replicas) * self.num_replicas\n"
            "        return iter([i % max(self.dataset_len, 1) for i in range(self.rank, padded, self.num_replicas)])\n",
            "test_ddp_hex_v3.TestExactDistributedEvalSampler"),
+    # DDP_RUNNER v1.2 section 3.7 / NTK-R5-NR03: a non-finite gradient norm skips the
+    # update (no NaN weights, EMA or checkpoints), a non-finite parameter after the
+    # step stops the run, and the ranks must agree that all or none skipped.
+    # R12 phase 2: the no-scaler skip reads the shared ``take`` (retargeted, same guard)
+    Mutant(RU, "            if not take:\n", "            if False:\n", NF),
+    Mutant(RU, "            self._check_parameters_finite()\n", "            pass\n", NF),
+    Mutant(RU, "                if not stepped:\n"
+               "                    self._record_skipped_update(batch, loss_val, grad_norm_val)\n",
+           "                if not stepped:\n                    pass\n", NF),
+    # second round: the GradScaler's own skip (scale backoff) skips the EMA and counts as skipped
+    # (third round: retargeted, the backoff test is now an assignment)
+    Mutant(RU, "            backoff = self.grad_scaler.get_scale() < scale_before\n",
+           "            backoff = False\n", NF),
+    Mutant(RU, "            backoff = self.grad_scaler.get_scale() < scale_before\n",
+           "            backoff = self.grad_scaler.get_scale() != scale_before\n", NF),
+    # third round (HX102-02/-04): a non-finite norm unscale_ did not see skips scaler.step,
+    # and only a scale backoff is routine (no capsule)
+    Mutant(RU, "        take = math.isfinite(grad_norm_val)\n", "        take = True\n", NF),
+    # (the replacement called _scaler_active(), removed in 40ff255: the mutant then died of
+    # an AttributeError, not of a test; it now says what the removed helper said)
+    Mutant(RU, "        if self._scaler_backoff:\n", "        if self.grad_scaler is not None:\n", NF),
+    # third round (HX102-01): an OSError recording a skipped update escapes the held region
+    # (HX102-03 put the skip count between the record and the except: site moved with it)
+    Mutant(RU, "                        self._count_skip(batch, loss_val, counts=not self._routine_backoff())\n"
+               "                except Exception as exc:\n",
+           "                        self._count_skip(batch, loss_val, counts=not self._routine_backoff())\n"
+           "                except Exception as exc:\n"
+           "                    if isinstance(exc, OSError):\n"
+           "                        raise\n", "test_ddp_hex_v3.TestWorldSizeOne"),
+    Mutant(RU, "            if p.numel() and (p.is_floating_point() or p.is_complex()):\n",
+           "            if p.is_floating_point() or p.is_complex():\n", NF),
+    Mutant(RU, "        finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float(\"inf\")))).all()\n",
+           "        finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, 2.0))).all()\n", NF),
+    Mutant(RU, "        if self.config.check_finite_params:\n", "        if True:\n", NF),
+    # (the round-2b is_enabled() guard is gone: since HX102-02 a non-finite norm skips
+    # before scaler.step, so a disabled scaler behaves like none and its mutant was
+    # equivalent -- M167 survived the full probe on 3ba3835; the behaviour stays pinned by
+    # test_disabled_grad_scaler_takes_the_no_scaler_path)
+    # HX102-03 (E1109-06a): max_consecutive_skips -- reset on a healthy step, the
+    # exact limit, 0 = off, both skip paths, the routine-backoff exemption, the
+    # count in both resume checkpoints and its restore, the agreed stop under DDP
+    Mutant(RU, "            self._consecutive_skips = 0\n            return loss_val, True, grad_norm_val\n",
+           "            return loss_val, True, grad_norm_val\n", CS),
+    Mutant(RU, "        if limit == 0 or self._consecutive_skips < limit:\n",
+           "        if limit == 0 or self._consecutive_skips <= limit:\n", CS),
+    Mutant(RU, "        if limit == 0 or self._consecutive_skips < limit:\n",
+           "        if self._consecutive_skips < limit:\n", CS),
+    Mutant(RU, "                self._count_skip(batch, loss_val, counts=True)\n", "", CS),
+    # two lines: the single 20-space line is also a substring of the 24-space DDP one
+    Mutant(RU, "                    self._record_skipped_update(batch, loss_val, grad_norm_val)\n"
+               "                    self._count_skip(batch, loss_val, counts=not self._routine_backoff())\n",
+           "                    self._record_skipped_update(batch, loss_val, grad_norm_val)\n", CS),
+    Mutant(RU, "                        self._count_skip(batch, loss_val, counts=not self._routine_backoff())\n"
+               "                except Exception as exc:\n",
+           "                except Exception as exc:\n", T2),
+    Mutant(RU, "        return self._scaler_backoff and self.grad_scaler.get_scale() > 0\n",
+           "        return self._scaler_backoff\n", CS),
+    Mutant(RU, "        return self._scaler_backoff and self.grad_scaler.get_scale() > 0\n",
+           "        return False\n", CS),
+    Mutant(RU, "        self._consecutive_skips = skips\n", "        pass\n", CS),
+    Mutant(RU, '"mid_epoch": record, "consecutive_skips": self._consecutive_skips}',
+           '"mid_epoch": record}', CS),
+    Mutant(RU, '                "consecutive_skips": self._consecutive_skips,\n', "", CS),
+    Mutant(RU, "        if self.dist is None:\n            raise error\n", "        raise error\n", T2),
+    Mutant(RU, "            self._grad_skip_pending = True\n", "            pass\n", T2),
+    Mutant(RU, "        if 0 < n_grad_skipped < self.dist.world_size:\n", "        if False:\n", T2),
+    Mutant(RU, '        self._agreed_grad_skip(n_grad_skipped, f"step {self.global_step}")\n', "", T2),
+    Mutant(RU, '            self._agreed_grad_skip(n_grad_skipped, "the mid-epoch save")\n', "", T2),
     # Issue #82 residuals (2026-10-30): no inf from finite data, dirty-tree slot,
     # break-even bound to the equal-accuracy rule.
     Mutant(P1, "    if np.all(np.isfinite(out)):\n        return out\n", "    return out\n", I82),
@@ -459,6 +574,438 @@ MUTANTS = (
     Mutant(P1, "        if not isinstance(dirty, bool):\n", "        if False:\n", I82),
     Mutant(P1, "    if upper < float(fe[-1]) or upper > float(fe[0]):\n        return None\n", "", I82),
     Mutant(P1, "    return np.where(np.isfinite(out), out, fallback)\n", "    return fallback\n", I82),
+    # 2026-11-05 D-T1-2 (spec/PHASE1_PROTOCOL_v1.md section 2a, HEX_FV_SOLVER_v1.md nesting): the refined
+    # baseline solve, its injection, the input identity and the registered-refinement binding.
+    Mutant(FV, "    if k & (k - 1):\n", "    if False:\n", "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
+    Mutant(FV, "    index = table[k * ci, k * cj]\n", "    index = table[ci, cj]\n",
+           "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
+    Mutant(P1, "        if k & (k - 1):\n", "        if False:\n", RBC),
+    Mutant(P1, "    if deviation > _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n", "    if False:\n", RBC),
+    Mutant(P1, '        return (out if inject is None else out[inject]), int(info["cg_iterations"])\n',
+           '        return (out if inject is None else out[:len(inject)]), int(info["cg_iterations"])\n', RBC),
+    Mutant(P1, '        if p["n_solve"] != k * n:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-11-05 fair prolongation and Richardson (section 2a, second round): the P1 interpolant's
+    # midpoint rule and its boundary value, the extrapolation formula, the k = 1 label, and the
+    # scheme / prolongation binding of the decision.
+    Mutant(FV, "        out[fine.neighbors[index, slot]] = 0.5 * (u + partner_value)\n",
+           "        out[fine.neighbors[index, slot]] = u\n", "test_hex_fv_solver_hex_v3.TestProlongateLinear"),
+    Mutant(FV, "        partner_value = np.where(partner >= 0, u[np.maximum(partner, 0)], 0.0)\n",
+           "        partner_value = u[np.maximum(partner, 0)]\n", "test_hex_fv_solver_hex_v3.TestProlongateLinear"),
+    Mutant(P1, '                holder["out"] = ((4.0 * out_f - out_c) / 3.0, it_c + it_f)\n',
+           '                holder["out"] = (out_f, it_c + it_f)\n', FRR),
+    Mutant(P1, '            n_solve=n_solve, prolongation="none" if k == 1 and scheme == _REGISTERED_SCHEME else '
+           'prolongation,\n', '            n_solve=n_solve, prolongation=prolongation,\n', FRR),
+    Mutant(P1, '        if p["scheme"] != _REGISTERED_SCHEME:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    Mutant(P1, '        if p["prolongation"] != expected_prolongation:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-11-05 D-T1-1 (section 2b): the oracle's rank refusal and the comparator's leakage guard.
+    Mutant(P1, "    if rank < len(basis):\n", "    if False:\n", "test_phase1_protocol_hex_v3.TestExactLinearMap"),
+    Mutant(P1, "        comparator.predict(inputs, sample_ids)\n", "        pass\n",
+           "test_phase1_protocol_hex_v3.TestLinearComparatorPoint"),
+    Mutant(LB, '        return fit["p_out"] @ fit["b"].T, (fit["p_in"].T * self.weights[None, :])\n',
+           '        return fit["p_out"] @ fit["b"], (fit["p_in"].T * self.weights[None, :])\n',
+           "test_linear_baseline_hex_v3.TestViewsAndInvariance"),
+    # 2026-11-10 HNTK-98-01 (section 2c): role label and the end-to-end split probe.
+    Mutant(P1, '    "pod_ridge": "learned_from_train_split",\n', '    "pod_ridge": "oracle_upper_bound",\n',
+           "test_phase1_protocol_hex_v3.TestLinearComparatorPoint"),
+    Mutant(P1, "    if shared_ids:\n", "    if False:\n", SPP),
+    Mutant(P1, "    if shared_rows:\n", "    if False:\n", SPP),
+    Mutant(P1, "    same = _factor_digest(fit(x_train, y_train, relabelled)) == digest\n",
+           "    same = _factor_digest(fit(x_train, y_train, tr_ids)) == digest\n", SPP),
+    Mutant(P1, "    same_predictions = bool(np.array_equal(swapped_predictions, predictions))\n",
+           "    same_predictions = bool(np.array_equal(predictions, predictions))\n", SPP),
+    Mutant(P1, "    independent = bool(np.array_equal(reversed_pred, predictions))\n",
+           "    independent = True\n", SPP),
+    Mutant(P1, "        independent = independent and bool(np.array_equal(run(others, y_test, te_ids)[1][i], "
+           "predictions[i]))\n", "        pass\n", SPP),
+    Mutant(P1, "    predictions.flags.writeable = False\n    return LinearComparatorPoint(\n",
+           "    return LinearComparatorPoint(\n", SPP),
+    # Split-probe guards of the Codex/review rounds on #114 (2026-11-29/30, PHASE1_PROTOCOL 2c items
+    # (1)-(7)); each measured first by a single discrimination run, red exactly at its named test.
+    Mutant(P1, "    exponent = math.frexp(top)[1]\n    return float(np.ldexp(",
+           "    exponent = 0\n    return float(np.ldexp(", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    # Independent review 2026-11-30 of d902897/675c366 (2c item 8): factors and products unscaled, only
+    # the norms; numpy division (fail closed); the shift unit sized to the number of steps.
+    Mutant(P1, "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n",
+           "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n"
+           "    s1 = np.ldexp(s1, -math.frexp(float(np.max(np.abs(s1))))[1])\n", SPP,
+           expect=("test_training_order_keeps_the_cross_terms_of_unbalanced_factors",)),
+    Mutant(P1, "        return float(np.float64(_frobenius_norm(s1 @ s2.T)) / "
+           "np.float64(_frobenius_norm(t1 @ t2.T)))\n",
+           "        return float(_frobenius_norm(s1 @ s2.T) / _frobenius_norm(t1 @ t2.T))\n", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.maximum(1.0, np.ldexp(1.0, exponents - 20))\n", SPP,
+           expect=("test_replacement_shift_unit_keeps_every_step_finite_and_distinct",)),
+    Mutant(P1, "    order_rel = _factored_relative_distance("
+           "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n",
+           "    order_rel = 0.0 * model.matrix().sum() + _factored_relative_distance("
+           "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n", SPP,
+           expect=("test_training_order_is_measured_without_the_dense_operator",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.ones(len(exponents))\n", SPP,
+           expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
+    Mutant(P1, "    steps = 2 * rows * len(train_rows) + 1\n", "    steps = 64\n", SPP,
+           expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
+    Mutant(P1, "        if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):\n",
+           "        if True:\n", SPP, expect=("test_replacement_inputs_never_reproduce_a_training_row",)),
+    Mutant(P1, "        for factor in (2.0, 0.5):\n", "        for factor in (2.0,):\n", SPP,
+           expect=("test_replacement_inputs_stay_finite",)),
+    Mutant(P1, "        if np.array_equal(candidate, y_test):\n            continue\n", "", SPP,
+           expect=("test_antisymmetric_targets_still_get_other_targets",)),
+    Mutant(P1, "        try:\n            with np.errstate(over=\"ignore\", invalid=\"ignore\"):\n"
+           "                evaluate_predictions(predictions, candidate, lattice)\n        except ValueError:\n"
+           "            continue\n", "", SPP,
+           expect=("test_substituted_targets_keep_the_numerators_finite",)),
+    Mutant(P1, "    for candidate in (-y_test[::-1], y_test[::-1], -y_test, "
+           "np.ldexp(y_test, -1), np.ldexp(y_test, 1)):\n",
+           "    for candidate in (np.ldexp(y_test, -1), -y_test[::-1], y_test[::-1], -y_test, "
+           "np.ldexp(y_test, 1)):\n",
+           SPP, expect=("test_substitute_targets_prefer_the_exact_swap",)),
+    Mutant(P1, "            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move\n",
+           "            metric_reads_targets = swapped.mean_rel_l2 != base.mean_rel_l2\n", SPP,
+           expect=("test_target_independent_predictions_are_no_separation_failure",)),
+    Mutant(P1, "            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move\n",
+           "            metric_reads_targets = True\n", SPP,
+           expect=("test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red",)),
+    Mutant(P1, "    except ValueError as exc:\n        # The other rows' predictions are scored too",
+           "    except KeyError as exc:\n        # The other rows' predictions are scored too", SPP,
+           expect=("test_a_replaced_test_set_outside_the_metrics_domain_is_reported",)),
+    Mutant(P1, "        except ValueError as exc:  # LeakageError included: ids and inputs are those the base run "
+           "accepted\n",
+           "        except KeyError as exc:  # LeakageError included: ids and inputs are those the base run "
+           "accepted\n",
+           SPP, expect=("test_targets_relation_reports_instead_of_raising",)),
+    # Resume agreement over every shared state (2026-11-10, DDP_RUNNER v1.3):
+    # each component, the stop itself and the canonical digest.
+    Mutant(RU, '            ("optimizer state", _state_digest(optimizer)),\n',
+           '            ("optimizer state", _state_digest(None)),\n', T2,
+           expect=(RS, CO,)),
+    Mutant(RU, '            ("GradScaler state", _state_digest(grad_scaler)),\n',
+           '            ("GradScaler state", _state_digest(None)),\n', T2,
+           expect=(RS,)),
+    Mutant(RU, '            ("EMA state", _module_digest(self.ema_model, ema_skip) if self.ema_model is not None\n',
+           '            ("EMA state", _state_digest(None) if self.ema_model is not None\n', T2,
+           expect=(RS,)),
+    Mutant(RU, "        if names:\n            raise DistributedContractError(\n                f\"{when} state",
+           "        if False:\n            raise DistributedContractError(\n                f\"{when} state", T2,
+           expect=(RS, CO, RW,)),
+    Mutant(RU, '        self._agree_shared_state("initial")\n', "", T2,
+           expect=(CO,)),
+    Mutant(RU, '        self._agree_shared_state("resumed")\n', "", T2,
+           expect=(RS, RW,)),
+    Mutant(RU, '        h.update(f"f{value.hex()};".encode("utf-8"))\n',
+           '        h.update(f"f{round(value, 6)};".encode("utf-8"))\n', SD,
+           expect=('test_every_value_change_is_seen',)),
+    Mutant(RU, "        for key_digest, item in sorted(items, key=lambda pair: pair[0]):\n",
+           "        for key_digest, item in items:\n", SD,
+           expect=('test_equal_state_gives_equal_digest_independent_of_dict_order',)),
+    # R8 (2026-11-11): the type-name fallback is gone; the identity gate replaces it
+    # (its mutants follow at the end, with the comparable-state guard)
+    Mutant(RU, "    if id(type(value)) not in _DIGESTIBLE_TYPE_IDS:\n", "    if False:\n", SD,
+           expect=('test_opaque_state_values_are_refused_not_named',)),
+    Mutant(RU, '    h.update(f"T|{t.dtype}|{tuple(t.shape)}|".encode("utf-8"))\n',
+           '    h.update(b"T|")\n', SD,
+           expect=('test_every_value_change_is_seen',)),
+    # round 3: digest failures agreed; sparse layouts by value
+    Mutant(RU, '        parts = self.dist.run_agreed(lambda: self._shared_state_digests(buffers=buffers),\n'
+           '                                     what=f"the {when} state digest")\n',
+           '        parts = self._shared_state_digests(buffers=buffers)\n', T2,
+           expect=('test_state_digest_error_on_one_rank_is_agreed',)),
+    Mutant(RU, "        s = (t.cpu() if t.layout == torch.sparse_coo else t.cpu().to_sparse_coo()).coalesce()\n",
+           "        s = t.cpu() if t.layout == torch.sparse_coo else t.cpu().to_sparse_coo()\n", SD,
+           expect=('test_sparse_tensors_digest_canonically',)),
+    Mutant(RU, '        h.update(f"S|{s.dtype}|{tuple(s.shape)}|{s.sparse_dim()}|".encode("utf-8"))\n',
+           '        h.update(b"S|")\n', SD,
+           expect=('test_sparse_tensors_digest_canonically',)),
+    Mutant(RU, "        _update_tensor_digest(h, s.values())\n", "", SD,
+           expect=('test_sparse_tensors_digest_canonically',)),
+    Mutant(RU, '            h.update(f"A|{_dtype_token(a.dtype)}|{a.shape}|".encode("utf-8"))\n',
+           '            h.update(b"A|")\n', SD,
+           expect=('test_numpy_bytes_sets_and_complex_values_are_seen',)),
+    Mutant(RU, '            h.update(f"g|{_dtype_token(a.dtype)}|".encode("utf-8"))\n'
+               '            h.update(a.tobytes())\n',
+           '            h.update(b"g|")\n', SD,
+           expect=('test_numpy_bytes_sets_and_complex_values_are_seen',)),
+    Mutant(RU, '        h.update(f"c{value.real.hex()},{value.imag.hex()};".encode("utf-8"))\n',
+           '        h.update(f"c{value.real.hex()};".encode("utf-8"))\n', SD,
+           expect=('test_numpy_bytes_sets_and_complex_values_are_seen',)),
+    Mutant(RU, "        for element_digest in sorted(elements):\n", "        for element_digest in elements:\n", SD,
+           expect=('test_set_digest_is_independent_of_the_ranks_hash_seed',)),
+    Mutant(RU, "            _update_state_digest(h, value.reshape(-1).tolist())\n", "", SD,
+           expect=('test_numpy_bytes_sets_and_complex_values_are_seen',)),
+    # internal NR SF-R46-01 sweep (2026-11-10): fail-open optional checks closed
+    Mutant("gino_adapter_hex_v3.py", "        if allow_unbound:\n            return\n",
+           "        return\n", "test_gino_adapter_hex_v3.TestGinoPhase1Adapter",
+           expect=("test_unbound_model_is_refused_unless_explicitly_allowed",)),
+    Mutant("gino_adapter_hex_v3.py", "        candidates.extend(model.modules())\n", "        pass\n",
+           "test_gino_adapter_hex_v3.TestGinoPhase1Adapter",
+           expect=("test_unbound_model_is_refused_unless_explicitly_allowed",)),
+    Mutant("gino_adapter_hex_v3.py", "    if len(found) > 1:\n", "    if False:\n",
+           "test_gino_adapter_hex_v3.TestGinoPhase1Adapter",
+           expect=("test_unbound_model_is_refused_unless_explicitly_allowed",)),
+    Mutant("scripts/oracles/distributed_checkpoint_bundle_v1.py",
+           '        "source_sha_verified": expected_source_sha is not None,\n',
+           '        "source_sha_verified": True,\n', "test_distributed_checkpoint_bundle_v1.TestValidateBundle",
+           expect=("test_source_binding_must_be_stated",)),
+    # the probe's own expect check (KILLED_ELSEWHERE), pinned by its unit test
+    Mutant("scripts/mutation_probe.py", "    if any(name not in killed_by for name in expect):\n",
+           "    if False:\n", "test_hex_timestep_contract.TestMutationProbeKilledBy",
+           expect=("test_verdicts",)),
+    Mutant(RU, '            h.update(f"g|{_dtype_token(a.dtype)}|".encode("utf-8"))\n'
+           '            _update_state_digest(h, value.item())\n',
+           '            h.update(a.tobytes())\n', SD,
+           expect=('test_numpy_bytes_sets_and_complex_values_are_seen',)),
+    # R8 (2026-11-11, cross-family GPT-6 R8-01 / A7-R2): comparable states by class
+    # identity, typed values by exact type. Per comparison: removed, weakened to
+    # isinstance/names (the forgeries the reviewer named), narrowed.
+    Mutant(RU, "    if id(type(value)) not in _DIGESTIBLE_TYPE_IDS:\n",
+           "    if not isinstance(value, _DIGESTIBLE_TYPES):\n", SD,
+           expect=('test_opaque_state_values_are_refused_not_named',)),
+    Mutant(RU, "    if id(type(value)) not in _DIGESTIBLE_TYPE_IDS:\n",
+           "    if type(value).__qualname__ not in {t.__qualname__ for t in _DIGESTIBLE_TYPES}:\n", SD,
+           expect=('test_opaque_state_values_are_refused_not_named',)),
+    Mutant(RU, "        else:\n            _update_state_digest(h, value)\n    return h.digest()\n",
+           "    return h.digest()\n", SD,
+           expect=('test_module_extra_state_is_digested_and_opaque_extra_state_refused',)),
+    Mutant(RU, "        else:\n            _update_state_digest(h, value)\n    return h.digest()\n",
+           "        else:\n            h.update(type(value).__qualname__.encode())\n    return h.digest()\n", SD,
+           expect=('test_module_extra_state_is_digested_and_opaque_extra_state_refused',)),
+    Mutant(RU, "        else:\n            _update_state_digest(h, value)\n    return h.digest()\n",
+           "        elif isinstance(value, dict):\n"
+           "            _update_state_digest(h, value)\n    return h.digest()\n", SD,
+           expect=('test_module_extra_state_is_digested_and_opaque_extra_state_refused',)),
+    Mutant(RU, "    if not any(cls is allowed for allowed in trusted):\n", "    if False:\n", CS8,
+           expect=('test_forged_scheduler_class_is_refused',
+                   'test_lambda_multiplicative_and_custom_cyclic_lr_are_refused',
+                   'test_forged_optimizer_and_grad_scaler_are_refused')),
+    Mutant(RU, "    if not any(cls is allowed for allowed in trusted):\n",
+           "    if not isinstance(obj, trusted):\n", CS8,
+           expect=('test_forged_scheduler_class_is_refused', 'test_forged_optimizer_and_grad_scaler_are_refused')),
+    Mutant(RU, "    if not any(cls is allowed for allowed in trusted):\n",
+           "    if not any((cls.__module__, cls.__name__) == (t.__module__, t.__name__) for t in trusted):\n", CS8,
+           expect=('test_forged_scheduler_class_is_refused',)),
+    Mutant(RU, "    if not any(cls is allowed for allowed in trusted):\n",
+           "    if cls not in set(trusted):\n", CS8,
+           expect=('test_forged_scheduler_class_is_refused',)),
+    Mutant(RU, "    if shadowing:\n", "    if False:\n", CS8,
+           expect=('test_instance_override_of_state_export_or_behaviour_is_refused',)),
+    Mutant(RU, _SHADOW_SITE, '        if attr == "state_dict"\n', CS8,
+           expect=('test_instance_override_of_state_export_or_behaviour_is_refused',)),
+    Mutant(RU, _SHADOW_SITE,
+           "        if isinstance(attr, str) and _is_method(inspect.getattr_static(cls, attr, None))\n", CS8,
+           expect=('test_every_trusted_component_is_compared',)),
+    Mutant(RU, "    hooked = [attr for attr in _OPTIMIZER_EXPORT_HOOKS if getattr(obj, attr, None)]\n",
+           "    hooked = []\n", CS8,
+           expect=('test_instance_override_of_state_export_or_behaviour_is_refused',)),
+    # retargeted 2026-11-11: R8.1 split the tuple over lines, the old site was STALE (probe exit 2 at 51c03c0)
+    Mutant(RU, '    "_optimizer_state_dict_pre_hooks", "_optimizer_state_dict_post_hooks",\n',
+           '    "_optimizer_state_dict_post_hooks",\n', CS8,
+           expect=('test_instance_override_of_state_export_or_behaviour_is_refused',)),
+    Mutant(RU, '    "_optimizer_load_state_dict_pre_hooks", "_optimizer_load_state_dict_post_hooks",\n',
+           '    "_optimizer_load_state_dict_post_hooks",\n', CS8,
+           expect=('test_optimizer_load_state_dict_hook_is_refused',)),
+    Mutant(RU, "    if hooked:\n", "    if len(hooked) > 1:\n", CS8,
+           expect=('test_instance_override_of_state_export_or_behaviour_is_refused',)),
+    Mutant(RU, "    if any(cls is composite for composite in _COMPOSITE_SCHEDULERS):\n", "    if False:\n", CS8,
+           expect=('test_composite_scheduler_with_forged_or_overridden_child_is_refused',)),
+    Mutant(RU, "        if type(inner) is not list and type(inner) is not tuple:\n",
+           "        if not isinstance(inner, (list, tuple)):\n", CS8,
+           expect=('test_composite_scheduler_with_forged_or_overridden_child_is_refused',)),
+    Mutant(RU, "        for child in inner:\n", "        for child in inner[:1]:\n", CS8,
+           expect=('test_composite_scheduler_with_forged_or_overridden_child_is_refused',)),
+    Mutant(RU, '        optimizer = _comparable_state(self.optimizer, _TRUSTED_OPTIMIZERS, "optimizer",\n'
+               "                                      tolerated=_OPTIMIZER_INSTANCE_OVERRIDES_TOLERATED)\n",
+           "        optimizer = self.optimizer.state_dict()\n", W1,
+           expect=('test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler',)),
+    Mutant(RU, '        scheduler = _comparable_state(self.scheduler, _TRUSTED_SCHEDULERS, "scheduler")\n',
+           "        scheduler = None if self.scheduler is None else self.scheduler.state_dict()\n", W1,
+           expect=('test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler',)),
+    Mutant(RU, '        scheduler = _comparable_state(self.scheduler, _TRUSTED_SCHEDULERS, "scheduler")\n',
+           "        scheduler = None if self.scheduler is None else self.scheduler.state_dict()\n", T2,
+           expect=('test_untrusted_scheduler_is_refused_on_both_ranks',)),
+    Mutant(RU, '        grad_scaler = _comparable_state(self.grad_scaler, _TRUSTED_GRAD_SCALERS, "GradScaler")\n',
+           "        grad_scaler = None if self.grad_scaler is None else self.grad_scaler.state_dict()\n", W1,
+           expect=('test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler',)),
+    # R12 phase 2 (DDP_RUNNER v1.4, 007acc2 R11): typed NumPy schema digest, schema id,
+    # behaviour check agreed before the step (no rank steps), scheduler checked before step.
+    Mutant(RU, "    if dtype.names is not None:\n", "    if False:\n", SD,
+           expect=("test_structured_dtypes_are_digested_by_their_schema",)),
+    Mutant(RU, '            fields.append(f"{len(name)}:{name}|{label}|@{offset}|{_dtype_token(sub)}")\n',
+           '            fields.append(f"{label}|@{offset}|{_dtype_token(sub)}")\n', SD,
+           expect=("test_structured_dtypes_are_digested_by_their_schema",)),
+    Mutant(RU, '            fields.append(f"{len(name)}:{name}|{label}|@{offset}|{_dtype_token(sub)}")\n',
+           '            fields.append(f"{len(name)}:{name}|{label}|{_dtype_token(sub)}")\n', SD,
+           expect=("test_structured_dtypes_are_digested_by_their_schema",)),
+    Mutant(RU, "    if dtype.metadata:\n", "    if False:\n", SD,
+           expect=("test_dtype_metadata_is_refused",)),
+    Mutant(RU, "    h = hashlib.sha256(_DIGEST_SCHEMA)\n    _update_state_digest(h, state)\n",
+           "    h = hashlib.sha256()\n    _update_state_digest(h, state)\n", SD,
+           expect=("test_digest_carries_the_schema_version",)),
+    Mutant(RU, "                n_failed, n_take = self.dist.sum_ints([error is not None, take])\n",
+           "                n_failed, n_take = int(error is not None), int(take)\n", T2,
+           expect=("test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step",)),
+    Mutant(RU, "            self._agree_before_step(error, take)\n", "            pass\n", W1,
+           expect=("test_unscale_error_is_agreed_before_the_step",)),
+    Mutant(RU, "                    if exc is self._agreed_pre_step_error:\n", "                    if False:\n", W1,
+           expect=("test_unscale_error_is_agreed_before_the_step",)),
+    Mutant(RU, "        if take:\n            _admit_behaviour(self.optimizer,",
+           "        if False:\n            _admit_behaviour(self.optimizer,", T2,
+           expect=("test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step",)),
+    Mutant(RU, "            if self.dist is not None:\n                # The scheduler must still behave as held",
+           "            if False:\n                # The scheduler must still behave as held", T2,
+           expect=("test_scheduler_patch_on_one_rank_is_refused_before_scheduler_step",)),
+    # R12 phase 2 self-review: skip split refused before the step; a failure of the
+    # pre-step collective is raised, not held; the GradScaler is checked on a skip too.
+    Mutant(RU, "            if 0 < n_take < world:\n", "            if False:\n", T2,
+           expect=("test_non_finite_gradient_skips_on_both_and_a_split_stops_both",)),
+    Mutant(RU, "        except Exception as exc:\n            self._agreed_pre_step_error = exc\n            raise\n",
+           "        except Exception:\n            raise\n", W1,
+           expect=("test_failure_of_the_pre_step_collective_is_raised_not_held",)),
+    Mutant(RU, "        if self.grad_scaler is not None:\n            _admit_behaviour(self.grad_scaler,",
+           "        if take and self.grad_scaler is not None:\n            _admit_behaviour(self.grad_scaler,", W1,
+           expect=("test_grad_scaler_is_checked_when_the_step_is_skipped_too",)),
+    # DDP_RUNNER v1.5 (WP1): the shared states are compared at the end of every epoch
+    # and before every mid-epoch save; mid-epoch without the rank-local buffers.
+    Mutant(RU, '        self._agree_shared_state(f"end-of-epoch-{epoch}")\n', "", T2,
+           expect=(DV,)),
+    Mutant(RU, '            self._agree_shared_state(f"mid-epoch-save-step-{self.global_step}", buffers=False)\n',
+           "", T2, expect=(DV,)),
+    Mutant(RU, '            self._agree_shared_state(f"mid-epoch-save-step-{self.global_step}", buffers=False)\n',
+           '            self._agree_shared_state(f"mid-epoch-save-step-{self.global_step}", buffers=True)\n', T2,
+           expect=("test_mid_epoch_resume_reproduces_the_uninterrupted_run",)),
+    Mutant(RU, "            model_skip = frozenset(n for n, _ in "
+               "self.raw_model.named_buffers(remove_duplicate=False))\n",
+           "            model_skip = frozenset(self.raw_model.state_dict())\n", T2,
+           expect=(DV,)),
+    # DDP_RUNNER v1.5 (WP2): a torch wrapper must also carry the builtins it was made with.
+    Mutant(RU, " or fn.__globals__ is not env[1] or fn.__builtins__ is not env[4]:\n",
+           " or fn.__globals__ is not env[1]:\n", "test_ddp_hex_v3.TestBehaviourGuardR12",
+           expect=("test_wrapper_with_foreign_builtins_is_refused",)),
+    # Codex P2 on aac364f: non-str field titles refused; buffer aliases left out
+    Mutant(RU, "            if title and type(title[0]) is not str:\n", "            if False:\n", SD,
+           expect=("test_non_string_field_title_is_refused",)),
+    Mutant(RU, "named_buffers(remove_duplicate=False))\n            if self.ema_model is not None:",
+           "named_buffers())\n            if self.ema_model is not None:", W1,
+           expect=("test_buffer_aliases_are_left_out_of_the_buffer_free_digest",)),
+    Mutant(RU, "for n, _ in self.ema_model.module.named_buffers(remove_duplicate=False))",
+           "for n, _ in self.ema_model.module.named_buffers())", W1,
+           expect=("test_buffer_aliases_are_left_out_of_the_buffer_free_digest",)),
+    # DDP_RUNNER v1.6 (WP3): carriers (partial, partialmethod, lru_cache wrapper) are held
+    # with what they carry; an unknown carrier kind refuses every admission.
+    Mutant(RU, "    if not _edge_intact(func_edge, func):\n", "    if False:\n", W3,
+           expect=("test_partial_function_replaced_in_place_is_a_change",
+                   "test_partialmethod_parts_rebound_are_a_change")),
+    Mutant(RU, "    if now_args is not args:\n", "    if False:\n", W3,
+           expect=("test_partial_arguments_replaced_in_place_are_a_change",)),
+    Mutant(RU, "    if now_kwd is not kwd or (type(kwd) is dict and (\n",
+           "    if now_kwd is not kwd or (False and (\n", W3,
+           expect=("test_partial_keywords_changed_in_place_are_a_change",)),
+    Mutant(RU, "    if now_kwd is not kwd or (type(kwd) is dict and (\n", "    if (type(kwd) is dict and (\n", W3,
+           expect=("test_partial_keywords_changed_in_place_are_a_change",)),
+    Mutant(RU, "                stack.append(func[1])\n", "", W3,
+           expect=("test_function_carried_by_a_partial_changed_in_place_is_a_change",
+                   "test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change")),
+    Mutant(RU, "                stack.extend(v for _, v in args)\n                stack.extend(e[1] for _, e in kws)\n"
+               "                continue\n", "                continue\n", W3,
+           expect=("test_function_carried_by_a_partial_changed_in_place_is_a_change",)),
+    Mutant(RU, "        if _is_behaviour(value) and not _opaque(value) and not any(value is u for u in self.unheld):\n",
+           "        if False:\n", W3,
+           expect=("test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not",)),
+    Mutant(RU, "    if kind is functools.partial:\n", "    if isinstance(value, functools.partial):\n", W3,
+           expect=("test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not",)),
+    Mutant(RU, "            or any(type(value) is d for d in _DESCRIPTORS) or isinstance(value, _OPAQUE_TYPES))",
+           "            or isinstance(value, _DESCRIPTORS) or isinstance(value, _OPAQUE_TYPES))", W3,
+           expect=("test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not",)),
+    Mutant(RU, "    for value in _GRAPH.unheld:\n", "    for value in ():\n", W3,
+           expect=("test_unheld_carrier_refuses_every_admission",)),
+    Mutant(RU, "            return (dict.get(attrs, \"__wrapped__\", _MISSING), (), None)\n",
+           "            return (_MISSING, (), None)\n", W3,
+           expect=("test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change",
+                   "test_real_graph_holds_every_carrier_and_has_none_unheld")),
+    # GINO through the runner (spec/GINO_TRAINING_PHASE1_v1.md, 2026-11-19): one guard off per mutant
+    Mutant(GT, "            del state[_BACKEND_METADATA_KEY]\n", "            pass\n", GM,
+           expect=("test_backend_state_holds_a_function_and_the_module_state_does_not",)),
+    Mutant(GT, "        had_metadata = destination is not None and _BACKEND_METADATA_KEY in destination\n",
+           "        had_metadata = False\n", GM,
+           expect=("test_metadata_of_another_module_in_the_destination_is_kept",)),
+    Mutant(GT, "        if foreign:\n", "        if False:\n", GM,
+           expect=("test_other_non_tensor_backend_state_is_refused",)),
+    Mutant(GT, "        destination[prefix + CONFIG_DIGEST_KEY] = _digest_tensor(self.config.digest())\n",
+           "        pass\n", GM,
+           expect=("test_backend_state_holds_a_function_and_the_module_state_does_not",)),
+    Mutant(GT, "        elif (not isinstance(saved, torch.Tensor) or saved.dtype != torch.uint8\n",
+           "        elif False and (not isinstance(saved, torch.Tensor) or saved.dtype != torch.uint8\n", GM,
+           expect=("test_load_checks_the_config_binding",)),
+    Mutant(GT, " or saved.dtype != torch.uint8\n", " or False\n", GM,
+           expect=("test_load_checks_the_config_binding",)),
+    Mutant(GT, "            missing_keys.append(key)\n", "            pass\n", GM,
+           expect=("test_load_checks_the_config_binding",)),
+    Mutant(GT, "        if x.dtype != self.input_geom.dtype:\n", "        if False:\n", GM,
+           expect=("test_forward_is_predict_gino_and_refuses_other_inputs",)),
+    Mutant(GT, "        self.gino.eval()\n", "        pass\n", GM,
+           expect=("test_predict_runs_in_eval_mode_and_restores_the_mode",)),
+    Mutant(GT, "            self.gino.train(was_training)\n", "            pass\n", GM,
+           expect=("test_predict_runs_in_eval_mode_and_restores_the_mode",)),
+    Mutant(GT, "        if bool((reference == 0).any()):\n", "        if False:\n", GL,
+           expect=("test_gradient_and_refusals",)),
+    Mutant(GT, "        return (torch.linalg.vector_norm(pred - target, dim=1) / reference).mean()\n",
+           "        return torch.linalg.vector_norm(pred - target) / torch.linalg.vector_norm(target)\n", GL,
+           expect=("test_equals_the_task_metric",)),
+    Mutant(GT, "        if np.any((field != 0.0) & (narrow == 0.0)):\n", "        if False:\n", GD,
+           expect=("test_lossy_or_malformed_fields_are_refused",)),
+    Mutant(GT, "        if not np.all(np.isfinite(narrow)):\n", "        if False:\n", GD,
+           expect=("test_lossy_or_malformed_fields_are_refused",)),
+    Mutant(GT, "        model.train(was_training)\n", "        pass\n", GS,
+           expect=("test_mode_is_restored_and_inputs_are_checked",)),
+    Mutant(GT, "    return math.fsum(values) / len(values)\n",
+           "    return math.fsum(values[:-1]) / (len(values) - 1)\n", GS,
+           expect=("test_is_the_mean_of_the_per_sample_metric",)),
+    Mutant(GT, "        grad_clip_max_norm=float(recipe.grad_clip_max_norm),\n", "", GB,
+           expect=("test_runner_is_built_from_the_recipe_alone",)),
+    Mutant(GT, "        use_ema=recipe.use_ema,\n", "", GB,
+           expect=("test_runner_is_built_from_the_recipe_alone",)),
+    Mutant(GT, "    torch.manual_seed(recipe.seed)\n", "    pass\n", GB,
+           expect=("test_the_seed_fixes_the_run",)),
+    Mutant(GT, "        optimizer, T_max=recipe.epochs, eta_min=float(recipe.cosine_eta_min)\n",
+           "        optimizer, T_max=recipe.epochs + 1, eta_min=float(recipe.cosine_eta_min)\n", GB,
+           expect=("test_learning_rate_follows_the_cosine_per_epoch",)),
+    Mutant(GT, "        if not isinstance(data, RunnerPairDataset) or data.num_nodes != lattice.num_nodes:\n",
+           "        if not isinstance(data, RunnerPairDataset):\n", GB,
+           expect=("test_inputs_are_checked",)),
+    Mutant(GT, '            "weight_decay": float(self.weight_decay).hex(),\n', "", GR,
+           expect=("test_digest_binds_every_setting",)),
+    # Owner Q7 = (a), never data-parallel (spec/GINO_TRAINING_PHASE1_v1.md 8a v1.4, DDP_RUNNER v1.7):
+    # one guard off per mutant; measured 2026-11-29, each KILLED by its named test.
+    Mutant("ddp_hex_v3.py", "        if reason is _UNSET:\n            continue\n",
+           "        if True:\n            continue\n", "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+           expect=("test_refuse_data_parallel_reads_the_mark_on_any_submodule",)),
+    Mutant(RU, '                refuse_data_parallel(model, what="HexTrainingRunner with a '
+               'DistributedDataParallel model")\n',
+           "", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_runner_refuses_gino_inside_ddp_in_a_gloo_group",)),
+    Mutant(RU, '            refuse_data_parallel(model, what="HexTrainingRunner(config.distributed=True)")\n',
+           "            pass\n", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_distributed_runner_refuses_gino_without_a_process_group",)),
+    Mutant(RU, '        refuse_data_parallel(self.model, what="HexTrainingRunner(config.distributed=True)")\n',
+           "", "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_runner_refuses_gino_inside_ddp_in_a_gloo_group",)),
+    Mutant("gino_adapter_hex_v3.py", "    setattr(model, DATA_PARALLEL_REFUSAL_ATTR, GINO_DATA_PARALLEL_REFUSAL)\n", "",
+           "test_gino_training_hex_v3.TestRealBackend",
+           expect=("test_every_built_gino_refuses_data_parallel",)),
+    Mutant(GT, "    hexantk_data_parallel_refusal = GINO_DATA_PARALLEL_REFUSAL\n", "",
+           "test_gino_training_hex_v3.TestNeverDataParallel",
+           expect=("test_the_module_class_carries_the_refusal",)),
+    # Codex P2 on #112 (2026-11-29): the recipe checks its integer settings and stores them as
+    # Python ints; checked but not stored, a NumPy integer gives the Python int's digest and the
+    # build refuses it (spec/GINO_TRAINING_PHASE1_v1.md section 5, v1.5).
+    Mutant(GT, "            object.__setattr__(self, name, _int_field(getattr(self, name), name, minimum))\n",
+           "            _int_field(getattr(self, name), name, minimum)\n",
+           "test_gino_training_hex_v3.TestBuildPhase1Runner",
+           expect=("test_numpy_integer_settings_build_the_run_of_their_python_ints",)),
 )
 
 
@@ -479,27 +1026,110 @@ def _tests_ran(output: str) -> int:
     return int(match.group(1)) if match else 0
 
 
+_SELF_ATTR = re.compile(r"\bself\.([A-Za-z_][A-Za-z0-9_]*)")
+# Names every module has without defining them (module attributes set by the import system).
+_MODULE_NAMES = frozenset({"__name__", "__doc__", "__package__", "__loader__", "__spec__", "__file__",
+                           "__cached__", "__builtins__", "__annotations__", "__dict__"})
+
+
+@functools.lru_cache(maxsize=64)
+def _unresolved_globals(text: str, filename: str) -> frozenset[str]:
+    """Global names ``text`` reads that it never binds at module level and that are no builtins.
+
+    Uses the compiler's own scope analysis (``symtable``), as pyflakes' and ruff's
+    undefined-name rule (F821) do: a name read in a function, class or the module
+    body that resolves to the global scope must be bound there (assignment,
+    import, def, class) or be a builtin.
+    """
+    table = symtable.symtable(text, filename, "exec")
+    known = {sym.get_name() for sym in table.get_symbols()
+             if sym.is_assigned() or sym.is_imported() or sym.is_namespace()}
+    known |= set(dir(builtins)) | _MODULE_NAMES
+    unresolved = {sym.get_name() for sym in table.get_symbols() if sym.is_referenced()} - known
+    stack = list(table.get_children())
+    while stack:
+        scope = stack.pop()
+        stack.extend(scope.get_children())
+        unresolved |= {sym.get_name() for sym in scope.get_symbols()
+                       if sym.is_global() and sym.is_referenced() and sym.get_name() not in known}
+    return frozenset(unresolved)
+
+
+def static_invalid(module_text: str, mutant: Mutant) -> str | None:
+    """Why ``mutant`` is broken on ``module_text`` without running a test, else None.
+
+    Checked: the mutated module still parses (Python modules only); every
+    ``self.<name>`` the replacement uses already occurs in the module as
+    ``self.<name>`` or as ``def <name>`` (so it names something real, not a
+    helper that has since been removed); and the replacement makes no global
+    name unresolved that was resolved before (a removed module-level helper
+    called without ``self.``, 2026-11-24). Only names the mutation newly
+    leaves unresolved count, so nothing already in the module can trigger it.
+    """
+    mutated = module_text.replace(mutant.original, mutant.mutated)
+    if mutant.module.endswith(".py"):
+        try:
+            compile(mutated, mutant.module, "exec")
+        except SyntaxError as exc:
+            return f"mutated module does not parse: {exc.msg} (line {exc.lineno})"
+        new = sorted(_unresolved_globals(mutated, mutant.module) - _unresolved_globals(module_text, mutant.module))
+        if new:
+            return f"replacement uses {', '.join(new)}, which {mutant.module} never binds and which is no builtin"
+    known = set(_SELF_ATTR.findall(module_text)) | set(re.findall(r"\bdef ([A-Za-z_][A-Za-z0-9_]*)", module_text))
+    unknown = sorted(set(_SELF_ATTR.findall(mutant.mutated)) - known)
+    if unknown:
+        return f"replacement uses self.{', self.'.join(unknown)}, which {mutant.module} never defines"
+    return None
+
+
+
+# unittest's "FAIL: test_name (module.Class.test_name) [sub] (k=v)" / "ERROR: ..."
+_FAILED = re.compile(r"^(?:FAIL|ERROR): (\w+) \(", re.MULTILINE)
+
+
+def failed_tests(output: str) -> list[str]:
+    """The test methods that failed or errored in a unittest run, sorted, once each."""
+    return sorted(set(_FAILED.findall(output)))
+
+
+def judge(returncode: int, output: str, expect: tuple[str, ...] = ()) -> tuple[str, list[str]]:
+    """Verdict and ``killed_by`` of one mutant run (see the module docstring)."""
+    if returncode == 0:
+        return "SURVIVED", []
+    killed_by = failed_tests(output)
+    if not (_tests_ran(output) > 0 and "FAILED (" in output):
+        return "INVALID", killed_by
+    if any(name not in killed_by for name in expect):
+        return "KILLED_ELSEWHERE", killed_by
+    return "KILLED", killed_by
+
+
 def run_mutant(mutant: Mutant) -> str:
     """Apply one mutant, run its test class, restore.
 
-    Returns "KILLED", "SURVIVED" or "INVALID" (the run failed without
-    executing tests, e.g. a crash before discovery).
+    Returns "KILLED", "SURVIVED", "KILLED_ELSEWHERE" (red, but an expected
+    test stayed green) or "INVALID" (the run failed without executing tests,
+    e.g. a crash before discovery).
     """
+    return run_mutant_detail(mutant)[0]
+
+
+def run_mutant_detail(mutant: Mutant) -> tuple[str, list[str]]:
+    """``run_mutant`` plus the failing test methods (``killed_by``)."""
     path = (REPO if "/" in mutant.module else TOOLKIT) / mutant.module
     original = path.read_text(encoding="utf-8")
     if original.count(mutant.original) != 1:
         raise LookupError(f"{mutant.module}: mutation site not found exactly once: {mutant.original!r}")
+    reason = static_invalid(original, mutant)
+    if reason is not None:
+        print(f"    INVALID before running: {reason}")
+        return "INVALID", []
     path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
     try:
         result = _run_tests(mutant.test)
     finally:
         path.write_text(original, encoding="utf-8")
-    if result.returncode == 0:
-        return "SURVIVED"
-    output = result.stderr + result.stdout
-    if _tests_ran(output) > 0 and "FAILED (" in output:
-        return "KILLED"
-    return "INVALID"
+    return judge(result.returncode, result.stderr + result.stdout, mutant.expect)
 
 
 def check_baseline() -> list[str]:
@@ -522,12 +1152,15 @@ def main() -> int:
     killed = 0
     for index, mutant in enumerate(MUTANTS, 1):
         try:
-            status = run_mutant(mutant)
+            status, killed_by = run_mutant_detail(mutant)
         except LookupError as exc:
             print(f"M{index:02d} STALE     {exc}")
             return 2
         killed += status == "KILLED"
-        print(f"M{index:02d} {status:<8}  {mutant.module} -> {mutant.test.rsplit('.', 1)[-1]}")
+        line = f"M{index:02d} {status:<8}  {mutant.module} -> {mutant.test.rsplit('.', 1)[-1]}"
+        if mutant.expect or status == "KILLED_ELSEWHERE":
+            line += f" | expect {','.join(mutant.expect)} | killed_by {','.join(killed_by) or '-'}"
+        print(line)
     ok = killed == len(MUTANTS)
     print(f"[MUTATION-PROBE] baseline green | {killed}/{len(MUTANTS)} killed | {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1

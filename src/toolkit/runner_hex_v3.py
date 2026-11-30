@@ -21,6 +21,10 @@ Integrates:
 Best practices applied:
 - GradScaler.unscale_ BEFORE clip_grad_norm_ (PyTorch AMP requirement)
 - torch.isfinite check on loss BEFORE backward (skip update on NaN)
+- non-finite total gradient norm skips the optimizer step and the EMA update;
+  with a GradScaler its own skip (inf/NaN found by unscale_, seen as a scale
+  backoff) skips the EMA update too and counts as a skipped step; a parameter
+  that is non-finite after the step stops the run before any checkpoint
 - NaN/Inf validation metric never becomes the best checkpoint (skip + record)
 - Empty validation never becomes the best checkpoint (no measurement != 0.0)
 - Best checkpoint is evaluated every epoch; last/resume every
@@ -40,6 +44,7 @@ References:
 from __future__ import annotations
 
 __all__ = [
+    "NonFiniteParameterError",
     "TrainingAnomalyDetector",
     "RunnerConfig",
     "HexTrainingRunner",
@@ -47,19 +52,27 @@ __all__ = [
 
 import collections
 import dataclasses
+import functools
 import gc
 import hashlib
+import inspect
 import json
 import logging
 import math
 import statistics
+import types
+import typing
 import uuid
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import torch
+import torch._dynamo.eval_frame as _dynamo_eval_frame  # the B rule (torch.compile) needs its wrapper code
 import torch.nn as nn
+import torch.optim.sgd as _sgd_impl
 from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader, IterableDataset
 
@@ -70,6 +83,7 @@ from checkpoint_integration_hex_v3 import (
 from ddp_hex_v3 import (
     DistributedContractError,
     DistributedRunContext,
+    refuse_data_parallel,
     restore_rng_state_tensors,
     rng_state_tensors,
 )
@@ -78,6 +92,28 @@ from failure_signature_hex_v3 import FailureSignature
 from operator_adapter_hex_v3 import OperatorAdapterV3
 
 logger = logging.getLogger(__name__)
+
+
+class ConsecutiveSkipsError(RuntimeError):
+    """``RunnerConfig.max_consecutive_skips`` skipped training steps in a row.
+
+    Every skip protects the weights, but a run that skips every step trains
+    nothing and would end with untrained weights as if it had succeeded (a NaN
+    that does not go away, a GradScaler scale of 0). Raised at the N-th skip in
+    a row, after a replay capsule and a FailureSignature of kind
+    ``Consecutive_Skips_Exceeded``; distributed it is a held step error
+    (spec/DDP_RUNNER_v1.md sections 3.6, 3.7) and every rank raises.
+    """
+
+
+class NonFiniteParameterError(RuntimeError):
+    """A parameter is NaN/Inf right after the optimizer step.
+
+    The step has already written it: there is no rollback. The run stops here,
+    before the EMA update and before any checkpoint, so no saved state carries
+    the corrupted weights. Raised on the rank that sees it; distributed it is a
+    held step error (spec/DDP_RUNNER_v1.md section 3.6) and every rank raises.
+    """
 
 
 def _is_non_finite_metric(value: Any) -> bool:
@@ -92,16 +128,809 @@ def _is_non_finite_metric(value: Any) -> bool:
         return False
 
 
-def _module_digest(module: nn.Module) -> bytes:
-    """SHA-256 over the names, dtypes, shapes and bytes of a module's state."""
-    h = hashlib.sha256()
-    for name, tensor in module.state_dict(keep_vars=False).items():
-        if not torch.is_tensor(tensor):
+def _update_tensor_digest(h: Any, tensor: torch.Tensor) -> None:
+    """Feed dtype, shape and bytes of a tensor into ``h``; the device does not count.
+
+    Sparse layouts (COO, CSR, CSC, BSR, BSC) count by their value: coalesced COO
+    indices and values, so an uncoalesced tensor equals its coalesced form and a
+    CSR tensor equals the COO tensor of the same value (``.contiguous()`` refuses
+    every non-strided layout).
+    """
+    t = tensor.detach()
+    if t.layout != torch.strided:
+        s = (t.cpu() if t.layout == torch.sparse_coo else t.cpu().to_sparse_coo()).coalesce()
+        h.update(f"S|{s.dtype}|{tuple(s.shape)}|{s.sparse_dim()}|".encode("utf-8"))
+        _update_tensor_digest(h, s.indices())
+        _update_tensor_digest(h, s.values())
+        return
+    t = t.cpu().contiguous()
+    h.update(f"T|{t.dtype}|{tuple(t.shape)}|".encode("utf-8"))
+    h.update(t.reshape(-1).view(torch.uint8).numpy().tobytes())
+
+
+def _module_digest(module: nn.Module, skip: frozenset = frozenset()) -> bytes:
+    """SHA-256 over the names, dtypes, shapes and bytes of a module's state.
+
+    A non-tensor entry (a module's ``get_extra_state()``) is digested like any
+    other state value and refused if opaque (R8); before, it was skipped, so
+    ranks with other extra state agreed. ``skip``: state names left out (the
+    rank-local buffers at a mid-epoch save, v1.5); every name skipped is
+    digested as a skipped name, so the key set still has to agree.
+    """
+    h = hashlib.sha256(_DIGEST_SCHEMA)
+    for name, value in module.state_dict(keep_vars=False).items():
+        if name in skip:
+            h.update(f"{name}|skipped|".encode("utf-8"))
             continue
-        t = tensor.detach().cpu().contiguous()
-        h.update(f"{name}|{t.dtype}|{tuple(t.shape)}|".encode("utf-8"))
-        h.update(t.reshape(-1).view(torch.uint8).numpy().tobytes())
+        h.update(f"{name}|".encode("utf-8"))
+        if torch.is_tensor(value):
+            _update_tensor_digest(h, value)
+        else:
+            _update_state_digest(h, value)
     return h.digest()
+
+
+# The value types a state digest admits, held as objects and matched by identity
+# (spec/DDP_RUNNER_v1.md section 6, R8). Before, any other object contributed only
+# its type name: two classes of one name, or one class with other hidden
+# attributes, digested alike (cross-family GPT-6 A7-R2 "opaque fallback"). And
+# isinstance() would admit subclasses whose hex(), __format__ or items() write
+# other bytes. collections.Counter: MultiStepLR keeps its milestones in one.
+_DIGESTIBLE_TYPES: Tuple[type, ...] = (
+    type(None), bool, int, float, complex, str, bytes, bytearray,
+    set, frozenset, dict, collections.Counter, list, tuple,
+    torch.Tensor, nn.Parameter, np.ndarray,
+    *{t for t in np.sctypeDict.values() if isinstance(t, type) and issubclass(t, np.generic)},
+)
+# id() of a live, held object is unique: identity without calling a metaclass __eq__
+_DIGESTIBLE_TYPE_IDS = frozenset(id(t) for t in _DIGESTIBLE_TYPES)
+
+# Version of the encoding below, fed first into every shared-state digest. The
+# digests are compared between ranks at run time only (never persisted), so a new
+# version needs no migration; ranks running different encodings disagree, which is
+# a refusal, never a false agreement (007acc2 R11: "Schema-ID erhoehen").
+# v2 (R12 phase 2): NumPy dtypes encoded by their full schema (_dtype_token).
+_DIGEST_SCHEMA = b"hexantk/shared-state-digest/v2\n"
+
+
+def _dtype_token(dtype: np.dtype) -> str:
+    """A canonical, typed encoding of a NumPy dtype: equal tokens mean equal meaning of equal bytes.
+
+    ``dtype.str`` is not that: every structured dtype of one itemsize is ``|V<n>``,
+    so ``[('x', i4), ('y', i4)]`` and ``[('u', i4), ('v', i4)]`` -- or two fields
+    in another order, at other offsets, of other types -- digested alike with the
+    same bytes (007acc2 R11, HX-R11-NUMPY; reproduced on 4e6bcf0). Encoded here:
+    byte order, kind and size (``dtype.str``, which also carries datetime units);
+    for a structured dtype its itemsize, alignment flag and every field in order
+    with name, title, offset and (recursively) dtype; for a subarray its shape and
+    base. A dtype with ``metadata`` is refused (TypeError): metadata is arbitrary
+    Python state outside the bytes, not part of a canonical encoding.
+    """
+    if dtype.metadata:
+        raise TypeError(
+            f"state value with NumPy dtype metadata ({dtype!r}) cannot be compared between ranks "
+            "(metadata is not part of the bytes)"
+        )
+    if dtype.names is not None:
+        fields = []
+        for name in dtype.names:
+            sub, offset, *title = dtype.fields[name]
+            if title and type(title[0]) is not str:
+                # NumPy admits any object as a field title; its repr() is not canonical
+                # (a frozenset's order follows the process's PYTHONHASHSEED), so equal
+                # states would digest differently on two ranks (Codex P2 on aac364f)
+                raise TypeError(
+                    f"state value with a NumPy field title of type {type(title[0]).__qualname__} "
+                    f"(field {name!r}) cannot be compared between ranks (only str titles are encoded)"
+                )
+            label = repr(title[0]) if title else ""
+            fields.append(f"{len(name)}:{name}|{label}|@{offset}|{_dtype_token(sub)}")
+        aligned = "a" if dtype.isalignedstruct else ""
+        return f"R{dtype.itemsize}{aligned}{{{';'.join(fields)}}}"
+    if dtype.subdtype is not None:
+        base, shape = dtype.subdtype
+        return f"U{shape}{_dtype_token(base)}"
+    return dtype.str
+
+
+def _update_state_digest(h: Any, value: Any) -> None:
+    """Feed a canonical, rank-independent encoding of a ``state_dict`` value into ``h``.
+
+    Exact for what optimizer, scheduler and GradScaler states hold: tensors and
+    NumPy arrays (dtype schema, shape, bytes), NumPy scalars (dtype schema, bytes), floats
+    (``float.hex``, so -0.0, NaN and every ulp count), complex numbers, ints,
+    bools, strings, bytes, None, and dicts/lists/tuples/sets of them (dict keys
+    and set elements sorted by their encoding). Every value is typed: 1, 1.0,
+    True and np.int64(1) differ. Any other object -- including a subclass of an
+    admitted type -- raises TypeError: its bytes are not known, and neither its
+    ``repr`` (a memory address) nor its type name (forgeable, not unique) says
+    whether two ranks hold the same state.
+    """
+    if id(type(value)) not in _DIGESTIBLE_TYPE_IDS:
+        cls = type(value)
+        raise TypeError(
+            f"state value of type {cls.__module__}.{cls.__qualname__} cannot be compared "
+            "between ranks (only tensors, NumPy values and plain Python scalars and "
+            "containers are digested; other objects are refused, not named)"
+        )
+    if torch.is_tensor(value):
+        _update_tensor_digest(h, value)
+    elif isinstance(value, np.ndarray):
+        if value.dtype.hasobject:  # object arrays: their elements, not pointers
+            h.update(f"A|{_dtype_token(value.dtype)}|{value.shape}|".encode("utf-8"))
+            _update_state_digest(h, value.reshape(-1).tolist())
+        else:
+            a = np.ascontiguousarray(value)
+            h.update(f"A|{_dtype_token(a.dtype)}|{a.shape}|".encode("utf-8"))
+            h.update(a.tobytes())
+    elif isinstance(value, np.generic):
+        a = np.asarray(value)
+        if a.dtype.hasobject:
+            h.update(f"g|{_dtype_token(a.dtype)}|".encode("utf-8"))
+            _update_state_digest(h, value.item())
+        else:
+            h.update(f"g|{_dtype_token(a.dtype)}|".encode("utf-8"))
+            h.update(a.tobytes())
+    elif isinstance(value, bool) or value is None:
+        h.update(f"{value!r};".encode("utf-8"))
+    elif isinstance(value, int):
+        h.update(f"i{value};".encode("utf-8"))
+    elif isinstance(value, float):
+        h.update(f"f{value.hex()};".encode("utf-8"))
+    elif isinstance(value, complex):
+        h.update(f"c{value.real.hex()},{value.imag.hex()};".encode("utf-8"))
+    elif isinstance(value, str):
+        h.update(f"s{len(value)}:{value};".encode("utf-8"))
+    elif isinstance(value, (bytes, bytearray)):
+        h.update(f"b{len(value)}:".encode("utf-8"))
+        h.update(bytes(value))
+    elif isinstance(value, (set, frozenset)):
+        elements = []
+        for element in value:
+            e = hashlib.sha256()
+            _update_state_digest(e, element)
+            elements.append(e.digest())
+        h.update(f"S{len(elements)}{{".encode("utf-8"))
+        for element_digest in sorted(elements):
+            h.update(element_digest)
+        h.update(b"}")
+    elif isinstance(value, dict):
+        items = []
+        for key, item in value.items():
+            k = hashlib.sha256()
+            _update_state_digest(k, key)
+            items.append((k.digest(), item))
+        h.update(f"d{len(items)}{{".encode("utf-8"))
+        for key_digest, item in sorted(items, key=lambda pair: pair[0]):
+            h.update(key_digest)
+            _update_state_digest(h, item)
+        h.update(b"}")
+    else:  # list or tuple: the last admitted types
+        h.update(f"l{len(value)}[".encode("utf-8"))
+        for item in value:
+            _update_state_digest(h, item)
+        h.update(b"]")
+
+
+def _state_digest(state: Any) -> bytes:
+    """SHA-256 of a ``state_dict`` (see ``_update_state_digest``); pass None for an absent component."""
+    h = hashlib.sha256(_DIGEST_SCHEMA)
+    _update_state_digest(h, state)
+    return h.digest()
+
+
+# Equal state_dict() bytes mean equal future training only for classes whose
+# state_dict() carries everything step() reads (spec/DDP_RUNNER_v1.md section 6,
+# R8). The built-in classes measured to have that property (torch 2.6.0: load the
+# state into an instance built with other arguments, step on, same learning rates /
+# parameters) are held here as objects at import and matched by identity: a
+# class's __module__ and __qualname__ are writable, so a foreign class can carry
+# the names "torch.optim.lr_scheduler" and "StepLR" (cross-family GPT-6 R8-01).
+# Not admitted: LambdaLR and MultiplicativeLR (a plain function or lambda is not in
+# their state: other functions on two ranks gave 0.0531 vs 0.0262 after 3 steps)
+# and CyclicLR (a custom scale_fn is not in its state either).
+_lrs = torch.optim.lr_scheduler
+_TRUSTED_SCHEDULERS: Tuple[type, ...] = (
+    _lrs.StepLR, _lrs.MultiStepLR, _lrs.ConstantLR, _lrs.LinearLR, _lrs.ExponentialLR,
+    _lrs.PolynomialLR, _lrs.CosineAnnealingLR, _lrs.CosineAnnealingWarmRestarts,
+    _lrs.ReduceLROnPlateau, _lrs.OneCycleLR, _lrs.SequentialLR, _lrs.ChainedScheduler,
+)
+# their inner schedulers drive the learning rate and must pass the same check
+_COMPOSITE_SCHEDULERS: Tuple[type, ...] = (_lrs.SequentialLR, _lrs.ChainedScheduler)
+_TRUSTED_OPTIMIZERS: Tuple[type, ...] = tuple(
+    cls for cls in (
+        getattr(torch.optim, name, None)
+        for name in ("Adadelta", "Adafactor", "Adagrad", "Adam", "Adamax", "AdamW", "ASGD",
+                     "LBFGS", "NAdam", "RAdam", "RMSprop", "Rprop", "SGD", "SparseAdam")
+    )
+    if isinstance(cls, type)
+)
+_TRUSTED_GRAD_SCALERS: Tuple[type, ...] = (torch.amp.GradScaler,)
+# Instance-level step: torch's own LR schedulers wrap optimizer.step on the
+# instance (lr_scheduler.patch_track_step_called). Tolerated only as exactly that
+# wrapper around the class's held step (_instance_step_admitted, R12).
+_OPTIMIZER_INSTANCE_OVERRIDES_TOLERATED = frozenset({"step"})
+# Hooks that rewrite an optimizer's exported or loaded state
+# (Optimizer.register_state_dict_*_hook, register_load_state_dict_*_hook).
+_OPTIMIZER_EXPORT_HOOKS = (
+    "_optimizer_state_dict_pre_hooks", "_optimizer_state_dict_post_hooks",
+    "_optimizer_load_state_dict_pre_hooks", "_optimizer_load_state_dict_post_hooks",
+)
+# Identity of the class alone does not pin its behaviour: a method can be replaced
+# on the class process-wide (``torch.optim.SGD.step = ...``) and still pass
+# ``type(obj) is SGD`` (Quella F2-A, 2026-11-11). Identity of the methods does not
+# pin it either (007acc2 R10.1/R11, R12): a function keeps its identity while its
+# ``__code__``, defaults, globals or closure cells change in place; a method calls
+# helpers nobody listed (``SGD._init_group``, ``GradScaler._maybe_opt_step``) and
+# module functions (``torch.optim.sgd._single_tensor_sgd``); torch's own step
+# wrapper can be rebuilt around the held function with foreign ``__globals__``.
+#
+# The behaviour is therefore held at import as a graph and compared by identity
+# at every leaf (_HELD, _behaviour_changed):
+#
+# - every callable or descriptor in the ``__dict__`` of every class of the MRO
+#   (except ``object``) of each trusted class, plus the MRO and the metaclass; an
+#   added or removed entry is a change, also on a base class (``super()`` calls
+#   reach base methods an override shadows);
+# - for every function reached: code object, globals dict, defaults, kwdefaults,
+#   the value of every name its code (and nested code) may load as a global
+#   (``co_names``, a superset; also names absent at import, so a module global
+#   added later that shadows a builtin is a change), and every closure cell;
+#   functions found there are followed without a depth limit (cycles once);
+# - the lazy dynamo cache ``fn.__dynamo_disable`` (torch._disable_dynamo calls
+#   it instead of ``fn``) must be torch's disable wrapper around ``fn``;
+# - carriers (WP3, v1.6): an object that calls a function it carries is held by
+#   identity AND by what it carries, because the carried parts change in place
+#   while the carrier keeps its identity: ``functools.partial`` (``__setstate__``
+#   replaces func/args/keywords; the keywords dict is mutable),
+#   ``functools.partialmethod`` (plain attributes) and an ``lru_cache`` wrapper
+#   (``__wrapped__``). Exactly these types; they are queued like functions, so a
+#   partial that carries itself ends (no recursion);
+# - every other behaviour-carrying object reached must be of a kind that is
+#   opaque by design (_opaque: classes, C functions and descriptors, typing
+#   aliases, the descriptors of _DESCRIPTORS whose functions are followed). A
+#   callable instance or descriptor of any other type cannot be held (its type's
+#   ``__call__``/``__get__`` and its attributes decide what runs): it is listed
+#   in ``_GRAPH.unheld`` and every admission is refused (_PINS_MISSING). torch
+#   2.6.0: none.
+#
+# A function that differs from the held one is admitted only as one of torch's
+# own wrappers around it (_WRAPPER_RULES): same code object AND same globals dict
+# as torch's wrapper (both taken from torch's source code objects, not built), no
+# defaults, and the wrapped cell holding the held function (or another admitted
+# wrapper of it). Rule 1: Optimizer.profile_hook_step, installed by torch on the
+# first instance (Optimizer._patch_step_function). Rule 2: torch._dynamo's
+# DisableContext wrapper, installed by torch.compile (TorchPatcher.patch:
+# ``_init_group`` of every optimizer, ``torch.optim.<opt>._fused_<opt>``) with a
+# DisableContext whose callback is None.
+#
+# Not covered (named limits): a change before this module is imported; C/ATen
+# kernels and builtins (only module globals that shadow them); attributes reached
+# through a module or class object that is not held (``torch.foo``); mutable data
+# (class constants, list defaults changed in place) is state, not behaviour; and
+# this is a same-process predicate, no isolation against hostile code in the rank.
+_MISSING = object()
+_EMPTY_CELL = object()
+_DESCRIPTORS = (staticmethod, classmethod, property, types.MethodType)
+_CARRIER = object()  # second field of a carrier node (a function node has its code object there)
+_LRU_WRAPPER = type(functools.lru_cache(maxsize=None)(len))
+_OPAQUE_TYPES = (
+    types.BuiltinFunctionType, types.MethodDescriptorType, types.WrapperDescriptorType,
+    types.MethodWrapperType, types.ClassMethodDescriptorType, types.GetSetDescriptorType,
+    types.MemberDescriptorType, types.GenericAlias,
+    *(t for t in (getattr(typing, n, None) for n in ("_BaseGenericAlias", "_SpecialForm")) if isinstance(t, type)),
+)
+
+
+def _cell_value(cell: Any) -> Any:
+    try:
+        return cell.cell_contents
+    except ValueError:  # an empty cell
+        return _EMPTY_CELL
+
+
+def _global_names(code: types.CodeType) -> Tuple[str, ...]:
+    """Every name ``code`` or code nested in it may load as a global (``co_names`` is a superset)."""
+    names: set = set()
+    stack = [code]
+    while stack:
+        current = stack.pop()
+        names.update(current.co_names)
+        stack.extend(c for c in current.co_consts if isinstance(c, types.CodeType))
+    return tuple(sorted(names))
+
+
+def _nested_code(code: Optional[types.CodeType], path: Tuple[str, ...]) -> Optional[types.CodeType]:
+    """The code object of the definition nested in ``code`` along ``path``; None unless unique."""
+    for name in path:
+        found = [c for c in (code.co_consts if code is not None else ())
+                 if isinstance(c, types.CodeType) and c.co_name == name]
+        if len(found) != 1:
+            return None
+        code = found[0]
+    return code
+
+
+def _is_behaviour(value: Any) -> bool:
+    return callable(value) or hasattr(type(value), "__get__")
+
+
+def _carried(value: Any) -> Optional[Tuple[Any, Any, Any]]:
+    """``(func, args, keywords)`` as a carrier holds them now; None if ``value`` is no carrier.
+
+    Exact types only: a subclass may override ``__call__``/``__get__`` and is no
+    known carrier (it is listed as unheld). ``partial`` exposes its parts through
+    read-only members of the type; ``partialmethod`` and the ``lru_cache`` wrapper
+    keep them in the instance ``__dict__`` (read there, not through ``getattr``).
+    """
+    kind = type(value)
+    if kind is functools.partial:
+        return (value.func, value.args, value.keywords)
+    if kind is functools.partialmethod or kind is _LRU_WRAPPER:
+        attrs = vars(value)
+        if type(attrs) is not dict:
+            return (_MISSING, _MISSING, _MISSING)
+        if kind is _LRU_WRAPPER:
+            return (dict.get(attrs, "__wrapped__", _MISSING), (), None)
+        return tuple(dict.get(attrs, name, _MISSING) for name in ("func", "args", "keywords"))
+    return None
+
+
+def _opaque(value: Any) -> bool:
+    """A behaviour-carrying leaf that is held by identity alone, by design (named limit:
+    what a class, a C function or a typing alias does is not followed)."""
+    return (value is _MISSING or value is _EMPTY_CELL or isinstance(value, type)
+            or any(type(value) is d for d in _DESCRIPTORS) or isinstance(value, _OPAQUE_TYPES))
+
+
+def _class_items(cls: type) -> Dict[Tuple[type, str], Any]:
+    owners = [owner for owner in cls.__mro__ if owner is not object]
+    return {(owner, name): value for owner in owners for name, value in vars(owner).items()
+            if _is_behaviour(value)}
+
+
+class _Graph:
+    """Held functions (by id) and, per root, the ids reachable from it in snapshot order."""
+
+    def __init__(self) -> None:
+        self.nodes: Dict[int, Tuple[Any, ...]] = {}
+        # behaviour-carrying leaves of a kind that can neither be followed nor is opaque by design
+        self.unheld: List[Any] = []
+
+    @staticmethod
+    def _inner(value: Any) -> List[Any]:
+        """Functions a descriptor carries (their attributes are read-only, the functions are held)."""
+        if not isinstance(value, _DESCRIPTORS):
+            return []
+        return [i for i in (getattr(value, a, None) for a in ("__func__", "fget", "fset", "fdel")) if i is not None]
+
+    def _edge(self, value: Any, pending: List[Any]) -> Tuple[str, Any]:
+        if isinstance(value, types.FunctionType):
+            if id(value) not in self.nodes:
+                self.nodes[id(value)] = ()  # reserved: each function is recorded once (cycles)
+                pending.append(value)
+            return ("fn", value)
+        if _carried(value) is not None:
+            if id(value) not in self.nodes:
+                self.nodes[id(value)] = ()  # reserved like a function (a carrier may carry itself)
+                pending.append(value)
+            return ("leaf", value)
+        for inner in self._inner(value):
+            self._edge(inner, pending)
+        if _is_behaviour(value) and not _opaque(value) and not any(value is u for u in self.unheld):
+            self.unheld.append(value)
+        return ("leaf", value)
+
+    def _reachable(self, edges: List[Tuple[str, Any]]) -> List[int]:
+        """Ids of every held function reachable from ``edges`` (also through nodes held for other roots)."""
+        seen: Dict[int, None] = {}
+        stack = [value for _, value in edges]
+        while stack:
+            value = stack.pop()
+            stack.extend(self._inner(value))
+            node = self.nodes.get(id(value))
+            if node is None or node[0] is not value or id(value) in seen:
+                continue
+            seen[id(value)] = None
+            if node[1] is _CARRIER:
+                _, _, func, _, args, _, kws = node
+                stack.append(func[1])
+                stack.extend(v for _, v in args)
+                stack.extend(e[1] for _, e in kws)
+                continue
+            _, _, _, _, defaults, _, kws, refs, cells = node
+            stack.extend(v for _, v in defaults)
+            stack.extend(e[1] for _, e in kws)
+            stack.extend(e[1] for _, e in refs)
+            stack.extend(v for _, v in cells)
+        return list(seen)
+
+    def hold(self, roots: List[Any]) -> Tuple[List[Tuple[str, Any]], List[int]]:
+        pending: List[Any] = []
+        edges = [self._edge(root, pending) for root in roots]
+        while pending:
+            fn = pending.pop()
+            parts = _carried(fn)
+            if parts is not None:
+                func, args, kwd = parts
+                self.nodes[id(fn)] = (
+                    fn, _CARRIER, self._edge(func, pending),
+                    args, tuple(self._edge(a, pending) for a in (args if type(args) is tuple else ())),
+                    kwd, tuple((k, self._edge(v, pending)) for k, v in
+                               (sorted(kwd.items(), key=lambda kv: repr(kv[0])) if type(kwd) is dict else ())),
+                )
+                continue
+            glb = fn.__globals__
+            kwd = fn.__kwdefaults__
+            self.nodes[id(fn)] = (
+                fn, fn.__code__, glb, fn.__defaults__,
+                tuple(self._edge(d, pending) for d in fn.__defaults__ or ()),
+                kwd, tuple((k, self._edge(v, pending)) for k, v in sorted((kwd or {}).items())),
+                tuple((n, self._edge(dict.get(glb, n, _MISSING), pending)) for n in _global_names(fn.__code__)),
+                tuple(self._edge(_cell_value(c), pending) for c in fn.__closure__ or ()),
+            )
+        return edges, self._reachable(edges)
+
+
+_GRAPH = _Graph()
+
+
+def _rule_env(code: Optional[types.CodeType], owner: types.FunctionType) -> Optional[Tuple[Any, ...]]:
+    """A wrapper code object nested in ``owner`` with the names it loads from ``owner``'s
+    globals, held like a function's, and ``owner``'s builtins.
+
+    The builtins are part of what a wrapper runs with: a function made from the same
+    code in the same globals while ``__builtins__`` pointed elsewhere resolves
+    ``isinstance``/``len``/... through that other mapping (WP2, v1.5). A function's
+    ``__builtins__`` is fixed at creation and read-only, so identity suffices.
+    """
+    if code is None:
+        return None
+    glb = owner.__globals__
+    names = _global_names(code)
+    edges, reach = _GRAPH.hold([dict.get(glb, n, _MISSING) for n in names])
+    return (code, glb, tuple(zip(names, edges)), reach, owner.__builtins__)
+
+
+_PROFILE_HOOK_STEP = inspect.getattr_static(torch.optim.Optimizer, "profile_hook_step").__func__
+_DISABLE_CALL = _dynamo_eval_frame.DisableContext.__call__
+_SCHEDULER_INIT = torch.optim.lr_scheduler.LRScheduler.__init__
+_PROFILE_ENV = _rule_env(_nested_code(_PROFILE_HOOK_STEP.__code__, ("wrapper",)), _PROFILE_HOOK_STEP)
+_DISABLE_ENV = _rule_env(_nested_code(_DISABLE_CALL.__code__, ("_fn",)), _DISABLE_CALL)
+_SCHED_STEP_ENV = _rule_env(
+    _nested_code(_SCHEDULER_INIT.__code__, ("patch_track_step_called", "wrap_step", "wrapper")),
+    _SCHEDULER_INIT,
+)
+
+
+def _disable_context_admitted(cells: Dict[str, Any]) -> bool:
+    ctx = cells.get("self", _MISSING)
+    return (type(ctx) is _dynamo_eval_frame.DisableContext and type(vars(ctx)) is dict
+            and dict.get(vars(ctx), "callback", _MISSING) is None)
+
+
+# (env, name of the cell holding the wrapped function, check of the other cells)
+_WRAPPER_RULES = tuple(
+    (env, inner, admit) for env, inner, admit in (
+        (_PROFILE_ENV, "func", lambda cells: True),
+        (_DISABLE_ENV, "fn", _disable_context_admitted),
+    ) if env is not None
+)
+
+
+def _wrapper_cells(fn: Any, env: Optional[Tuple[Any, ...]]) -> Optional[Dict[str, Any]]:
+    """The closure of ``fn`` by name if ``fn`` is a function made from ``env``'s code in
+    ``env``'s globals with ``env``'s builtins."""
+    if env is None or type(fn) is not types.FunctionType:
+        return None
+    code = env[0]
+    if fn.__code__ is not code or fn.__globals__ is not env[1] or fn.__builtins__ is not env[4]:
+        return None
+    if fn.__defaults__ is not None or fn.__kwdefaults__ is not None:
+        return None
+    return dict(zip(code.co_freevars, (_cell_value(c) for c in fn.__closure__ or ())))
+
+
+def _wraps(current: Any, held: Any) -> bool:
+    """``current`` is ``held`` or a chain of torch's own wrappers (_WRAPPER_RULES) around it."""
+    seen: set = set()
+    while current is not held:
+        if id(current) in seen:
+            return False
+        seen.add(id(current))
+        for env, inner, admit in _WRAPPER_RULES:
+            cells = _wrapper_cells(current, env)
+            if cells is not None and admit(cells):
+                current = cells.get(inner, _MISSING)
+                break
+        else:
+            return False
+    return True
+
+
+def _edge_intact(edge: Tuple[str, Any], current: Any) -> bool:
+    kind, held = edge
+    return current is held or (kind == "fn" and _wraps(current, held))
+
+
+def _changed_ref(glb: Dict[str, Any], refs: Tuple[Tuple[str, Tuple[str, Any]], ...]) -> Optional[str]:
+    return next((name for name, edge in refs if not _edge_intact(edge, dict.get(glb, name, _MISSING))), None)
+
+
+def _refs_intact(glb: Dict[str, Any], refs: Tuple[Tuple[str, Tuple[str, Any]], ...]) -> bool:
+    return _changed_ref(glb, refs) is None
+
+
+def _carrier_problem(node: Tuple[Any, ...]) -> Optional[str]:
+    """What of a held carrier changed (None: nothing): its function, its positional
+    arguments (a tuple, compared by identity) or its keywords (the dict by identity
+    and every entry, since the dict changes in place)."""
+    obj, _, func_edge, args, _, kwd, kw_edges = node
+    parts = _carried(obj)
+    if parts is None:
+        return "type"
+    func, now_args, now_kwd = parts
+    if not _edge_intact(func_edge, func):
+        return "func"
+    if now_args is not args:
+        return "args"
+    if now_kwd is not kwd or (type(kwd) is dict and (
+            len(kwd) != len(kw_edges) or not all(_edge_intact(e, dict.get(kwd, k, _MISSING)) for k, e in kw_edges))):
+        return "keywords"
+    return None
+
+
+def _node_problem(node: Tuple[Any, ...]) -> Optional[str]:
+    """What of a held function or carrier changed (None: nothing)."""
+    if node[1] is _CARRIER:
+        return _carrier_problem(node)
+    fn, code, glb, defaults, default_edges, kwd, kw_edges, refs, cells = node
+    if fn.__code__ is not code:
+        return "__code__"
+    if fn.__globals__ is not glb:
+        return "__globals__"
+    if fn.__defaults__ is not defaults or not all(_edge_intact(e, d) for e, d in zip(default_edges, defaults or ())):
+        return "__defaults__"
+    if fn.__kwdefaults__ is not kwd or (kwd is not None and (
+            len(kwd) != len(kw_edges) or not all(_edge_intact(e, dict.get(kwd, k, _MISSING)) for k, e in kw_edges))):
+        return "__kwdefaults__"
+    name = _changed_ref(glb, refs)
+    if name is not None:
+        return f"global {name}"
+    closure = fn.__closure__ or ()
+    if len(closure) != len(cells) or not all(_edge_intact(e, _cell_value(c)) for e, c in zip(cells, closure)):
+        return "closure cell"
+    # torch._disable_dynamo calls fn.__dynamo_disable (a lazy cache it sets on the first call)
+    attrs = vars(fn)
+    cache = dict.get(attrs, "__dynamo_disable", _MISSING) if type(attrs) is dict else _EMPTY_CELL
+    if cache is not _MISSING and (cache is fn or not _wraps(cache, fn)):
+        return "__dynamo_disable"
+    return None
+
+
+def _node_intact(node: Tuple[Any, ...]) -> bool:
+    return _node_problem(node) is None
+
+
+def _snapshot(cls: type) -> Tuple[Any, ...]:
+    items = _class_items(cls)
+    edges, reach = _GRAPH.hold(list(items.values()))
+    return (cls.__mro__, type(cls), dict(zip(items, edges)), reach)
+
+
+_HELD: Dict[type, Tuple[Any, ...]] = {
+    cls: _snapshot(cls)
+    for cls in (*_TRUSTED_SCHEDULERS, *_TRUSTED_OPTIMIZERS, *_TRUSTED_GRAD_SCALERS,
+                _dynamo_eval_frame.DisableContext)
+}
+# 007acc2 R11 named these; the graph must hold them, else every admission is refused.
+_REQUIRED_PINS: Tuple[Tuple[type, Any, str], ...] = (
+    (torch.optim.SGD, torch.optim.SGD, "_init_group"),
+    (torch.optim.SGD, torch.optim.Optimizer, "_optimizer_step_code"),
+    (torch.optim.SGD, torch.optim.Optimizer, "profile_hook_step"),
+    (torch.amp.GradScaler, torch.amp.GradScaler, "_maybe_opt_step"),
+    *((torch.optim.SGD, _sgd_impl, name) for name in ("sgd", "_single_tensor_sgd", "_multi_tensor_sgd", "_fused_sgd")),
+)
+
+
+def _missing_pins() -> List[str]:
+    missing = []
+    for root, owner, name in _REQUIRED_PINS:
+        _, _, items, reach = _HELD[root]
+        if isinstance(owner, type):
+            held = (owner, name) in items
+        else:
+            value = vars(owner).get(name, _MISSING)
+            held = isinstance(value, types.FunctionType) and id(value) in reach
+        if not held:
+            missing.append(f"<not held: {getattr(owner, '__name__', owner)}.{name}>")
+    for label, env in (("profile_hook_step", _PROFILE_ENV), ("DisableContext", _DISABLE_ENV),
+                       ("LRScheduler step", _SCHED_STEP_ENV)):
+        if env is None:
+            missing.append(f"<no {label} wrapper code in this torch>")
+    for value in _GRAPH.unheld:
+        kind = type(value)
+        missing.append(f"<unheld carrier: {kind.__module__}.{kind.__qualname__}>")
+    return missing
+
+
+_PINS_MISSING = _missing_pins()
+
+
+def _label(owner: Any, name: str) -> str:
+    return f"{getattr(owner, '__qualname__', owner)}.{name}"
+
+
+def _behaviour_changed(cls: type) -> List[str]:
+    """What of ``cls``'s held behaviour differs now; empty if nothing does.
+
+    DisableContext is checked with every class: the B rule admits its wrappers,
+    and ``_fn`` reads ``self.callback`` through the class (a class-level property
+    added later would override the instance's None).
+    """
+    if cls not in _HELD:
+        return ["<no snapshot>"]
+    out = list(_PINS_MISSING) + _class_drift(cls)
+    if cls is not _dynamo_eval_frame.DisableContext:
+        out += _class_drift(_dynamo_eval_frame.DisableContext)
+    nodes = _GRAPH.nodes
+    for label, env in (("profile_hook_step wrapper", _PROFILE_ENV), ("DisableContext wrapper", _DISABLE_ENV)):
+        if env is not None and not (_refs_intact(env[1], env[2])
+                                    and all(_node_intact(nodes[i]) for i in env[3])):
+            out.append(f"<{label} globals>")
+    return out
+
+
+def _class_drift(cls: type) -> List[str]:
+    mro, meta, items, reach = _HELD[cls]
+    out: List[str] = []
+    if len(cls.__mro__) != len(mro) or any(a is not b for a, b in zip(cls.__mro__, mro)):
+        out.append("<mro>")
+    if type(cls) is not meta:
+        out.append("<metaclass>")
+    current = _class_items(cls)
+    for key in sorted(set(current) | set(items), key=lambda k: _label(*k)):
+        if key not in items:
+            out.append(_label(*key) + " (added)")
+        elif key not in current:
+            out.append(_label(*key) + " (removed)")
+        elif not _edge_intact(items[key], current[key]):
+            out.append(_label(*key))
+    nodes = _GRAPH.nodes
+    for i in reach:
+        problem = _node_problem(nodes[i])
+        if problem is not None:
+            fn = nodes[i][0]
+            name = getattr(fn, "__qualname__", None) or type(fn).__qualname__
+            out.append(f"{getattr(fn, '__module__', '?')}.{name} {problem} (changed in place)")
+    return out
+
+
+def _instance_step_admitted(obj: Any, cls: type) -> bool:
+    """An instance-level ``step`` is admitted only as torch's LR-scheduler wrapper of this object's class step."""
+    step = dict.get(vars(obj), "step", _MISSING)
+    cells = _wrapper_cells(step, _SCHED_STEP_ENV)
+    if cells is None or not (_refs_intact(_SCHED_STEP_ENV[1], _SCHED_STEP_ENV[2])
+                             and all(_node_intact(_GRAPH.nodes[i]) for i in _SCHED_STEP_ENV[3])):
+        return False
+    ref = cells.get("opt_ref", _MISSING)
+    if type(ref) is not weakref.ReferenceType or ref() is not obj:
+        return False
+    owner = next((o for o in cls.__mro__ if (o, "step") in _HELD[cls][2]), None)
+    return owner is not None and _edge_intact(_HELD[cls][2][(owner, "step")], cells.get("func", _MISSING))
+
+
+# Optimizer step hooks change the update without changing its state_dict
+# (007acc2 HX-R10-02): a registered hook, global or on the instance, is refused.
+_GLOBAL_STEP_HOOKS = ("_global_optimizer_pre_hooks", "_global_optimizer_post_hooks")
+_INSTANCE_STEP_HOOKS = ("_optimizer_step_pre_hooks", "_optimizer_step_post_hooks")
+
+
+def _step_hooks(obj: Any) -> List[str]:
+    """The registered step hooks the wrapper would call; a registry that is not an empty OrderedDict counts."""
+    found = []
+    for scope, names in ((_PROFILE_HOOK_STEP.__globals__, _GLOBAL_STEP_HOOKS), (vars(obj), _INSTANCE_STEP_HOOKS)):
+        for key in names:
+            registry = dict.get(scope, key, _MISSING)
+            if type(registry) is not collections.OrderedDict or len(registry):
+                found.append(key)
+    return found
+
+
+def _is_method(attr: Any) -> bool:
+    """A class attribute an instance attribute of the same name would replace as behaviour."""
+    return callable(attr) or isinstance(attr, classmethod)
+
+
+def _comparable_state(
+    obj: Any, trusted: Tuple[type, ...], what: str, *, tolerated: frozenset = frozenset()
+) -> Any:
+    """``obj.state_dict()`` if equal states mean equal behaviour on every rank; None for None.
+
+    Refused with DistributedContractError before ``state_dict()`` runs, by
+    ``_admit_behaviour`` (also called immediately before every optimizer step).
+    """
+    if obj is None:
+        return None
+    _admit_behaviour(obj, trusted, what, tolerated=tolerated)
+    return obj.state_dict()
+
+
+def _admit_behaviour(
+    obj: Any, trusted: Tuple[type, ...], what: str, *, tolerated: frozenset = frozenset()
+) -> None:
+    """DistributedContractError unless ``obj`` behaves as the built-in class held at import.
+
+    Refused:
+
+    - a class that is not exactly one of ``trusted`` (identity, not names, not
+      isinstance: a subclass or look-alike may read hidden attributes, and a
+      metaclass ``__eq__`` or a ``__class__`` property can fake equality);
+    - a class whose held behaviour changed since import (``_behaviour_changed``):
+      a method replaced, added or removed on any class of the MRO, a function
+      reached from them changed in place (code, globals, defaults, closure cells)
+      or a module global it loads rebound (``torch.optim.sgd._single_tensor_sgd``),
+      except torch's own wrappers around the held function (_WRAPPER_RULES);
+    - an instance attribute that shadows a method of the class (an instance-level
+      ``state_dict``, ``step`` or ``get_lr``: the state then says nothing about the
+      behaviour), an instance ``__dict__`` that is not a dict; the instance-level
+      ``step`` only as torch's LR-scheduler wrapper of the held class step;
+    - an optimizer with a registered step pre/post hook, global or on the
+      instance (they change the update, not the state);
+    - an optimizer with a state_dict or load_state_dict pre/post hook;
+    - a SequentialLR/ChainedScheduler whose inner schedulers fail any of this.
+
+    Not covered: the named limits above ``_MISSING`` (before import, C kernels,
+    same-process code).
+    """
+    cls = type(obj)
+    name = f"{cls.__module__}.{cls.__qualname__}"
+    if not any(cls is allowed for allowed in trusted):
+        raise DistributedContractError(
+            f"{what}: {name} is not one of the built-in classes whose state_dict() determines "
+            "its future behaviour, so equal states on the ranks would not mean equal training "
+            "(subclasses and classes that only carry a built-in name are refused; LambdaLR, "
+            "MultiplicativeLR and CyclicLR keep functions outside their state)"
+        )
+    patched = _behaviour_changed(cls)
+    if patched:
+        raise DistributedContractError(
+            f"{what}: {name} has behaviour replaced since import or changed in place "
+            f"({', '.join(patched)}); its state_dict() would not describe its behaviour"
+        )
+    if type(vars(obj)) is not dict:
+        raise DistributedContractError(f"{what}: this {name} instance has a __dict__ that is not a dict")
+    if "step" in tolerated and dict.__contains__(vars(obj), "step") and not _instance_step_admitted(obj, cls):
+        raise DistributedContractError(
+            f"{what}: this {name} instance overrides step with something other than torch's "
+            "LR-scheduler wrapper around the held class step"
+        )
+    hooks = _step_hooks(obj) if any(cls is c for c in _TRUSTED_OPTIMIZERS) else []
+    if hooks:
+        raise DistributedContractError(
+            f"{what}: step hooks are registered ({', '.join(hooks)}); they change the update "
+            "and are not part of its state_dict()"
+        )
+    shadowing = sorted(
+        attr for attr in vars(obj)
+        if isinstance(attr, str) and attr not in tolerated and _is_method(inspect.getattr_static(cls, attr, None))
+    )
+    if shadowing:
+        raise DistributedContractError(
+            f"{what}: this {name} instance overrides {', '.join(shadowing)}; its state_dict() "
+            "would not describe its behaviour"
+        )
+    hooked = [attr for attr in _OPTIMIZER_EXPORT_HOOKS if getattr(obj, attr, None)]
+    if hooked:
+        raise DistributedContractError(
+            f"{what}: this {name} has state_dict hooks ({', '.join(hooked)}) that rewrite its state"
+        )
+    if any(cls is composite for composite in _COMPOSITE_SCHEDULERS):
+        inner = vars(obj).get("_schedulers")
+        if type(inner) is not list and type(inner) is not tuple:
+            raise DistributedContractError(f"{what}: {name} holds its schedulers in an unknown container")
+        for child in inner:
+            _admit_behaviour(child, trusted, f"{what} (inside {cls.__qualname__})", tolerated=tolerated)
 
 
 def _is_oom(exc: BaseException) -> bool:
@@ -382,6 +1211,19 @@ class RunnerConfig:
     # Anomaly detection
     spike_multiplier: float = 3.0
     spike_window_size: int = 50
+    # After every applied optimizer step, every parameter must be finite, else
+    # NonFiniteParameterError before the EMA update and any checkpoint
+    # (spec/DDP_RUNNER_v1.md 3.7). Costs one read of all weights per step
+    # (measured on CPU: ~20% of a small-batch step of a 10.5M-parameter MLP;
+    # one fused kernel per device/dtype on CUDA). False skips the check: a
+    # non-finite weight is then only seen as a NaN loss on the next step.
+    check_finite_params: bool = True
+    # Stop with ConsecutiveSkipsError at the N-th skipped training step in a row
+    # (non-finite loss, non-finite gradient norm, a GradScaler skip without a
+    # backoff to a positive scale); a healthy step resets the count, a routine
+    # loss-scale backoff leaves it unchanged, resume carries it
+    # (spec/DDP_RUNNER_v1.md 3.7). 0 turns the limit off (skips never stop).
+    max_consecutive_skips: int = 50
 
     # DDP. distributed=True requires an initialized process group and a
     # DistributedDataParallel model; is_main_process must then be rank == 0.
@@ -410,6 +1252,7 @@ class RunnerConfig:
         _int_at_least("save_every_n_steps", 0)
         _int_at_least("warmup_steps", 0)
         _int_at_least("spike_window_size", 1)
+        _int_at_least("max_consecutive_skips", 0)
         if math.isnan(self.grad_clip_max_norm) or self.grad_clip_max_norm <= 0:
             raise ValueError(
                 f"grad_clip_max_norm must be > 0 (inf disables clipping), "
@@ -423,6 +1266,8 @@ class RunnerConfig:
             raise ValueError(f"ema_decay must be in [0, 1], got {self.ema_decay!r}")
         if not isinstance(self.distributed, bool):
             raise ValueError(f"distributed must be a bool, got {self.distributed!r}")
+        if not isinstance(self.check_finite_params, bool):
+            raise ValueError(f"check_finite_params must be a bool, got {self.check_finite_params!r}")
         if not isinstance(self.is_main_process, bool):
             raise ValueError(f"is_main_process must be a bool, got {self.is_main_process!r}")
         if self.amp_dtype not in ("float16", "bfloat16"):
@@ -481,12 +1326,19 @@ class HexTrainingRunner:
         self.dist: Optional[DistributedRunContext] = None
         if not config.distributed:
             if isinstance(model, DistributedDataParallel):
+                refuse_data_parallel(model, what="HexTrainingRunner with a DistributedDataParallel model")
                 raise ValueError(
                     "model is DistributedDataParallel but config.distributed is False: "
                     "validation, best-model selection and step skipping would be rank-local"
                 )
             self._build()
             return
+        # A model that is never trained data-parallel (GINO, spec/GINO_TRAINING_PHASE1_v1.md
+        # section 8a) is refused first. Without a process group no peer waits in a
+        # collective, so the refusal is raised here instead of the missing group; with
+        # one, _check_distributed_setup raises it inside run_agreed, on every rank.
+        if not (torch.distributed.is_available() and torch.distributed.is_initialized()):
+            refuse_data_parallel(model, what="HexTrainingRunner(config.distributed=True)")
         self.dist = DistributedRunContext(device=self.device)
         # Every check and every local construction step (directories, the EMA
         # copy) runs before the first collective; a failure on one rank fails
@@ -506,6 +1358,12 @@ class HexTrainingRunner:
                 "use_amp to the same autocast dtype and GradScaler: bfloat16 falls back to "
                 "float16 + GradScaler on a GPU without bf16 support)"
             )
+        # The same config does not make the same state: an optimizer built with
+        # another learning rate or momentum on one rank, another scheduler, a
+        # pre-loaded optimizer state or GradScaler scale on one rank all pass the
+        # config digest and diverge the ranks silently from the first step
+        # (DDP averages gradients and assumes every rank applies them alike).
+        self._agree_shared_state("initial")
         # One run identity: best.pt and the resume record carry rank 0's.
         self.ckpt_mgr.run_id = self.dist.broadcast_bytes(
             bytes.fromhex(self.ckpt_mgr.run_id) if self.dist.rank == 0 else None, 16
@@ -517,6 +1375,7 @@ class HexTrainingRunner:
         return f"autocast={active}|dtype={self.amp_dtype}|grad_scaler={self.grad_scaler is not None}"
 
     def _check_distributed_setup(self) -> None:
+        refuse_data_parallel(self.model, what="HexTrainingRunner(config.distributed=True)")
         if not isinstance(self.model, DistributedDataParallel):
             raise ValueError(
                 "config.distributed=True needs a DistributedDataParallel model; "
@@ -601,9 +1460,23 @@ class HexTrainingRunner:
         self._resume_rng_at_step: Optional[Dict[str, torch.Tensor]] = None
         self._epoch_start_state: Optional[Dict[str, Any]] = None
         # Distributed: an error raised after the gradient all-reduce (clipping,
-        # optimizer/scaler step, EMA update) on this rank, held until the next
+        # optimizer/scaler step, EMA update, the record of a skipped update)
+        # on this rank, held until the next
         # agreement point so that every rank raises there (spec section 3.6).
         self._post_step_error: Optional[BaseException] = None
+        # Distributed: the exception _agree_before_step just raised on this rank
+        # (agreed with every rank, so _train_one_step raises it instead of holding it).
+        self._agreed_pre_step_error: Optional[BaseException] = None
+        # Distributed: this rank skipped its last update for a non-finite
+        # gradient norm. Checked at the same agreement points (section 3.7):
+        # every rank reads the same all-reduced gradients, so all or none skip.
+        self._grad_skip_pending = False
+        # The last skip was the GradScaler's own loss-scale backoff (routine in
+        # AMP: warning only, no capsule); set by _apply_update.
+        self._scaler_backoff = False
+        # Skipped training steps in a row (RunnerConfig.max_consecutive_skips);
+        # equal on every rank because every skip is agreed; resume restores it.
+        self._consecutive_skips = 0
 
     # ------------------------------------------------------------------
     # Resume
@@ -711,12 +1584,80 @@ class HexTrainingRunner:
         if self.dist.any_true(ref != mine):
             raise DistributedContractError("resumed run_id differs from rank 0 on at least one rank")
         # Same path, different bytes (no shared file system, a stale copy):
-        # the weights each rank actually loaded must be rank 0's.
-        mine = _module_digest(self.raw_model)
-        ref = self.dist.broadcast_bytes(mine if self.dist.rank == 0 else None, 32)
-        if self.dist.any_true(ref != mine):
-            raise DistributedContractError("resumed model weights differ from rank 0 on at least one rank")
+        # every state the ranks must share has to be rank 0's, not only the
+        # weights (spec/DDP_RUNNER_v1.md section 6). Equal weights with another
+        # optimizer state (momentum), learning-rate schedule, EMA average or
+        # GradScaler scale diverge the ranks silently from the first step on:
+        # DDP averages gradients that each rank then applies differently, and
+        # with unequal loss scales it averages gradients scaled differently.
+        self._agree_shared_state("resumed")
         return report
+
+    def _agree_shared_state(self, when: str, *, buffers: bool = True) -> None:
+        """Every rank's shared state must be rank 0's, else DistributedContractError on all ranks.
+
+        One broadcast of the five digests and one 5-element all-reduce of
+        per-component mismatch counts, so every rank names the same components.
+        Runs at construction, after a resume, and (v1.5) at the end of every
+        epoch and before every mid-epoch save: every rank reaches each of these
+        points (epoch ends and the step count are agreed), so the collectives
+        are issued in the same order on every rank. ``buffers=False`` leaves the
+        model's and the EMA module's buffers out (mid-epoch: they are rank-local
+        between two validations, see ``_save_mid_epoch``).
+        """
+        # Computing the digests can fail on one rank only (a state_dict that
+        # raises, an OOM while copying a GPU state to the CPU): agree on it, else
+        # that rank leaves while its peers wait in the broadcast until the timeout.
+        parts = self.dist.run_agreed(lambda: self._shared_state_digests(buffers=buffers),
+                                     what=f"the {when} state digest")
+        mine = b"".join(digest for _, digest in parts)
+        ref = self.dist.broadcast_bytes(mine if self.dist.rank == 0 else None, len(mine))
+        differs = self.dist.sum_ints(
+            [int(ref[32 * i:32 * (i + 1)] != digest) for i, (_, digest) in enumerate(parts)]
+        )
+        names = [name for (name, _), n in zip(parts, differs) if n]
+        if names:
+            raise DistributedContractError(
+                f"{when} state differs from rank 0 on at least one rank: {', '.join(names)}"
+            )
+
+    def _shared_state_digests(self, *, buffers: bool = True) -> List[Tuple[str, bytes]]:
+        """The states every rank must hold equally (at construction and after a resume), with digests.
+
+        Rank-local state is excluded by design: RNG streams, loader generators,
+        the anomaly history and mid-epoch rank buffers (the latter are copied in
+        after the resume check, ``_resume_local``). A component the run does not
+        use (no scheduler, no EMA, no GradScaler) is digested as None on every rank.
+
+        Optimizer, scheduler and GradScaler are compared only if equal states mean
+        equal behaviour: exactly a built-in class, no instance-level override of
+        its methods (``_comparable_state``, section 6, R8); else
+        DistributedContractError, agreed like any digest failure.
+        """
+        optimizer = _comparable_state(self.optimizer, _TRUSTED_OPTIMIZERS, "optimizer",
+                                      tolerated=_OPTIMIZER_INSTANCE_OVERRIDES_TOLERATED)
+        scheduler = _comparable_state(self.scheduler, _TRUSTED_SCHEDULERS, "scheduler")
+        grad_scaler = _comparable_state(self.grad_scaler, _TRUSTED_GRAD_SCALERS, "GradScaler")
+        model_skip: frozenset = frozenset()
+        ema_skip: frozenset = frozenset()
+        if not buffers:
+            # remove_duplicate=False: state_dict() exports a buffer under every name it
+            # is registered under, named_buffers() by default under the first only, so
+            # an alias would stay in the digest with its rank-local value (Codex P2 on aac364f)
+            model_skip = frozenset(n for n, _ in self.raw_model.named_buffers(remove_duplicate=False))
+            if self.ema_model is not None:
+                # the averaged module's buffers only; n_averaged (a buffer of the
+                # AveragedModel itself) is shared state and stays in
+                ema_skip = frozenset(f"module.{n}"
+                                     for n, _ in self.ema_model.module.named_buffers(remove_duplicate=False))
+        return [
+            ("model weights", _module_digest(self.raw_model, model_skip)),
+            ("optimizer state", _state_digest(optimizer)),
+            ("scheduler state", _state_digest(scheduler)),
+            ("GradScaler state", _state_digest(grad_scaler)),
+            ("EMA state", _module_digest(self.ema_model, ema_skip) if self.ema_model is not None
+             else _state_digest(None)),
+        ]
 
     def _resume_local(self) -> Dict[str, Any]:
         resume_path = Path(self.config.resume_from)
@@ -751,6 +1692,12 @@ class HexTrainingRunner:
         if history is not None:
             self.anomaly_detector.loss_history.clear()
             self.anomaly_detector.loss_history.extend(_float_list(history, "anomaly_history"))
+        # Without it a resume would restart the count and step around the limit;
+        # a checkpoint written before the limit existed carries none: 0.
+        skips = extra.get("consecutive_skips", 0)
+        if isinstance(skips, bool) or not isinstance(skips, int) or skips < 0:
+            raise ValueError(f"Resume checkpoint {resume_path}: consecutive_skips {skips!r} is not an int >= 0")
+        self._consecutive_skips = skips
         mid = extra.get("mid_epoch")
         if mid is None:
             self.start_epoch = report["epoch"] + 1
@@ -900,8 +1847,10 @@ class HexTrainingRunner:
         """Distributed: the next batch, prepared, agreed before any forward.
 
         One int64 all-reduce of [ranks that raised, ranks out of data, ranks
-        whose previous step failed after backward]: a held step error (spec
+        whose previous step failed after backward, ranks that skipped the
+        previous update for a non-finite gradient]: a held step error (spec
         section 3.6) raises on every rank first, even at the end of the epoch;
+        a split skip decision (section 3.7) raises next;
         an error (a missing key, an OOM in ``.to(device)``, a rejected adapter
         context) raises on every rank; all ranks out of data ends the epoch;
         some out of data is an unequal step count (a sized IterableDataset
@@ -912,6 +1861,7 @@ class HexTrainingRunner:
         exhausted = False
         batch = prepared = None
         step_error, self._post_step_error = self._post_step_error, None
+        grad_skipped, self._grad_skip_pending = self._grad_skip_pending, False
         if step_error is None:  # a rank about to raise loads no further batch
             try:
                 batch = next(iterator)
@@ -925,14 +1875,15 @@ class HexTrainingRunner:
                     # .to(device) gets the same rescue (review round 2).
                     self._rescue_oom(batch)
         with self.dist.keeping(step_error if step_error is not None else error):
-            n_failed, n_exhausted, n_step_failed = self.dist.sum_ints(
-                [error is not None, exhausted, step_error is not None]
+            n_failed, n_exhausted, n_step_failed, n_grad_skipped = self.dist.sum_ints(
+                [error is not None, exhausted, step_error is not None, grad_skipped]
             )
         # The previous step's failure first: it happened before this batch.
         if n_step_failed and error is not None:
             # a rare double failure: this rank's own preparing error is only logged
             logger.error("preparing training step %d failed too", self.global_step, exc_info=error)
         self.dist.raise_agreed_failure(step_error, n_step_failed > 0, self._held_what())
+        self._agreed_grad_skip(n_grad_skipped, f"step {self.global_step}")
         self.dist.raise_agreed_failure(error, n_failed > 0, f"preparing training step {self.global_step}")
         if n_exhausted == self.dist.world_size:
             return None
@@ -1002,6 +1953,7 @@ class HexTrainingRunner:
                 pred, loss, loss_val, skip_update = self._agreed_forward(batch, prepared)
             if skip_update:
                 # Do NOT backward or step — protect optimizer
+                self._count_skip(batch, loss_val, counts=True)
                 return loss_val, False, None
 
             # Backward (DDP's gradient all-reduce runs inside it)
@@ -1011,11 +1963,26 @@ class HexTrainingRunner:
                 loss.backward()
 
             if self.dist is None:
-                grad_norm_val = self._apply_update()
+                grad_norm_val, stepped = self._apply_update()
+                if not stepped:
+                    self._record_skipped_update(batch, loss_val, grad_norm_val)
+                    self._count_skip(batch, loss_val, counts=not self._routine_backoff())
             else:
                 try:
-                    grad_norm_val = self._apply_update()
+                    grad_norm_val, stepped = self._apply_update()
+                    if not stepped:
+                        # The capsule and FailureSignature of a skip are written
+                        # after the all-reduce too: an OSError there (a full disk
+                        # on one rank) is held like the rest (HX102-01).
+                        self._record_skipped_update(batch, loss_val, grad_norm_val)
+                        self._count_skip(batch, loss_val, counts=not self._routine_backoff())
                 except Exception as exc:
+                    if exc is self._agreed_pre_step_error:
+                        # Already agreed before the step (_agree_before_step): every
+                        # rank raises right here, so nothing is held. An OOM goes on
+                        # to the rescue below (the outer handler).
+                        self._agreed_pre_step_error = None
+                        raise
                     # After the gradient all-reduce: the peers have finished
                     # backward and head for the next agreement point. Raising
                     # here alone would leave them waiting there (or, worse, let
@@ -1032,6 +1999,9 @@ class HexTrainingRunner:
                     self._post_step_error = exc
                     return loss_val, False, None
 
+            if not stepped:
+                return loss_val, False, None
+            self._consecutive_skips = 0
             return loss_val, True, grad_norm_val
 
         except RuntimeError as e:
@@ -1043,37 +2013,283 @@ class HexTrainingRunner:
                 raise
             raise
 
-    def _apply_update(self) -> float:
+    def _apply_update(self) -> Tuple[float, bool]:
         """Unscale (AMP), clip, optimizer (or scaler) step and EMA update after backward.
 
-        Returns the gradient norm before clipping. Distributed, every call
-        site runs after DDP's gradient all-reduce, so nothing here is a
-        collective; an error is held by _train_one_step and agreed later.
+        Returns (gradient norm before clipping, whether the step was taken).
+        Without a GradScaler a non-finite norm skips the optimizer step and the
+        EMA update: ``clip_grad_norm_`` would scale every gradient by NaN and
+        the step would write NaN into all parameters (and from there into the
+        EMA copy and every later checkpoint). That includes an fp32 overflow of
+        the norm of finite gradients (elements around 1e19): clipping by an inf
+        norm zeroes every gradient, and the step would apply only momentum and
+        weight decay. With a GradScaler the scaler decides, as in PyTorch AMP:
+        ``scaler.step`` skips when ``unscale_`` found inf/NaN and ``update``
+        then backs the scale off; a lower scale after ``update`` is that skip
+        (the scale only drops on a found inf). ``unscale_`` checks the
+        gradients before it unscales them, so a non-finite norm it did not see
+        (an fp32 overflow of finite gradients; a zero scale, whose 1/0 turns
+        them into NaN) skips ``scaler.step`` here, ``update`` still runs.
+        The EMA update is skipped with any skip (an EMA step on unchanged
+        weights still moves the average).
+        After a step every parameter must be finite, else NonFiniteParameterError
+        (before the EMA update). Distributed, every call runs after DDP's
+        gradient all-reduce; its one collective is ``_agree_before_step``
+        (after unscale/clipping, before the step: an error there or a refused
+        behaviour check raises on every rank before any rank steps). An error
+        after that point (the step, the EMA update) is held by _train_one_step
+        and agreed later (spec section 3.6).
         """
-        if self.grad_scaler is not None:
-            # Unscale BEFORE clipping (PyTorch AMP requirement)
-            self.grad_scaler.unscale_(self.optimizer)
-        grad_norm = torch.nn.utils.clip_grad_norm_(
-            self.model.parameters(),
-            max_norm=self.config.grad_clip_max_norm,
-        )
-        grad_norm_val = float(grad_norm.item()) if torch.is_tensor(grad_norm) else float(grad_norm)
+        error: Optional[BaseException] = None
+        grad_norm_val = math.nan
+        try:
+            if self.grad_scaler is not None:
+                # Unscale BEFORE clipping (PyTorch AMP requirement)
+                self.grad_scaler.unscale_(self.optimizer)
+            grad_norm = torch.nn.utils.clip_grad_norm_(
+                self.model.parameters(),
+                max_norm=self.config.grad_clip_max_norm,
+            )
+            grad_norm_val = float(grad_norm.item()) if torch.is_tensor(grad_norm) else float(grad_norm)
+        except Exception as exc:
+            if self.dist is None:
+                raise
+            error = exc  # agreed right below, before any rank steps
+        # A non-finite norm skips the step (with a GradScaler too, before
+        # scaler.step: unscale_ checks the gradients BEFORE it unscales them, so
+        # finite gradients whose fp32 norm overflows (HX102-02) or that become NaN
+        # by the 1/0 of a zero scale (HX102-04) pass its inf check and the scaler
+        # would step).
+        take = math.isfinite(grad_norm_val)
+        if self.dist is not None:
+            self._agree_before_step(error, take)
 
+        self._scaler_backoff = False
         if self.grad_scaler is not None:
-            self.grad_scaler.step(self.optimizer)
+            scale_before = self.grad_scaler.get_scale()
+            if take:
+                self._step_optimizer()
             self.grad_scaler.update()
+            backoff = self.grad_scaler.get_scale() < scale_before
+            if backoff or not take:
+                self._scaler_backoff = backoff
+                self.optimizer.zero_grad(set_to_none=True)
+                return grad_norm_val, False
         else:
-            self.optimizer.step()
+            if not take:
+                self.optimizer.zero_grad(set_to_none=True)
+                return grad_norm_val, False
+            self._step_optimizer()
+        if self.config.check_finite_params:
+            self._check_parameters_finite()
 
         if self.ema_model is not None:
             self.ema_model.update_parameters(self.raw_model)
-        return grad_norm_val
+        return grad_norm_val, True
+
+    def _agree_before_step(self, error: Optional[BaseException], take: bool) -> None:
+        """Distributed: one agreement after unscale/clipping and the behaviour check, before any rank steps.
+
+        Every rank reaches this point once per update, after DDP's gradient
+        all-reduce: the errors of unscale_ and clipping are caught on the way here
+        (``error``), so no rank is elsewhere. Then the behaviour check
+        (``_admit_step_behaviour``) and ONE 2-element int64 all-reduce of [ranks
+        that failed or refused, ranks that would take the step]:
+
+        - a failure or refusal anywhere raises on every rank -- the failing rank
+          its own exception, the others PeerRankError -- and NO rank has stepped
+          (007acc2 R11 / R12 phase 2: before, a rank whose check refused held its
+          error while its peers stepped, so the weights differed until the run
+          stopped at the next agreement point);
+        - a split skip decision (some ranks' gradient norm non-finite, the others'
+          finite; impossible with identical all-reduced gradients unless they
+          differ, spec section 3.7) raises DistributedContractError on every rank
+          before any rank steps. A GradScaler that skips inside ``step`` on one
+          rank only is still caught after the step (``_agreed_grad_skip``).
+
+        Whatever leaves this method -- also a failure of the collective itself (a
+        peer died, the process-group timeout) -- is marked as agreed, so
+        ``_train_one_step`` raises it at once instead of holding it for the next
+        collective on a broken group. Cost: one short all-reduce per update; the
+        check itself runs once (about 0.6 ms on CPU for SGD).
+        """
+        try:
+            if error is None:
+                try:
+                    self._admit_step_behaviour(take)
+                except Exception as exc:  # re-raised below, after the peers know
+                    error = exc
+            with self.dist.keeping(error):
+                n_failed, n_take = self.dist.sum_ints([error is not None, take])
+            self.dist.raise_agreed_failure(
+                error, n_failed > 0,
+                f"training step {self.global_step} before the optimizer step (unscale, clipping or "
+                "the behaviour check of optimizer/GradScaler)",
+            )
+            world = self.dist.world_size
+            if 0 < n_take < world:
+                raise DistributedContractError(
+                    f"{world - n_take} of {world} ranks would skip training step {self.global_step} "
+                    "(non-finite gradient norm) and the others would apply it: refused before the "
+                    "optimizer step, no rank stepped"
+                )
+        except Exception as exc:
+            self._agreed_pre_step_error = exc
+            raise
+
+    def _admit_step_behaviour(self, take: bool = True) -> None:
+        """Distributed: the optimizer (and GradScaler) must still behave as held, immediately before the step.
+
+        The shared-state agreement checks it at construction and resume; a change
+        after that (a patch between two steps) would otherwise reach the next step
+        unseen (007acc2 R11: checking once at the start is not enough). Called by
+        ``_agree_before_step``, so a refusal on one rank stops every rank before
+        any of them steps. The optimizer is checked when the step will be taken
+        (``take``), the GradScaler whenever there is one (``update`` runs on a
+        skip too). Single-process runs are not checked: the contract is that
+        equal states mean equal training on every rank.
+        """
+        if self.dist is None:
+            return
+        if take:
+            _admit_behaviour(self.optimizer, _TRUSTED_OPTIMIZERS, "optimizer before step",
+                             tolerated=_OPTIMIZER_INSTANCE_OVERRIDES_TOLERATED)
+        if self.grad_scaler is not None:
+            _admit_behaviour(self.grad_scaler, _TRUSTED_GRAD_SCALERS, "GradScaler before step")
+
+    def _step_optimizer(self) -> None:
+        """The optimizer step, through the GradScaler when there is one (after the agreement)."""
+        if self.grad_scaler is not None:
+            self.grad_scaler.step(self.optimizer)
+        else:
+            self.optimizer.step()
+
+    def _check_parameters_finite(self) -> None:
+        """Raise NonFiniteParameterError if the step left a NaN/Inf parameter.
+
+        Exact and overflow-free: the max-abs norm (ord=inf) of a tensor is
+        finite iff every element is (no squaring, so 3e38 stays finite; NaN
+        and +-inf propagate), checked for fp16/bf16/fp32/fp64. One
+        ``torch._foreach_norm`` per (device, dtype) group, as in
+        ``clip_grad_norm_``: a single fused kernel per group on CUDA.
+        Empty tensors are left out (their inf norm is undefined).
+        """
+        groups: Dict[Tuple[torch.device, torch.dtype], List[torch.Tensor]] = {}
+        for p in self.raw_model.parameters():
+            if p.numel() and (p.is_floating_point() or p.is_complex()):
+                groups.setdefault((p.device, p.dtype), []).append(p.detach())
+        if not groups:
+            return
+        finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float("inf")))).all()
+                  for ts in groups.values()]
+        if all(bool(f.item()) for f in finite):
+            return
+        names = [n for n, p in self.raw_model.named_parameters()
+                 if p.numel() and not bool(torch.isfinite(p.detach()).all())]
+        raise NonFiniteParameterError(
+            f"non-finite parameter(s) after the optimizer step of training step {self.global_step}: "
+            f"{names[:5]}{' ...' if len(names) > 5 else ''} (finite gradients, so the optimizer itself "
+            "diverged, e.g. a learning rate or state overflow); the run stops before the EMA update "
+            "and before any checkpoint"
+        )
+
+    def _record_skipped_update(self, batch: Dict[str, Any], loss_val: float, grad_norm_val: float) -> None:
+        """A skipped update: log it; unless a scale backoff also capsule + FailureSignature.
+
+        A non-finite gradient norm is a failure worth replaying: the capsule
+        holds the weights the gradient was taken at (the step was not applied).
+        A skip the GradScaler backed its scale off for is the routine loss-scale
+        backoff of AMP (frequent early in training): logged, counted as skipped,
+        no capsule (a capsule per overflow would fill the disk). A skip with an
+        active scaler but no backoff (norm overflow of finite gradients, zero
+        scale) is a failure like the no-scaler case. Distributed, this runs in
+        the held region of _train_one_step (spec section 3.6).
+        """
+        if self.dist is not None:
+            self._grad_skip_pending = True
+        if self._scaler_backoff:
+            logger.warning("Step %d skipped by the GradScaler (inf/NaN gradient at loss scale %s, grad_norm=%s)",
+                           self.global_step, self.grad_scaler.get_scale(), grad_norm_val)
+            return
+        reason = "NaN_or_Inf_Grad"
+        logger.error("Anomaly at step %d: %s (loss=%s finite, grad_norm=%s); update skipped",
+                     self.global_step, reason, loss_val, grad_norm_val)
+        cap_path = dump_replay_capsule_safe(batch, self.raw_model, self.failure_dir, self.global_step)
+        FailureSignature(
+            kind=reason,
+            step=self.global_step,
+            locus="train_step_grad_check",
+            observable=f"loss={loss_val} grad_norm={grad_norm_val}",
+            replay_capsule=cap_path,
+        ).register(self.failure_dir)
+
+    def _routine_backoff(self) -> bool:
+        """The last skip was AMP's routine loss-scale backoff to a still positive scale.
+
+        Such a skip does not count towards max_consecutive_skips (early AMP
+        training backs off many times in a row). A scale that reached 0 can
+        never recover (growth multiplies it), so a backoff to 0 counts.
+        """
+        return self._scaler_backoff and self.grad_scaler.get_scale() > 0
+
+    def _count_skip(self, batch: Dict[str, Any], loss_val: float, *, counts: bool) -> None:
+        """Count a skipped step; stop at the max_consecutive_skips-th in a row (spec 3.7).
+
+        The stop writes a replay capsule and a FailureSignature of kind
+        ``Consecutive_Skips_Exceeded`` (never raising: a failed write is only
+        logged), then raises ConsecutiveSkipsError; distributed the error is
+        held (section 3.6) and agreed at the next agreement point, so every
+        rank stops there. The count is equal on every rank (every skip is
+        agreed), so in practice every rank raises its own error.
+        """
+        if not counts:
+            return
+        self._consecutive_skips += 1
+        limit = self.config.max_consecutive_skips
+        if limit == 0 or self._consecutive_skips < limit:
+            return
+        error = ConsecutiveSkipsError(
+            f"{self._consecutive_skips} training steps in a row were skipped (the last: step "
+            f"{self.global_step}, loss={loss_val}); max_consecutive_skips={limit}: the run trains "
+            "nothing (a non-finite loss or gradient that does not go away, a GradScaler scale of 0)"
+        )
+        try:
+            cap_path = dump_replay_capsule_safe(batch, self.raw_model, self.failure_dir, self.global_step)
+            FailureSignature(
+                kind="Consecutive_Skips_Exceeded",
+                step=self.global_step,
+                locus="train_step_skip_limit",
+                observable=f"consecutive_skips={self._consecutive_skips} limit={limit} loss={loss_val}",
+                replay_capsule=cap_path,
+            ).register(self.failure_dir)
+        except Exception:
+            logger.exception("Failed to record the consecutive-skip stop at step %d", self.global_step)
+        if self.dist is None:
+            raise error
+        logger.error("step %d: %s; held until the next agreement point", self.global_step, error)
+        self._post_step_error = error
+
+    def _agreed_grad_skip(self, n_grad_skipped: int, before: str) -> None:
+        """Distributed: all ranks or none skipped the last update (spec section 3.7).
+
+        Every rank reads the same all-reduced gradients, so the decision is the
+        same everywhere; a split means the ranks' weights already differ (some
+        stepped, some did not) and the run stops on every rank before anything
+        reads them.
+        """
+        if 0 < n_grad_skipped < self.dist.world_size:
+            raise DistributedContractError(
+                f"{n_grad_skipped} of {self.dist.world_size} ranks skipped training step "
+                f"{self.global_step - 1} (non-finite gradient norm or GradScaler skip) and the others "
+                f"applied it: the ranks' weights differ (stopped before {before})"
+            )
 
     def _held_what(self, before: str = "") -> str:
         """What a held step error (spec section 3.6) is reported as; the step is the one just taken."""
         before = before or f"step {self.global_step}"
-        return (f"training step {self.global_step - 1} after backward (unscale, clipping, optimizer step or "
-                f"EMA update; stopped before {before})")
+        return (f"training step {self.global_step - 1} after backward (unscale, clipping, optimizer step, "
+                f"EMA update, the record of a skipped update or the consecutive-skip limit; "
+                f"stopped before {before})")
 
     def _rescue_oom(self, batch: Optional[Dict[str, Any]]) -> None:
         """OOM rescue: GC + CUDA cache (order matters), then capsule + FailureSignature.
@@ -1251,6 +2467,15 @@ class HexTrainingRunner:
 
         # Scheduler step (per epoch)
         if self.scheduler is not None:
+            if self.dist is not None:
+                # The scheduler must still behave as held (R12 phase 2): a patch
+                # after the initial agreement would change the learning rate on
+                # one rank only. Every rank reaches the epoch's end together (the
+                # end is agreed in _agreed_next), so one agreement per epoch.
+                self.dist.run_agreed(
+                    lambda: _admit_behaviour(self.scheduler, _TRUSTED_SCHEDULERS, "scheduler before step"),
+                    what=f"the scheduler behaviour check at the end of epoch {epoch}",
+                )
             self.scheduler.step()
 
         # No healthy step means no measurement: NaN, not a perfect 0.0.
@@ -1559,6 +2784,13 @@ class HexTrainingRunner:
             return self._save_checkpoints_local(
                 epoch, val_report, train_report, save_state=save_state
             )
+        # v1.5 (end of every epoch, before any checkpoint of it): every shared
+        # state must still be rank 0's. DDP all-reduces gradients, nothing
+        # checks what each rank does with them: a clipping or a comm hook that
+        # scales one rank's gradients trained the ranks apart to the end of the
+        # run (red on 47cda7f), and rank 0 wrote its own weights as the run's.
+        # Runs after validation, whose buffer sync made the buffers rank 0's.
+        self._agree_shared_state(f"end-of-epoch-{epoch}")
         rank_rng = self._gather_rank_rng_states() if save_state else None
         return self.dist.run_agreed(
             lambda: self._save_checkpoints_local(
@@ -1584,15 +2816,23 @@ class HexTrainingRunner:
         payload's own (rank 0) plus, distributed, every rank's.
 
         Distributed, a step error held since the step just taken is agreed
-        first (one int64 all-reduce): no rank writes a checkpoint of a step
-        that failed on a peer, and the gathers below never run with a rank
-        missing.
+        first (one int64 all-reduce, which also checks that all ranks or none
+        skipped that step for a non-finite gradient): no rank writes a
+        checkpoint of a step that failed on a peer, and the gathers below never
+        run with a rank missing.
         """
         if self.dist is not None:
             step_error, self._post_step_error = self._post_step_error, None
+            grad_skipped, self._grad_skip_pending = self._grad_skip_pending, False
             with self.dist.keeping(step_error):
-                (n_step_failed,) = self.dist.sum_ints([step_error is not None])
+                n_step_failed, n_grad_skipped = self.dist.sum_ints([step_error is not None, grad_skipped])
             self.dist.raise_agreed_failure(step_error, n_step_failed > 0, self._held_what("the mid-epoch save"))
+            self._agreed_grad_skip(n_grad_skipped, "the mid-epoch save")
+            # v1.5: no rank writes a checkpoint of states that differ (as at the
+            # end of an epoch). Buffers are left out: they are rank-local between
+            # two validations (see below), the parameters, optimizer, scheduler,
+            # GradScaler and the EMA parameters with n_averaged are not.
+            self._agree_shared_state(f"mid-epoch-save-step-{self.global_step}", buffers=False)
         start = self._epoch_start_state
         rank_buffers = None
         if self.dist is None:
@@ -1668,7 +2908,7 @@ class HexTrainingRunner:
         }
         if rank_buffers is not None:
             record["rank_buffers"] = rank_buffers
-        extra: Dict[str, Any] = {"mid_epoch": record}
+        extra: Dict[str, Any] = {"mid_epoch": record, "consecutive_skips": self._consecutive_skips}
         if self.dist is None:
             extra["anomaly_history"] = list(self.anomaly_detector.loss_history)
         else:
@@ -1850,6 +3090,7 @@ class HexTrainingRunner:
             extra={
                 "train_loss": train_report["mean_loss"],
                 "val_loss": val_report["val_loss"],
+                "consecutive_skips": self._consecutive_skips,
                 **({"rank_rng_states": rank_rng} if rank_rng is not None else {}),
                 **({"anomaly_history": list(self.anomaly_detector.loss_history)}
                    if self.dist is None else {}),

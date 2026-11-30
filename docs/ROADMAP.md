@@ -22,6 +22,282 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **GINO durch den Runner: Anbindung fuer Phase 1, vor der Freigabe gebaut und nur auf synthetischen
+  Tensoren gemessen (2026-11-19, Linux-Container, Python 3.12.3, torch 2.6.0, numpy 2.5.3, neuraloperator 2.0.0).**
+  Ausgangsfrage: was passiert, wenn nach der Owner-Freigabe der erste Phase-1-Lauf startet? Adapter
+  (`gino_adapter_hex_v3.py`) und Runner (`runner_hex_v3.py`) waren je fuer sich gehaertet, aber nirgends
+  verbunden; die einzige Trainingsschleife mit dem echten GINO ist eine Handschleife im Kosten-Orakel von PR #91.
+  Gemessen an main 18ab389 mit dem kleinsten Wrapper, der den Aufruf ueberhaupt moeglich macht
+  (`_PlainWrapper` im Orakel): (1) kein Aufrufpfad -- der Runner ruft `model(x)`, `OperatorAdapterV3` ruft
+  `model(x, coords_cart=...)`, das Backend nimmt `input_geom, latent_queries, output_queries, x`; (2) mit EMA
+  (Runner-Standard) bricht der Lauf am ersten Checkpoint ab (`'dict' object has no attribute 'detach'`);
+  (3) ohne EMA laeuft er durch und schreibt `best.pt`/`last.pt`, die sich mit `weights_only=True` nicht lesen
+  lassen (`Unsupported global: torch._C._nn.gelu`); (4) ein Resume per Pickle liest die Datei und scheitert
+  dann am Laden (`Unexpected key(s) in state_dict: "_metadata"`). Ursache von (2)-(4): neuraloperator 2.0.0
+  legt seine Konstruktor-Argumente samt der Funktion `gelu` als `"_metadata"` in den State-Dict, ohne
+  Modul-Praefix (der Befund vom 2026-10-22 hatte das fuer die NTK-Trajektorie behandelt, nicht fuer den Runner).
+  (5) Der Aufgaben-Datensatz liefert `{"u0", "uT"}` in float64, der Runner liest `{"input", "target"}`.
+  (6) Die Runner-Standards (Clipping 1.0, EMA 0.9999, Bestmodell nach gepooltem `val_nrmse`) nennt die
+  Vorregistrierung nicht.
+  Jetzt (`spec/GINO_TRAINING_PHASE1_v1.md`, PROPOSED; `src/toolkit/gino_training_hex_v3.py`, der Runner ist
+  unveraendert): `GinoRunnerModule` (Vorwaertslauf bitgleich zu `predict_gino`; Zustand nur aus Tensoren;
+  der Config-Digest steht als `uint8[32]` im Zustand und wird beim Laden geprueft -- `radius_factor` aendert
+  keine Tensor-Form, Gewichte von 2.5 luden vorher still in ein Modell mit 2.25; Geometrie als
+  nicht-persistente Buffer, damit dieselben Gewichte auf jedem Gitter laden), `RelativeL2Loss` (Mittel der
+  Quotienten, == `relative_l2` bis 1e-15), `RunnerPairDataset` (float64 -> float32 geprueft),
+  `Phase1TrainingRecipe` + `build_phase1_runner` (jede Trainingseinstellung explizit und in einem Digest),
+  `mean_rel_l2` (die vorregistrierte Auswahlstatistik; `val_loss` des Runners ist das Mittel der Batch-Mittel,
+  `val_nrmse` gepoolt -- beides andere Zahlen, im Test gezeigt).
+  Beleg mit dem echten Backend: unterbrochen == ununterbrochen bitgleich an der Epochengrenze und mitten in
+  der Epoche, mit und ohne EMA; `best.pt`/`last.pt` laden mit `weights_only=True`; zwei Builds mit einem
+  Seed trainieren auf dieselben Bits. 34 neue Tests (27 ohne Backend mit einem Stellvertreter, der die
+  Aufrufsignatur und den `_metadata`-Eintrag des Backends hat; 7 mit dem echten GINO), Modul-Abdeckung 100 %;
+  22 neue Mutanten, jeder von seinem benannten Test getoetet; volle Probe 257/257 an 6a74ea9, exit 0. CI: der GINO-Schritt in `gate` und der
+  Smoke-Job fahren jetzt `test_gino_*_hex_v3.py` (vorher nur den Adapter-Test), sonst liefen die 7
+  Backend-Tests nirgends.
+  Eigene Fehler unterwegs: (a) der erste Entwurf nahm an, torch reiche `strict` an `_load_from_state_dict`
+  durch -- torch uebergibt dort immer `True` und wendet `strict` danach an (Test korrigiert, Kommentar im
+  Code); (b) die erste volle Mutationsprobe lief in einer Kopie ohne `.git` und brach mit roter Baseline ab
+  (`TestIssue82Residuals` braucht git) -> im git-Worktree wiederholt.
+  Grenzen: kein T1-Fit, kein Kostenmass eines echten Laufs, CUDA und DDP mit echtem GINO nicht gelaufen.
+  _Nachtrag 2026-11-23:_ DDP mit echtem GINO inzwischen gemessen -- auf gloo (torch 2.6.0) nicht
+  konstruierbar (komplexe Spektralgewichte), siehe den offenen Punkt "GINO unter DDP auf gloo" und Spec Abschnitt 8a.
+  _Evidenz:_ `results/2026-11-19_gino-training_local-gate.log`,
+  `results/2026-11-19_gino_runner_integration.json` (quellgebunden, exit 0).
+  Offen fuer den Owner (Spec Abschnitt 7): die freigegebene Vorregistrierung sollte Clipping, EMA,
+  Weight-Decay/Betas/eps/`eta_min`, "letzte Epoche statt best.pt" und `mean_rel_l2` als Auswahlstatistik
+  benennen; das Rezept setzt bis dahin die schlichte Lesart (kein Clipping, keine EMA, torch-Standards).
+
+- [x] **DDP_RUNNER v1.6: die offenen Punkte von #107 (2026-11-16, Linux-Container, Python 3.12.3, torch 2.6.0
+  als PyPI-CUDA-Wheel 2.6.0+cu124 auf der CPU -- der CPU-Wheel-Index war aus dem Container nicht erreichbar --,
+  numpy 2.5.3).** (1) _Volle Mutationsprobe_ am Kopf von #107 (347abaf, 256 Mutanten): 255/256, exit 1. M193
+  (Abgleich nach dem Resume entfernt) war KILLED_ELSEWHERE: seit v1.5 stoppt der Epochenend-Abgleich einen
+  Rank mit anderen Gewichten ebenfalls, eine Epoche spaeter, und `test_resume_with_other_weights_on_one_rank_fails_both`
+  nahm beide Meldungen an. Beide Resume-Tests verlangen jetzt die Meldung des Resume; M193 KILLED durch beide.
+  (2) _WP3_: der Verhaltensgraph haelt Traeger (`functools.partial`, `partialmethod`, `lru_cache`-Wrapper) mit
+  ihren Teilen; ein unbekannter Traeger verweigert jede Zulassung. 11 Tests, alle rot an 347abaf; 11 Mutanten,
+  alle KILLED durch ihre benannten Tests. Zensus torch 2.6.0: 312 Funktionen, 2 Traeger, 0 partials, 0 ungehalten.
+  (3) _Crash-Matrix am Original-Runner_ (007acc2 A7 R2-HX107-01, `scripts/oracles/ddp_crash_matrix_oracle.py`):
+  2 und 3 gloo-Ranks, ein Rank stirbt (`os._exit`) oder haengt an 7 Stellen der zweiten Epoche, danach Resume des
+  ganzen Jobs. 39/39 Faelle halten I1-I4 (kein Haenger, kein Erfolg eines Ueberlebenden, Checkpoint ladbar und aus
+  einer zulaessigen Epoche, Resume gleich dem ununterbrochenen Lauf), ohne und mit `TORCH_DISTRIBUTED_DEBUG=DETAIL`.
+  **Befund (Grenze, kein Runner-Fehler):** mit 3 Ranks ist ein fortgesetzter Lauf nicht bitgleich zum
+  ununterbrochenen (max. 1.4e-15 relativ; die Ranks untereinander bitgleich; mit 2 Ranks 16/16 bitgleich). Ursache
+  gemessen: gloos All-Reduce rundet je nach Pufferposition anders (3 Ranks: 4 verschiedene Ergebnisse an 6
+  Positionen, 2 Ranks: 1), und DDP baut seine Gradienten-Buckets nach der ersten Iteration um. In der Spec als
+  Grenze benannt (Abschnitt 8). Nicht gemessen: NCCL/CUDA, mehrere Hosts, Crash in backward.
+  Volle Mutationsprobe am neuen Stand 748326d: 267/267, exit 0.
+  _Evidenz:_ `results/2026-11-16_ddp-v1-6_local-gate.log`, `results/2026-11-16_full-probe-347abaf.log`,
+  `results/2026-11-16_full-probe-748326d.log`,
+  `results/2026-11-16_ddp-crash-matrix_gloo.json`, `results/2026-11-16_ddp-crash-matrix_gloo-detail.json`.
+- [x] **HNTK-98-01: End-to-End-Split-Probe des gefitteten Vergleichs + Rollen-Label (2026-11-10,
+  Linux-Container; offen aus dem Cross-Family-Review 2026-11-06, Drive `007acc2/02_ANTWORTEN`,
+  Verdikt zu #98 `REVIEW_REQUIRED`: "exakte Map darf nicht als lernbarer fairer Wettbewerber
+  ausgegeben werden; Trainings-/Testtrennung muss im vollstaendigen End-to-End-Lauf mit metamorpher
+  Identitaetsprobe bestaetigt werden").** `spec/PHASE1_PROTOCOL_v1.md` §2c:
+  `LinearComparatorPoint.role` ist an `kind` gebunden (`oracle_upper_bound` /
+  `learned_from_train_split`); `comparator_split_probe` fittet POD-Ridge auf dem Trainingssplit und
+  prueft auf dem echten, getimten Pfad zehn Relationen: Split disjunkt (IDs und Inhalt inkl.
+  `-0.0`, fail-closed **vor** jedem Fit), ID- und Zeilen-Leck abgelehnt, umbenannte Trainings-IDs
+  -> bitgleicher Operator (IDs speisen nur den Guard), Refit bitgleich, Trainingsreihenfolge bis
+  Toleranz (gemessen 2.2e-15 relativ), andere Test-Ziele -> Operator und Vorhersagen bitgleich bei
+  bewegtem Fehler, jede Vorhersage bitgleich unter Umkehr und Ueberschreiben der uebrigen Eingaben,
+  Punkt an den Fit gebunden, optional Recovery gegen eine Referenz (gemessen 4.5e-10 gegen die
+  synthetische Halbgruppe). Jede Relation hat eine Negativkontrolle (Guard umgangen, IDs im Fit,
+  Ziele in der Vorhersage, zwei Kopplungen ueber Samples), die genau ihre Relation rot macht.
+  Zugleich ist main 22e6308 (DDP v1.2, #102) in die #98-Linie gemergt; Konflikte nur in README,
+  ROADMAP und SOURCES (append-only, beide Bloecke behalten). Grenzen: kein T1-Fit (nur synthetische
+  Daten vor der Freigabe), Beinahe-Duplikate (1 ulp) erkennt die Probe nicht, kein GINO-Adapter.
+  _Evidenz:_ `results/2026-11-10_hntk98-split-probe_local-gate.log`.
+- [x] **Internes NR-Wissen auf hexa-ntk uebertragen (2026-11-10, Linux-Container, Python 3.12.3, torch 2.6.0,
+  neuraloperator 2.0.0).** Quellen: 007acc2-Wissens- und Auditdokumente (selbst als REVIEW_REQUIRED markiert,
+  daher nichts ungeprueft uebernommen) und das NR-Register. Drei Regeln gegen das Repo geprueft:
+  (1) _"Handdiskriminierung als Sammelzahl verdeckte blinde Falsifier"_ (Digi #21, 2026-11-07): ein Mutant
+  galt als getoetet, sobald irgendein Test seiner Klasse rot war. Jetzt zeichnet `scripts/mutation_probe.py`
+  je Lauf die roten Testmethoden auf (`killed_by`, wie das Stryker-Report-Schema) und ein Mutant kann sie
+  verlangen (`expect`); bleibt ein erwarteter Test gruen, lautet das Urteil `KILLED_ELSEWHERE` (zaehlt
+  nicht). Gemessen fuer alle 20 Mutanten von #104 und einen alten: keiner ist blind, aber der Mutant
+  "Digest-Berechnung ohne Abstimmung" riss 6 fremde Tests mit (sein Szenario desynchronisierte den
+  2-Rank-Job fuer alle spaeteren) -> Szenario ans Ende verschoben, danach nur noch sein eigener Test rot.
+  (2) _"Optionaler Pruefer mit Default None ueberspringt den Waechter"_ (SF-R46-01, 2026-11-03; flottenweit
+  laut NR nicht gesucht): Sweep ueber Toolkit, Skripte und Engine. Zwei Befunde behoben, je rot belegt:
+  `predict_gino` liess ein Modell ohne Config-Bindung unter jeder Config laufen (Provenienz der
+  Phase-1-Laeufe) -> abgelehnt ausser mit `allow_unbound=True`, Bindung auch hinter Wrappern (DDP)
+  gefunden, zwei verschiedene Bindungen abgelehnt (`spec/GINO_ADAPTER_PHASE1_v2.md` Amendment 2026-11-10);
+  `validate_bundle` (Checkpoint-Orakel) meldete ohne Argument `valid` fuer ein Bundle beliebiger Quelle ->
+  Keyword Pflicht, Bericht `source_sha_verified`; das Evidenz-Orakel `dcp_bundle_2rank_oracle.py` lokal
+  `exit 0`. Wie die NR vorhersagt, stuetzten sich 5 GINO- und 9 Bundle-Tests auf den offenen Default.
+  (3) _"Abgeschalteter Runner macht CI still cancelled"_ (2026-11-09): alle Jobs `ubuntu-latest`, der
+  einzige zeitgesteuerte Lauf (zizmor) wöchentlich `success` -> kein Befund.
+  Eigener Fehler unterwegs: ein neuer Mutant war INVALID (Zeile geloescht, leerer `if`-Block) -> `pass`.
+  5 neue Tests, 5 neue Mutanten, volle Probe 212/212.
+  _Evidenz:_ `results/2026-11-10_ddp-resume-state_local-gate.log`.
+
+- [x] **Resume unter DDP: alle geteilten Zustaende abgeglichen, nicht nur die Gewichte; erste
+  AMP-unter-DDP-Evidenz (2026-11-10, Linux-Container, Python 3.12.3, torch 2.6.0; DDP_RUNNER v1.3).**
+  Auf main 22e6308 gemessen: nach einem verteilten Resume verglich der Runner Epoche, Schritt,
+  Best-Metrik, Mid-Epoch-Position, run_id und die Modellgewichte mit Rank 0 -- nicht aber Optimizer-,
+  Scheduler-, GradScaler- und EMA-Zustand. Eine veraltete Kopie mit gleichen Gewichten (kein gemeinsames
+  Dateisystem) lief durch: Rank 1 mit anderem Momentum, halbierter Loss-Skala oder anderem EMA-Mittel
+  trainierte auf beiden Ranks bis zum Ende, die Gewichte liefen auseinander (rot belegt: beide Ranks
+  `ok`, Digests verschieden). Jetzt (`spec/DDP_RUNNER_v1.md` Abschnitt 6): fuenf SHA-256-Digests
+  (Gewichte, `optimizer.state_dict()`, `scheduler.state_dict()`, `grad_scaler.state_dict()`, EMA-Modul)
+  in einem Broadcast plus einem 5-Element-All-Reduce -- gleich viele Kollektiv-Aufrufe wie vorher --,
+  die Fehlermeldung nennt die abweichenden Komponenten. Der Digest ist kanonisch und exakt (Floats per
+  `float.hex`, Schluessel sortiert, unbekannte Objekte nur per Typname, nie per `repr` mit
+  Speicheradresse). AMP unter DDP, soweit auf der CPU messbar: CPU-`GradScaler` auf beiden Ranks ->
+  Gewichte, EMA und Skala bitgleich zwischen den Ranks und gleich dem Einzelprozess-Lauf (<= 1e-12,
+  Skala 1024 -> 8192); NaN-Gradient nur auf Rank 1 -> beide Ranks ein Backoff (Skala 2048 statt 8192),
+  keine Kapsel, bitgleich. 8 neue Tests (4 aus dem 2-Rank-Job: abweichender geteilter Zustand mit 3
+  Szenarien, Positivkontrolle, 2 AMP-Szenarien; 4 Digest-Unit-Tests; dazu die Gewichts-Meldung
+  geschaerft); 8 neue Mutanten, der alte Mutant des Gewichts-Checks auf die Komponente `model weights` umgezielt (sein Ziel gab es nicht mehr; die erste volle Probe brach daran als STALE ab). Eigene Nachpruefung: zwei
+  Mutanten ueberlebten zuerst -- der Typname-Test erzeugte seine Objekte nacheinander und CPython
+  verwendete die Speicheradresse wieder (Test geschaerft), der bool-Mutant war aequivalent (gestrichen).
+  _Review-Runde (Selbstpruefung von 5c9d753, gleicher Tag):_ (1) die als offen gemeldete Grenze
+  "Ranks, deren Optimizer ohne Resume mit verschiedenen Hyperparametern starten" ist geschlossen: derselbe
+  Abgleich laeuft jetzt auch bei der Konstruktion (rot gegen 5c9d753: Rank 1 mit Lernrate 0.2 statt 0.1
+  oder anderem StepLR lief bis zum Ende, Gewichte auseinander; jetzt `initial state differs ...:
+  optimizer state, scheduler state`). (2) Der Digest verlor Werte: NumPy-Skalare/-Arrays, bytes, Mengen
+  und komplexe Zahlen fielen in den Typname-Zweig -- verschiedene Werte, gleicher Digest (11 Teilfaelle
+  rot gegen 5c9d753); jetzt typisiert und exakt kodiert. (3) Mengen werden sortiert: die
+  Iterationsreihenfolge von String-Mengen haengt von `PYTHONHASHSEED` ab und ist je Prozess (= Rank)
+  anders -- per Subprozess mit drei Seeds belegt. (4) Falsch-Positive geprueft statt angenommen: 6
+  Optimizer x 11 Scheduler (u. a. LBFGS, OneCycleLR, ReduceLROnPlateau, SequentialLR,
+  ChainedScheduler), zweimal gebaut oder neu geladen -> gleicher Digest, ein Schritt mehr -> anderer;
+  zudem laufen alle 2- und 3-Rank-Szenarien durch den neuen Konstruktions-Check. Primaerquelle: die
+  DDP-Doku setzt voraus, dass der Optimizer die reduzierten Gradienten auf allen Prozessen gleich
+  anwendet; DDP gleicht nur Parameter/Buffer bei der Konstruktion ab. 4 neue Tests, 8 neue Mutanten,
+  volle Probe 203/203. Kosten gemessen: 50,4M Parameter mit Adam -> 0,17 s Gewichte + 0,34 s Adam-Zustand
+  je Abgleich (SHA-256 ca. 1,1 GB/s, Container-CPU), einmal bei Konstruktion und je Resume.
+  _Dritte Runde (Selbstpruefung von f173c56, gleicher Tag):_ (5) scheiterte das Berechnen der Digests auf
+  nur einem Rank (ein `state_dict()`, das wirft; ein OOM beim Kopieren eines GPU-Zustands), verliess dieser
+  Rank den Abgleich und die anderen warteten im Broadcast bis zum Timeout (rot: Rank 0 nach 30,1 s mit
+  gloo-`RuntimeError` statt `PeerRankError`); jetzt per `run_agreed` abgestimmt, auch auf dem mittleren von
+  3 Ranks (Kosten: ein 1-Element-All-Reduce mehr je Abgleich; die Aussage oben "gleich viele
+  Kollektiv-Aufrufe wie vorher" gilt damit nicht mehr). (6) Sparse-Tensoren liessen Digest und den aelteren Gewichts-Digest abstuerzen (`.contiguous()`);
+  jetzt per Wert (koaleszierte COO-Indizes und -Werte, CSR = COO gleichen Werts). Die zuerst vermutete
+  Regression (Resume mit sparsem SGD-Momentum) ist ueber den Runner nicht erreichbar -- falsifiziert, siehe
+  den offenen Punkt "Sparse-Gradienten" unten. 3 neue Tests, 4 neue Mutanten, volle Probe 207/207.
+  Grenzen: Autocast (fp16/bf16) unter DDP, CUDA-GradScaler, NCCL weiter nicht gelaufen; was ein
+  `state_dict` nicht enthaelt (z. B. die Funktionen eines `LambdaLR`), ist nicht vergleichbar.
+  _Evidenz:_ `results/2026-11-10_ddp-resume-state_local-gate.log`.
+- [x] **Lizenzstand GAOT/GINOT nachgeprueft (#60 Punkt 3, 2026-11-10).** Beide Repos
+  (`camlab-ethz/GAOT`, `QibangLiu/GINOT`) zeigen auf ihrer GitHub-Seite weiterhin keine Lizenzdatei und
+  keinen Lizenzhinweis im README (Seitenabruf; die Lizenz-API antwortete 403, daher nur Seitenbefund).
+  Stand unveraendert: kein Vendoring, Nutzung nur mit Erlaubnis der Autoren oder Clean-Room aus dem
+  Paper (Owner-Entscheid D8 der Vorregistrierung).
+
+- [x] **Nicht-endlicher Gradient bei endlichem Loss (2026-11-09, Linux-Container; Drive-Befund
+  NTK-R5-NR03/PR04 der Cross-Family-Runde R5 vom 2026-11-04, bisher nicht ins Repo uebernommen).**
+  Auf main cd5f6dc gemessen: liefert `backward` bei endlichem Loss einen NaN-/Inf-Gradienten, skaliert
+  `clip_grad_norm_` alle Gradienten mit der NaN-Norm, `optimizer.step()` schreibt NaN in jedes Gewicht,
+  die EMA-Kopie wird vergiftet, `last.pt` und `resume_last.pt` werden mit NaN-Gewichten gespeichert
+  (ein Resume trainiert auf NaN weiter), und der Lauf meldet die Ursache einen Schritt zu spaet als
+  `NaN_or_Inf_Loss`. Jetzt (`spec/DDP_RUNNER_v1.md` Abschnitt 3.7, v1.2, gilt mit und ohne DDP): ohne
+  `GradScaler` ueberspringt eine nicht-endliche Gesamtnorm Optimizer-Schritt und EMA-Update
+  (Schritt zaehlt als Anomalie, Replay-Kapsel mit den Gewichten *vor* dem verworfenen Update,
+  FailureSignature `NaN_or_Inf_Grad`); ein nach dem Schritt nicht-endlicher Parameter stoppt den Lauf
+  mit `NonFiniteParameterError` vor EMA-Update und jedem Checkpoint (kein Rollback moeglich, daher
+  fail-closed). Unter DDP kein zusaetzlicher Kollektiv-Aufruf: jeder Rank liest dieselben reduzierten
+  Gradienten; das wird nicht angenommen, sondern an den Abstimmungspunkten aus 3.6 mitgezaehlt
+  (vierter Zaehler in `_agreed_next`, zweiter vor dem Mid-Epoch-Save), uneinige Ranks ->
+  `DistributedContractError` auf allen Ranks vor jedem Save. 6 neue Tests (4 Single-Process, je einer
+  im 2- und 3-Rank-gloo-Job), alle rot gegen cd5f6dc (5 + 11 Fehler; eigene Nachpruefung: das 2-Rank-Mid-Save-Szenario
+  wurde bei auseinandergelaufenem Job still uebersprungen statt rot -> an die Suite gebunden);
+  7 neue Mutanten, alle getoetet, volle Probe 167/167.
+  _Zweite Runde (Selbstpruefung von PR-Kopf 1f06120, gleicher Tag):_ die Aussage "GradScaler-Pfad
+  unveraendert, braucht CUDA" war falsch -- `torch.amp.GradScaler("cpu")` (torch 2.6) macht ihn
+  testbar, und gemessen: nach einem vom Scaler uebersprungenen Schritt lief das EMA-Update weiter
+  (`n_averaged` zaehlt, der Mittelwert wandert) und der Schritt zaehlte als gesund mit `grad_norm`
+  NaN/inf (`mean_grad_norm` der Epoche nicht endlich) -> Skip ueber den Scale-Backoff erkannt
+  (`get_scale()` nach `update()` kleiner), EMA uebersprungen, als Skip gezaehlt, keine Kapsel
+  (Routine in AMP); Test rot gegen 1f06120, Wachstums-Positivkontrolle gruen. Bisher undokumentiert,
+  jetzt dokumentiert und getestet: fp32-Ueberlauf der Norm *endlicher* Gradienten wird ebenfalls
+  uebersprungen. Kosten der Parameterpruefung gemessen statt angenommen: 23-29 % eines
+  Kleinbatch-Schritts (10.5M-Parameter-MLP, CPU) mit `isfinite().all()` je Tensor -> exakte,
+  ueberlauffreie Max-Abs-Norm per `torch._foreach_norm(inf)` je (Geraet, dtype), ~20 % auf der CPU,
+  dazu Opt-out `RunnerConfig(check_finite_params=False)`. Neu belegt: Mid-Epoch-Resume ueber einen
+  Gradienten-Skip ist bitgleich (rot gegen cd5f6dc); Randfaelle 3e38/1e308/leerer Parameter/gemischte
+  dtypes; ein deaktivierter GradScaler (`enabled=False`, Skala fest 1.0, `step` ueberspringt nie)
+  nimmt den Pfad ohne Scaler (ohne den Guard: NaN-Gewichte; seit der dritten Runde ist der Guard
+  ueberfluessig und entfernt, s. u.). Ein Mutant der ersten Runde war nach der Umstellung INVALID (leerer `if`-Block) und ist
+  neu gezielt. Grenzen: ein Scaler, der endlos ueberspringt (NaN, den Reskalieren nicht entfernt),
+  und endlose NaN-Loss-Skips stoppen den Lauf nicht -- eine Schranke fuer aufeinanderfolgende Skips
+  ist ein Owner-Entscheid; ein Fehler *innerhalb* von `backward` bleibt wie in 3.6 offen.
+  _Dritte Runde (Owner, unabhaengiges Review von cc9f73a, HX102-01/-02/-04):_ das Protokollieren
+  eines Skips (Kapsel/FailureSignature) laeuft unter DDP in der gehaltenen Region (ein `OSError` auf
+  einem Rank liess die Peers haengen); `unscale_` prueft *vor* dem Unskalieren, daher liefen
+  Norm-Ueberlauf endlicher Gradienten und Skala 0 (1/0 -> NaN) am inf-Check vorbei -> jede
+  nicht-endliche Norm ueberspringt `scaler.step`, nur ein Skip mit gesenkter Skala ist Routine.
+  _Nachpruefung von 3ba3835 (Claude):_ Praemisse auf torch 2.6.0 bestaetigt (`found_inf` 0 bei Skala 0
+  und bei 3e19); CI und lokales Gate waren rot (README-Zaehlungen 1101 statt 1105 Tests nicht
+  nachgezogen), die volle Probe 175/176 -- M167 (`is_enabled()`-Guard aus Runde 2b) ueberlebte als
+  aequivalenter Mutant, weil der HX102-02-Fix einen deaktivierten Scaler bereits wie keinen behandelt
+  -> Guard und Mutant entfernt (Praezedenz #94), Verhaltenstest bleibt; Zaehlungen nachgezogen.
+  _Nachpruefung von 41e0043 (HX102-03, Claude, Linux):_ 1116 Tests OK, volle Probe 187/187 (M02,
+  unter Windows POSIX-bedingt ueberlebend, ist unter Linux gemessen und getoetet). Der vom Owner
+  gefundene Schein-Kill (Mutant ruft das in 40ff255 entfernte `_scaler_active()` auf, rot durch
+  `AttributeError` statt durch einen Test) war eine Luecke der Probe selbst: `run_mutant` zaehlte
+  jeden roten Lauf. Jetzt `static_invalid` (Modul parsebar, jedes `self.<name>` der Ersetzung im
+  Modul definiert) -> INVALID; der ganze Katalog wird im Unit-Gate geprueft
+  (`test_every_mutant_is_statically_valid`), rueckwirkend auf 495ae48 angewandt meldet er genau M162.
+  _Evidenz:_ `results/2026-11-09_non-finite-gradient_local-gate.log`.
+  _Nachtrag 2026-11-24 (#103 auf main 75fdc57 gehoben, Linux-Container, Python 3.12.3, torch 2.6.0):_ Konflikte nur
+  in README/SOURCES; alle 267 Mutanten von main statisch gueltig. Eigene Nachpruefung der Regel: sie sah nur
+  `self.<name>` -- ein Ersatz, der einen entfernten *freien* Modul-Helfer aufruft (der 40ff255-Fall ohne `self.`),
+  waere per `NameError` weiter als Kill gezaehlt worden. Vor der Aenderung gemessen (ruff F821 je Mutant gegen das
+  unveraenderte Modul): kein Mutant von main (267) oder von #112 (289) fuehrt einen neuen undefinierten Namen ein --
+  die Luecke war offen, nicht eingetreten. Jetzt zusaetzlich `_unresolved_globals` (Scope-Analyse des Compilers per
+  `symtable`, wie pyflakes/ruff F821): nur Namen, die der Ersatz *neu* unaufgeloest laesst, machen INVALID; die
+  Basismenge ist in jedem Modul der Kataloge leer, kein Fehlalarm auf 556 Mutanten. Neuer Test mit Negativkontrollen
+  (spaeter definierte Funktion, Builtin, Parameter, Import, lokale Variable, vorbestehender Fehler im Modul), rot
+  ohne die Regel. Kosten: der Katalog-Schnelltest braucht ~8,5 s statt <1 s.
+  _Evidenz:_ `results/2026-11-24_probe-static-invalid_local-gate.log`.
+- [x] **D-T1-2 und D-T1-1 als Instrumente: Raumverfeinerung der Baseline-Kurve und linearer
+  Vergleichsmassstab (2026-11-05, Linux-Container; offen aus dem Gesamtbericht 2026-10-28 /
+  2026-11-05, Gates G2/G3, roter blinder Fleck "PR #91 friert eine T1-Baseline ohne
+  Raumverfeinerung und ohne linearen Massstab ein").** `spec/PHASE1_PROTOCOL_v1.md` §2a: die
+  Kurve kann auf `N_solve = k N` loesen (`k` Zweierpotenz; `nested_node_index`,
+  `spec/HEX_FV_SOLVER_v1.md` §2: Knoten `(i, j)` von `N` ist `(k i, k j)` von `k N`, bitgleiche
+  Koordinaten, geprueft), Injektion im getimten Aufruf, Fehler auf `N`; die feine Anfangsbedingung
+  kommt aus den Modenkoeffizienten und muss `u0` auf den Auswertungsknoten reproduzieren
+  (Negativkontrolle: fremde Koeffizienten, eine Aenderung um 1e-9). `CostAccuracyPoint.n_solve`
+  neu (Formatbruch, §5a). `decide_preregistered` akzeptiert nur `_REGISTERED_REFINEMENTS = (1,)`,
+  bis der Owner registriert (`PROPOSED_REFINEMENTS = (1, 2, 4)`). §2b: `exact_linear_map` (T1-Orakel
+  aus der Basis, kein Fit), `PODRidgeBaseline.factors()`, `linear_comparator_point` (gleiches
+  Timing, Leakage-Guard vor jeder Messung, von keiner Regel gelesen). Pilot auf IDs
+  `900100..900149` ohne Modell (erste Runde, Orakel-Anfangsbedingung): Boden der Kurve auf
+  `N = 32` mit `k = 1, 2, 4` 16-mal tiefer (Dreieck 3.47e-3 -> 2.15e-4, Torus 2.09e-3 -> 1.30e-4),
+  zweite Ordnung im Raum (Faktoren 4.1/4.3), exakte lineare Abbildung ~5e-16 in Mikrosekunden.
+  **Korrektur der Begruendung:** die registrierte Kurve ist wegen "keine Extrapolation" H0-lastig,
+  nicht GINO-beguenstigend; die Verfeinerung nahm auf einem Gitter hypothetischer Ausgaenge
+  (1886 Zellen je Fall) keinen `k = 1`-Claim weg und macht den Vergleich im realistischen
+  GINO-Bereich erst entscheidbar (ADR-003). Die Vorregistrierung ist **nicht** geaendert (kein
+  Konflikt mit PR #91); der Owner-Entscheid steht in
+  `docs/ADR/ADR-003-Phase1-baseline-refinement-and-linear-comparator.md`. 27 neue Tests, 9 neue
+  Mutanten (M163 ueberlebte zuerst: Fail-fast-Test ergaenzt).
+  _Evidenz (erste Runde):_ `results/2026-11-05_d-t1-instruments_local-gate.log`,
+  `results/2026-11-05_t1-baseline-refinement-pilot.json`.
+  - [x] **Selbstpruefung der ersten Runde: blinder Fleck Anfangsbedingung, faire Prolongation und
+    Richardson (2026-11-05, zweite Runde).** Die erste Runde startete den verfeinerten Loeser von
+    der **exakten** feinen Anfangsbedingung aus den Modenkoeffizienten, ungetimt — Information, die
+    das Modell nie sieht. Jetzt `prolongation="linear"` (Default, fair): `prolongate_linear`
+    (`spec/HEX_FV_SOLVER_v1.md` §2, P1-Interpolant auf der groben Triangulation, bitgleich mit einem
+    unabhaengigen Paritaets-Orakel, zweite Ordnung) **im getimten Aufruf**; `"exact"` bleibt als
+    Orakel-Obergrenze, ungetimt, nicht registrierbar. Dazu `richardson=True`
+    (`scheme="cn_richardson_h"`, `(4 u_2k - u_k)/3`, beide Loesungen in einem getimten Aufruf, nur
+    berichtet). Punktfelder `prolongation`, `scheme`; Entscheidung bindet `scheme = cn` und die
+    Prolongation (`none` fuer `k = 1`, registriert `linear` darueber). **Falsifikation:** mit der
+    fairen Prolongation bringt die Verfeinerung wenig — der Interpolationsfehler der
+    Anfangsbedingung ist selbst O(h_N^2), eine Stufe hilft noch, die zweite nicht mehr, Richardson
+    laesst genau diesen Fehler stehen; der Faktor 16 (und Richardson >100) gilt nur fuer das
+    Orakel (`N = 16` in den Tests; `N = 32` in der r2-Pilotmessung, Zahlen in ADR-003). Die
+    Differenz ist die Information in der Anfangsbedingung; eine generische Prolongation hoeherer
+    Ordnung (spektral, Gitter-Eigenbasis) ist als offenes Instrument benannt. 13 neue Tests, 6 neue
+    Mutanten, 2 Mutationsstellen nachgezogen; Oracle v2 mit CLI (`--threads` pinnt BLAS/torch vor
+    dem numpy-Import, Stichproben, Gitter, Modi).
+    _Evidenz:_ `results/2026-11-05_d-t1-fair-prolongation_local-gate.log`,
+    `results/2026-11-05_t1-baseline-refinement-pilot_r2_{triangle_dirichlet,torus_periodic}.json`.
 - [x] **DDP v1.1: Fehler nach `backward` abgestimmt + 3-Rank-Evidenz (2026-11-02, Linux-Container;
   offen aus dem DDP-Eintrag unten: "Fehler in backward/optimizer.step", "> 2 Ranks").**
   `spec/DDP_RUNNER_v1.md` Abschnitt 3.6: Clipping, Optimizer-/`GradScaler`-Schritt und EMA-Update
@@ -500,7 +776,17 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   ein Neumann-Gitter im Loeser (v2). Nachtrag 2026-10-19: die Rechenvorschriften der Abschnitte 4-7
   sind als Instrument festgelegt (`spec/PHASE1_PROTOCOL_v1.md`, oben unter Erledigt); offen bleiben
   D4 (Raster, <= 8 Konfigurationen; Radius-Tie-Tabelle als Entscheidungshilfe in
-  `results/2026-10-19_gino_radius_tie_survey.json`) und die D5-Maschine.
+  `results/2026-10-19_gino_radius_tie_survey.json`) und die D5-Maschine. Nachtrag 2026-11-05: D4/D5
+  liegen als Freigabekandidat in Draft-PR #91; vor der Freigabe zusaetzlich E1 (D-T1-2,
+  Raumverfeinerung) und E2 (D-T1-1, linearer Massstab) entscheiden, Vorlage und Textbausteine in
+  `docs/ADR/ADR-003-Phase1-baseline-refinement-and-linear-comparator.md` (Instrumente fertig, oben).
+  Stand 2026-11-27: E1 ist entschieden (Owner 2026-11-08, Option A, ADR-003-Statuszeile seit b5aa428), aber
+  nicht umgesetzt (`_REGISTERED_REFINEMENTS` unveraendert, Vorregistrierung DRAFT; Umsetzung laut ADR in einem
+  PR mit Abweichungsvermerk, nachdem #91 und diese Linie auf `main` sind); E1b, E1c und E2 offen.
+  Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
+  Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
+  Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik
+  nicht `val_nrmse` des Runners ist -- vor der Freigabe zu benennen (Spec Abschnitt 7).
 - [x] ~~**ReferenceSpec v1 (#33), Review-Befund.** `ConvergenceStudy.observed_order` wird nur auf
   endlich/positiv geprueft, nicht gegen die Werte der Levels nachgerechnet.~~ Ueberholt (Hinweis
   cross-family GPT-6 R88/R91-09, nachgemessen 2026-10-26): seit #61 (2c82d77) rechnet
@@ -545,9 +831,74 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   > 2 Ranks, AMP unter DDP, CUDA-RNG je Rank, Fehler in backward/optimizer.step. Nachtrag
   2026-11-02 (v1.1): 3 Ranks und Fehler nach backward (Optimizer-Schritt, EMA) erledigt; offen
   bleiben NCCL/CUDA, > 3 Ranks, mehrere Hosts, AMP unter DDP, CUDA-RNG je Rank, Fehler in backward.
+  Nachtrag 2026-11-10 (v1.3): AMP unter DDP mit CPU-`GradScaler` belegt (Autocast/CUDA/NCCL weiter offen);
+  Resume gleicht jetzt alle geteilten Zustaende ab (oben unter Erledigt).
 - [x] ~~**CI-Reproduzierbarkeit:** `numpy` ist im Testjob ungepinnt.~~ Erledigt 2026-10-14
   (siehe oben): `numpy==2.5.3` im Testjob, wie in den Evidence-Lanes; inline wie `torch==2.6.0`,
   weil `requirements-dev.txt` laut Kopf nur Dev-Tools pinnt.
+
+- [ ] **Sparse-Gradienten im Runner (Befund 2026-11-10, vorbestehend).** Ein Modell mit
+  `nn.Embedding(sparse=True)` (von DDP unterstuetzt) bricht im ersten Schritt ab: `clip_grad_norm_`
+  (torch 2.6.0) kennt `linalg_vector_norm` fuer `SparseCPU` nicht (`runner_hex_v3.py` `_apply_update`), und der
+  Runner ruft es in jedem Schritt auf, auch mit `grad_clip_max_norm=inf`. Optionen: Norm ueber
+  `grad.coalesce().values()` selbst berechnen, oder Sparse-Gradienten bei der Konstruktion klar ablehnen.
+  Owner-Entscheid; Phase 1 (GINO) braucht keine Sparse-Gradienten.
+
+- [ ] **GINO unter DDP auf gloo nicht lauffaehig (Befund 2026-11-23, Linux-Container, Python 3.12.3,
+  torch 2.6.0, neuraloperator 2.0.0; `spec/GINO_TRAINING_PHASE1_v1.md` Abschnitt 8a).** Die Spec v1.0 fuehrte
+  "DDP mit dem echten GINO" als nicht gelaufen und nahm an, es gehe, weil das Modul keinen Kollektiv-Aufruf
+  hinzufuegt. Gemessen: `DistributedDataParallel(GinoRunnerModule(...))` wirft auf jedem Rank schon bei der
+  Konstruktion `RuntimeError: Invalid scalar type` -- die zwei Spektralgewichte sind `complex64`-Parameter,
+  DDP broadcastet bei der Konstruktion jeden Parameter, und gloo (torch 2.6.0) broadcastet keine komplexen
+  Tensoren (All-Reduce geht). Schon 1 Rank reproduziert es: Praemissen-Test
+  `TestRealBackend.test_ddp_on_gloo_refuses_the_complex_spectral_weights` (mit Negativkontrolle) laeuft im
+  `gate`-Job. Phase 1 ist nicht betroffen (D5: eine CPU-Maschine, ein Prozess). Gemessene Optionen fuer den
+  Owner, keine uebernommen: (1) Gewicht per `parametrize` reell halten -- scheitert an tltorchs
+  `FactorizedTensor`; (2) komplexe Gewichte aus DDP ausnehmen, einmal als reelle Sicht broadcasten,
+  Gradienten per Hook mitteln -- 2 Ranks bitgleich, mit SGD 3.7e-9 vom Einzelprozess (komplexe Gewichte
+  exakt gleich), mit Adam 9.6e-4 (Adam verstaerkt float32-Rundung in fast-null Gradienten; gleich gross auf
+  den von DDP selbst reduzierten reellen Gewichten, also nicht vom Hook). Nicht uebernommen, weil die
+  zusaetzlichen Kollektive ausserhalb von DDPs Reducer an den Abstimmungspunkten des Runners
+  (`spec/DDP_RUNNER_v1.md` 3.6/6) und unter der R14-Reihenfolgepruefung nicht gemessen sind. Owner-Entscheid
+  (Spec Abschnitt 7, Frage 7): braucht Phase 1 je datenparallele CPU-Laeufe? NCCL nicht gelaufen.
+  _Evidenz:_ `results/2026-11-23_gino_ddp_gloo.json` (quellgebunden).
+  _Zweite Runde (Selbstpruefung, gleicher Tag, Spec v1.2):_ (a) Mechanismus im torch-2.6.0-Quelltext gelesen:
+  `all_reduce`/`all_gather`/`scatter` wandeln komplexe Tensoren in Python per `view_as_real`, `broadcast` und
+  DDPs `_broadcast_coalesced` nicht. (b) Die Adam-Erklaerung getestet statt angenommen (Orakel Teil D, ganz ohne
+  Verteilung: Gradient des 4er-Batches gegen den aus zwei Haelften akkumulierten): SGD 3.7e-9, Adam 6.1e-4 --
+  eine andere float32-Summationsreihenfolge allein verschiebt Adam-Gewichte nach 6 Schritten um ~1e-3, "bitgleich"
+  gilt also nur bei gleicher Batch-Aufteilung und Thread-Einstellung. (c) Naheliegende dritte Option falsifiziert
+  (Orakel Teil E): `init_sync=False` (in 2.6.0 nicht vorhanden, in der aktuellen Doku schon) per No-op-Ersatz von
+  `_sync_module_states` emuliert -- DDP konstruiert, aber das erste `backward` scheitert mit demselben Fehler, weil
+  DDPs Reducer den komplexen Gradienten-Bucket ebenfalls ohne reelle Sicht an gloo gibt; ein torch-Upgrade nur um
+  `init_sync` loest den Befund also nicht. (d) Praemisse im `gate`-Job auch mit dem offiziellen CPU-Wheel
+  torch 2.6.0+cpu bestaetigt. (e) Review-Befunde der Gemini-Linie vom 2026-11-21 ("Hexa-NTK Validierung und
+  Haertung") am Code geprueft: `LATTICE_SLOTS`-Duplikat und `nb > 0`-Maske gibt es im Code nicht (Code: `nb >= 0`),
+  `RelativeL2Loss` ist so ungewichtet wie `relative_l2` (gleiche Zellflaechen), die G4-Lesart `m/2 = 5.5` trifft
+  die Spec nicht (`m` wird gerade gerundet) -- neu gegen das echte Backend getestet
+  (`test_spectral_budget_formula_bounds_the_real_spectral_weights`) und in `spec/GINO_ADAPTER_PHASE1_v2.md`
+  (Amendment 2026-11-23) klargestellt, dort auch: DDP als Wrapper des echten GINO ist auf gloo nicht moeglich.
+  _Evidenz:_ `results/2026-11-23_gino_ddp_gloo_r2.json`.
+  Nachtrag 2026-11-27 (Option 4 von 8a, gemessen, nicht uebernommen): die komplexen Gewichte als reelle
+  Sichten desselben Speichers in DDPs eigenem Reducer (`functional_call`), also ohne Kollektiv ausserhalb von DDP
+  -- der Einwand gegen Option 2. Gradienten auf 2 gloo-Ranks bitgleich zur Reducer-Arithmetik der
+  Einzelprozess-Haelften; Runner unter DETAIL, SGD und Adam, beide Ranks bitgleich, aber nur ohne die Sichten im
+  State-Dict (sonst verweigert `torch.save` den ersten Checkpoint: zwei Tensoren, ein Speicher, zwei Typen);
+  SGD auf der reellen Sicht rundet in einzelnen Eintraegen anders als SGD auf dem komplexen Gewicht, Adam nicht.
+  Offen fuer eine Uebernahme: Optimizer-Zustand in anderem Layout als im Einzelprozess, Resume, EMA, AMP, privates
+  DDP-Attribut; Owner-Frage 7 unveraendert. _Evidenz:_ `results/2026-11-27_gino_ddp_realview.json`.
+  **Entschieden 2026-11-27 (Owner, Frage 7 = (a)): GINO wird nie datenparallel trainiert.** Umgesetzt als
+  typisierte Ablehnung statt der rohen gloo-Ausnahme (`spec/GINO_TRAINING_PHASE1_v1.md` v1.4 Abschnitt 8a,
+  `spec/DDP_RUNNER_v1.md` v1.7 Abschnitt 2): `build_gino` und `GinoRunnerModule` tragen die Markierung
+  `DATA_PARALLEL_REFUSAL_ATTR`, `HexTrainingRunner` wirft dafuer `DataParallelRefusedError`
+  (`HEXANTK-DDP-REFUSED`) -- mit `distributed=True` (ohne und mit Prozessgruppe) und bei einem DDP-Modell mit
+  `distributed=False`. Optionen 1-4 bleiben dokumentiert, keine umgesetzt. Offen bleibt nur: `DDP(...)` im
+  Aufrufer-Code trifft weiter zuerst gloo; `ddp_hex_v3.refuse_data_parallel` davor aufrufen.
+
+- [ ] **Engine `load_raw(expected_semantics=None)` ueberspringt die Semantik-Pruefung (NR-Sweep
+  2026-11-10).** Gleiches Muster wie SF-R46-01 (Typverwechslung last/best/resume nur geprueft, wenn der
+  Aufrufer es verlangt). Nicht geaendert: `src/hexantk_v3.py` ist kanonisch und wird nach coworker-dde
+  gespiegelt (Issue #74); eine Aenderung braucht den Spiegel-Lauf. Owner-Entscheid.
 
 ## Zurueckgestellt (bewusst, mit Begruendung)
 

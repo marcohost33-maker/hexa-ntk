@@ -282,6 +282,93 @@ class TestDocsContract(unittest.TestCase):
         self.assertEqual(self._readme_counts(r"\| \d+/(\d+) Mutanten getoetet"), [len(probe.MUTANTS)])
         self.assertEqual(self._readme_counts(r"optional: (\d+) Mutanten"), [len(probe.MUTANTS)])
 
+    def _probe(self):
+        path = _ROOT / "scripts" / "mutation_probe.py"
+        spec = importlib.util.spec_from_file_location("mutation_probe_static", path)
+        assert spec is not None and spec.loader is not None
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        return probe
+
+    def test_every_mutant_is_statically_valid(self):
+        # PR #102: 40ff255 removed _scaler_active() while a mutant still called it; the
+        # full probe counted that AttributeError as a kill. Checked here in the unit gate,
+        # without running a single mutant: each site occurs once, the mutated module
+        # parses, and every self.<name> of a replacement exists in its module.
+        probe = self._probe()
+        problems = []
+        for i, m in enumerate(probe.MUTANTS, 1):
+            path = (_ROOT if "/" in m.module else _ROOT / "src" / "toolkit") / m.module
+            text = path.read_text(encoding="utf-8")
+            if text.count(m.original) != 1:
+                problems.append(f"M{i:02d} {m.module}: site found {text.count(m.original)} times")
+                continue
+            reason = probe.static_invalid(text, m)
+            if reason is not None:
+                problems.append(f"M{i:02d} {m.module}: {reason}")
+        self.assertEqual(problems, [])
+
+    def test_static_invalid_catches_the_40ff255_case(self):
+        probe = self._probe()
+        module = "class R:\n    def _check(self):\n        if self._scaler_backoff:\n            return 1\n"
+        stale = probe.Mutant("runner_hex_v3.py", "        if self._scaler_backoff:\n",
+                             "        if self._scaler_active():\n", "t")
+        self.assertIn("self._scaler_active", probe.static_invalid(module, stale))
+        real = probe.Mutant("runner_hex_v3.py", "        if self._scaler_backoff:\n", "        if False:\n", "t")
+        self.assertIsNone(probe.static_invalid(module, real))
+        unparsable = probe.Mutant("runner_hex_v3.py", "            return 1\n", "", "t")
+        self.assertIn("does not parse", probe.static_invalid(module, unparsable))
+        defined = "class R:\n    def _a(self):\n        return self._b()\n    def _b(self):\n        return 0\n"
+        call = probe.Mutant("runner_hex_v3.py", "        return self._b()\n", "        return self._a()\n", "t")
+        self.assertIsNone(probe.static_invalid(defined, call))  # a def counts as defined
+
+    def test_static_invalid_catches_a_removed_module_level_helper(self):
+        # 2026-11-24: the self.<name> rule misses a stale FREE helper (the 40ff255 case without
+        # "self."): its NameError would also have counted as a kill. Measured before adding the
+        # rule: no mutant of main (267) or of #112 (289) introduces a new undefined name (ruff F821).
+        probe = self._probe()
+        module = ("import math\n\ndef _helper(x):\n    return x\n\n"
+                  "def check(x, scale):\n    y = abs(x)\n    if y > 1:\n        return _helper(y)\n"
+                  "    return _later(y) * scale\n\ndef _later(z):\n    return math.sqrt(z)\n")
+        site = "        return _helper(y)\n"
+        stale = probe.Mutant("runner_hex_v3.py", site, "        return _removed_helper(y)\n", "t")
+        reason = probe.static_invalid(module, stale)
+        self.assertIsNotNone(reason)
+        self.assertIn("_removed_helper", reason)
+        # negative controls: names that do resolve are no reason
+        for ok in ("        return _later(y)\n",          # module-level def further down
+                   "        return max(y, scale)\n",       # builtin and parameter
+                   "        return math.floor(y)\n",       # imported module
+                   "        return y\n"):                  # local
+            with self.subTest(replacement=ok):
+                self.assertIsNone(probe.static_invalid(module, probe.Mutant("runner_hex_v3.py", site, ok, "t")))
+        # a name the module already leaves unresolved is not blamed on the mutant
+        broken = module.replace("    return _later(y) * scale\n", "    return _absent(y) * scale\n")
+        harmless = probe.Mutant("runner_hex_v3.py", site, "        return y\n", "t")
+        self.assertIsNone(probe.static_invalid(broken, harmless))
+
+    def test_run_mutant_reports_a_stale_mutant_invalid_without_running(self):
+        # Merge of #103 onto main (killed_by/expect, 2026-11-10): run_mutant_detail returns
+        # (verdict, killed_by); the static early exit must return the same shape, otherwise
+        # run_mutant() yields "I" and main() cannot unpack it. Uses a real catalogue site
+        # with a replacement that calls an undefined helper: no test may run, no byte changes.
+        probe = self._probe()
+        stale = path = None
+        for site in probe.MUTANTS:  # first site where the replacement parses: the undefined-name rule decides
+            path = (_ROOT if "/" in site.module else _ROOT / "src" / "toolkit") / site.module
+            indent = site.original[: len(site.original) - len(site.original.lstrip())]
+            candidate = probe.Mutant(site.module, site.original,
+                                     f"{indent}self._no_such_helper_hx103()\n", "no.such.TestClass")
+            reason = probe.static_invalid(path.read_text(encoding="utf-8"), candidate)
+            if reason is not None and "self._no_such_helper_hx103" in reason:
+                stale = candidate
+                break
+        self.assertIsNotNone(stale)
+        before = path.read_bytes()
+        self.assertEqual(probe.run_mutant_detail(stale), ("INVALID", []))
+        self.assertEqual(probe.run_mutant(stale), "INVALID")
+        self.assertEqual(path.read_bytes(), before)
+
     def test_readme_engine_line_count_current(self):
         readme = (_ROOT / "README.md").read_text(encoding="utf-8")
         m = re.search(r"`src/hexantk_v3\.py` \((\d+) Zeilen;", readme)
@@ -376,6 +463,73 @@ class TestDocsContract(unittest.TestCase):
                 sys.modules.pop("test_hxb03_probe_two", None)
                 while tmp in sys.path:
                     sys.path.remove(tmp)
+
+
+def _load_mutation_probe():
+    path = _ROOT / "scripts" / "mutation_probe.py"
+    spec = importlib.util.spec_from_file_location("mutation_probe_judge", path)
+    assert spec is not None and spec.loader is not None
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    return probe
+
+
+class TestMutationProbeKilledBy(unittest.TestCase):
+    """killed_by / expect of scripts/mutation_probe.py (internal NR 2026-11-07: a red
+    test class hid that the guard's own falsifier stayed green)."""
+
+    _OUT = (
+        "test_a (m.C.test_a) ... ok\n"
+        "======================================================================\n"
+        "FAIL: test_b (m.C.test_b) [scenario] (rank=1)\n"
+        "----------------------------------------------------------------------\n"
+        "ERROR: test_c (m.C.test_c)\n"
+        "FAIL: test_b (m.C.test_b) [scenario] (rank=0)\n"
+        "Ran 3 tests in 0.1s\n\nFAILED (failures=2, errors=1)\n"
+    )
+
+    def test_failed_tests_are_parsed_once_each_with_subtests(self) -> None:
+        probe = _load_mutation_probe()
+        self.assertEqual(probe.failed_tests(self._OUT), ["test_b", "test_c"])
+        self.assertEqual(probe.failed_tests("Ran 2 tests\n\nOK\n"), [])
+
+    def test_verdicts(self) -> None:
+        probe = _load_mutation_probe()
+        self.assertEqual(probe.judge(0, "Ran 3 tests\n\nOK\n"), ("SURVIVED", []))
+        self.assertEqual(probe.judge(1, self._OUT), ("KILLED", ["test_b", "test_c"]))
+        self.assertEqual(probe.judge(1, self._OUT, ("test_b",)), ("KILLED", ["test_b", "test_c"]))
+        # red, but the test meant to pin the mutant stayed green
+        self.assertEqual(probe.judge(1, self._OUT, ("test_a",)), ("KILLED_ELSEWHERE", ["test_b", "test_c"]))
+        self.assertEqual(probe.judge(1, self._OUT, ("test_b", "test_a"))[0], "KILLED_ELSEWHERE")
+        # no test ran (import error): never a kill, whatever was expected
+        self.assertEqual(probe.judge(1, "ImportError: boom\n", ("test_b",))[0], "INVALID")
+
+    def test_every_mutation_site_occurs_exactly_once(self) -> None:
+        # 2026-11-11: a change to runner_hex_v3.py (R8.1) left one site STALE; the
+        # full probe stopped there with exit 2 while every CI check stayed green,
+        # because only the slow probe looked at the sites
+        probe = _load_mutation_probe()
+        for index, mutant in enumerate(probe.MUTANTS, 1):
+            base = _ROOT if "/" in mutant.module else _ROOT / "src" / "toolkit"
+            text = (base / mutant.module).read_text(encoding="utf-8")
+            with self.subTest(mutant=f"M{index:02d}", site=mutant.original[:60]):
+                self.assertEqual(text.count(mutant.original), 1)
+
+    def test_every_expected_test_exists_in_its_target_class(self) -> None:
+        # a misspelt name would only ever show up as KILLED_ELSEWHERE
+        probe = _load_mutation_probe()
+        checked = 0
+        for mutant in probe.MUTANTS:
+            if not mutant.expect:
+                continue
+            module_name, class_name = mutant.test.rsplit(".", 1)
+            source = (_ROOT / "src" / "toolkit" / f"{module_name}.py").read_text(encoding="utf-8")
+            body = source.split(f"class {class_name}(", 1)[1].split("\nclass ", 1)[0]
+            for name in mutant.expect:
+                with self.subTest(mutant=mutant.original[:40], test=name):
+                    self.assertIn(f"    def {name}(self", body)
+                    checked += 1
+        self.assertGreater(checked, 0)
 
 
 if __name__ == "__main__":
