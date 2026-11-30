@@ -7,7 +7,8 @@ cost-accuracy curve, the latency, the aggregation statistic, its confidence
 interval, the decision rules, the break-even count and the run manifest are
 computed. It changes no decision rule, no metric and no owner decision
 D1-D8. It trains no model and scores no model on T1 data.
-**Implementation:** `src/toolkit/phase1_protocol_hex_v3.py` (numpy only).
+**Implementation:** `src/toolkit/phase1_protocol_hex_v3.py` (numpy, plus the
+T1 task, FV solver and linear-baseline modules of this repository).
 **Tests:** `src/toolkit/test_phase1_protocol_hex_v3.py` (closed-form oracles,
 negative controls, metamorphic relations, fail-closed paths).
 
@@ -70,7 +71,303 @@ The first `timed_samples` inputs are timed with the protocol of section 1;
 the others are solved once (the solver is deterministic, the prediction does
 not depend on timing). The default times every sample. The solver runs on
 the input lattice: the preregistration's evaluation lattices `N = 16, 32,
-64, 128` are four separate curves.
+64, 128` are four separate curves. (Since 2026-11-05 the point also carries
+`n_solve`, the lattice the solver ran on; without a refinement `n_solve = n`.
+Section 2a.)
+
+## 2a. Spatial refinement of the baseline solve (amendment 2026-11-05, D-T1-2)
+
+**Why.** On the evaluation lattice alone the curve varies only the time step.
+Its error then stops at the spatial error of `N`, whatever the `steps`
+(committed R4 values, `N = 32`, ids `100000..100049`: the best point is
+`mean rel_l2 = 3.46e-3` at `steps = 8`; more steps make it worse, because the
+time and space errors cancel there). The efficient numerical method chooses
+its resolution (McGreivy & Hakim, Nat. Mach. Intell. 6:1256 (2024), rule 2).
+Finding D-T1-2 (Gesamtbericht 2026-10-28, again 2026-11-05) asks for
+`N_solve in {N, 2N, 4N}` with restriction onto the evaluation nodes.
+
+**What.** `baseline_cost_accuracy_curve(..., refinements=(1, 2, 4),
+prolongation=..., coefficients=..., richardson=...)` runs, for every
+refinement `k` and every `steps`:
+
+1. the solve lattice `k N` of the same domain (`triangle_hex_lattice` /
+   `torus_hex_lattice`), `k` a power of two;
+2. the initial condition on it, by `prolongation`:
+   - `"linear"` (default, **the fair baseline**): the piecewise-linear
+     prolongation of `u0` from `N` (`prolongate_linear`,
+     `spec/HEX_FV_SOLVER_v1.md` section 2: the P1 interpolant on the coarse
+     triangulation), computed **inside the timed call**. This is what a
+     practitioner who has `u0` on `N` alone can do; it knows no basis of the
+     task. Needs no `coefficients`.
+   - `"exact"` (**an oracle upper bound**): the task's exact field of the
+     sample's mode coefficients (`evaluate_sample`, `coefficients` of shape
+     `[S, K]` required), built **outside the timed call** per sample, and
+     checked to reproduce `u0` on the evaluation nodes within
+     `64 eps max|u0|` (measured 2026-11-05: bitwise equal on both domains;
+     negative controls in the tests: the coefficients of another sample and a
+     relative change of `1e-9` in one coefficient are refused). The model
+     never sees this field: a point with `"exact"` cannot be registered.
+3. `mechanistic_baseline` on `k N` (same `dt = T / steps`, same `rtol`);
+4. the injection of the fine solution onto the evaluation nodes,
+   `u_fine[nested_node_index(lattice, fine)]` (section 2 of the solver spec,
+   nesting: node `(i, j)` of `N` is node `(k i, k j)` of `k N`, at bitwise
+   the same coordinates);
+5. the metrics against `truth` on the evaluation lattice, as for `k = 1`.
+
+Steps 3 and 4 are always timed; step 2 is timed for `"linear"` and not for
+`"exact"`. `k = 1` uses `u0` as given, carries `prolongation = "none"`, and is
+bitwise the unrefined curve under either mode (test). Points come in the
+order `for k in refinements: for steps in steps_grid` for the plain scheme.
+`refinements` must be a non-empty sequence of distinct powers of two (an
+invalid one is refused before anything is solved or timed).
+
+**Richardson extrapolation in `h`** (`richardson=True`, `scheme =
+"cn_richardson_h"`): for every `k` whose double is in `refinements`, one more
+point at `n_solve = 2 k N` whose timed call runs both solves at the same
+`steps` (hence the same `dt`) and combines `(4 u_{2k} - u_k) / 3` on the
+evaluation nodes; `cg_iterations_mean` sums both solves. For the second-order
+scheme on nested regular lattices this cancels the `h^2` term of the spatial
+error (Roache, Verification and Validation in Computational Science and
+Engineering, 1998; measured fourth order for second-order schemes on uniform
+grids). Under `"linear"` both levels start from the same interpolant (linear
+interpolation of a linear function changes nothing: the fine start is the
+coarse start prolongated, test), so the extrapolation converges to the
+semigroup of the interpolant, not of `u0`. Reported only; never registered.
+
+**What the measurement shows (2026-11-05, `N = 16` in the tests, `N = 32` in
+`results/2026-11-05_t1-baseline-refinement-pilot_r2_{triangle_dirichlet,torus_periodic}.json`).** The fair
+refinement gains little: the interpolation error of the initial condition is
+`O(h_N^2)` whatever the solve lattice, so it replaces the `O(h_N^2)`
+discretisation error instead of removing it; one level still helps, the
+second does not, and Richardson leaves exactly that interpolation error. The
+oracle gains a factor of about 4 per level and Richardson far more. The
+difference between the two is the information in the initial condition that
+the model does not have; a higher-order generic prolongation (spectral
+zero-padding in the lattice eigenbasis, standard on the torus; a Lamé-mode
+sine transform on the triangle) would narrow it for band-limited inputs and is
+an open instrument, not built here. The tests pin the mechanism, not the
+numbers.
+
+**Decision.** `decide_preregistered` accepts only the registered refinements
+`_REGISTERED_REFINEMENTS`, scheme `"cn"` (`_REGISTERED_SCHEME`) and, for a
+refined point, the prolongation `_REGISTERED_PROLONGATION = "linear"`; the
+`k = 1` block carries `"none"`. The DRAFT preregistration runs the curve on
+the evaluation lattice (:134-137), so today `_REGISTERED_REFINEMENTS = (1,)`:
+a point with `n_solve != n`, with scheme `"cn_richardson_h"` or with
+prolongation `"exact"` raises `DecisionInputError` (section 5a).
+`PROPOSED_REFINEMENTS = (1, 2, 4)` is the D-T1-2 proposal for the owner
+(`docs/ADR/ADR-003-Phase1-baseline-refinement-and-linear-comparator.md`);
+registering it changes the preregistration text and these constants together,
+and the decision then requires one block of the seven `steps` per `k`, in that
+order, each refined point `"linear"`. Which refinements and which prolongation
+form the curve is registered, never chosen per run (a free choice would be a
+forking path).
+
+**Cost.** The solve on `k N` has about `k^2` times the nodes and more CG
+iterations per step; a Richardson pair costs the sum of its two solves. For
+`N_eval = 128` and `k = 4` (`N_solve = 512`) that is a large run on the D5
+machine; the owner's amendment fixes the refinements per evaluation lattice.
+Measured cost on `N = 32`: the pilot results above.
+
+## 2b. Linear comparator beside the curve (amendment 2026-11-05, D-T1-1)
+
+**Why.** T1 is exactly linear: `u(T) = E u0` with `E` of rank `K` on the
+span of the task modes. Any learner that represents a linear map of rank `K`
+recovers `E` from `K` generic training pairs. A GINO "advantage" over the
+Crank-Nicolson curve therefore says little about neural operators unless it
+is reported next to the linear map learned from the same training split
+(finding D-T1-1, Gesamtbericht 2026-10-28 / 2026-11-05). Section 5 of the
+preregistration already names the POD-ridge baseline as an additional
+baseline; this section gives it a latency and an accuracy under the same
+protocol, so it can stand in the same cost-accuracy plane.
+
+**What.**
+- `exact_linear_map(config, lattice)` returns factors `(L, R)` with
+  `u(T) = L (R u0)`: `R = pinv(Phi)`, `L = Phi diag(exp(-kappa lambda_k T))`,
+  `Phi` the `(M, K)` matrix of the task's exact eigenfunctions at the nodes.
+  An oracle from the basis, fitted to no data. A lattice on which the modes
+  have numerical rank below `K` (`numpy.linalg.matrix_rank` rule) is refused.
+- `PODRidgeBaseline.factors()` (`spec/SPECTRAL_AUDIT_v1.md` section 6) gives
+  the learned map in the same form, `G = L @ R` (bitwise `matrix()`).
+- `linear_comparator_point(config, u0, truth, lattice, comparator=...,
+  sample_ids=..., protocol, timed_samples, clock)` times `L @ (R @ u0[i])`
+  at batch size 1 with the protocol of section 1 and takes the metrics of the
+  task spec from the outputs of that timed call. `comparator` is
+  `"exact_linear_map"` or a fitted `PODRidgeBaseline`; a fitted one needs
+  `sample_ids` and runs its leakage guard (`predict`, `LeakageError` on a
+  trained id or a training row under a new id) before anything is timed.
+
+`LinearComparatorPoint` carries `kind`, `role` (section 2c), `n`, `domain`, `sample_count`,
+`timed_samples`, the four error statistics, `median_wall_time_s`,
+`wall_time_ci_s`, `rank` (inner dimension of the factors), `num_train`,
+`operator_sha256` (SHA-256 of the canonical bytes of both factors),
+`train_ids_sha256` (canonical JSON of the sorted training ids; `None` for the
+oracle) and the settings `kappa`, `t_final`, `task_config_sha256`, `warmup`,
+`repeats`, `timing_protocol_sha256`, `clock`.
+
+**Not a decision rule.** No rule of section 5 reads this point; whether a
+claim against CN must also beat the learned linear map is the owner's
+amendment (ADR-003). Until approval the POD-ridge comparator is fitted on no
+T1 data (preregistration: no model on T1 before approval); its tests use
+synthetic linear data. The oracle is not a fit and may run on T1 inputs.
+
+## 2c. End-to-end split probe of the fitted comparator (amendment 2026-11-10, HNTK-98-01)
+
+**Why.** The cross-family review of 2026-11-06 (Drive, `007acc2/02_ANTWORTEN`,
+finding HNTK-98-01 on draft PR #98) accepted the decision binding of
+sections 2a/5a but left two points open: the exact map must never be
+reported as a learnable, fair competitor, and the train/test separation of
+the fitted comparator must be confirmed end to end with a metamorphic
+identity probe, not only by the unit test of its guard.
+
+**Role label.** `LinearComparatorPoint.role` is fixed by `kind`
+(`COMPARATOR_ROLES`): `"oracle_upper_bound"` for `exact_linear_map` (it
+reads the task basis, which no learner sees) and
+`"learned_from_train_split"` for `pod_ridge`. A report that puts both next
+to the curve carries the label with each point.
+
+**Probe.** `comparator_split_probe(config, lattice, train_u0, train_ut,
+train_ids, test_u0, test_truth, test_ids, linear_config=None,
+reference=None, recovery_tolerance=None, order_tolerance=1e-10)` fits a
+`PODRidgeBaseline` (weights: the cell area) on the training pairs and runs
+the scored path of section 2b (`linear_comparator_point`; the probe reads
+the predictions of its timed call through the internal
+`_linear_comparator_run`, not a re-implementation). Relations, in order:
+
+| Relation | Must hold because |
+|---|---|
+| `split_disjoint` | precondition: no id and no input row (canonical bytes, `-0.0 -> 0.0`) in both sets; otherwise `LeakageError` **before any fit** |
+| `id_leak_refused` | a test input under a training id raises `LeakageError` in the scored path |
+| `row_leak_refused` | a training input under a fresh id raises `LeakageError` in the scored path |
+| `ids_do_not_enter_the_fit` | relabelled training ids give bitwise the same operator (ids feed the guard only) |
+| `refit_bitwise` | a second fit on the same pairs gives the same operator bytes |
+| `training_order` | the reversed training order gives the operator within `order_tolerance` (relative Frobenius; SVD summation order differs), computed from the factors `(L, R)`, never from two dense `(M, M)` operators |
+| `targets_do_not_enter_the_prediction` | other finite test targets leave `operator_sha256` and the timed predictions bitwise equal, and the reported error changes exactly when an independent evaluation of those predictions against the two target sets changes |
+| `samples_are_independent` | reversing the test set, and overwriting every other input with content disjoint from the training rows, leaves each prediction bitwise equal |
+| `point_is_bound` | the point's `operator_sha256`, `num_train`, `train_ids_sha256`, `kind` and `role` match the probe's own fit |
+| `recovers_reference` | only with `reference` (an `(M, M)` matrix or factors `(L, R)`): every learned prediction within `recovery_tolerance` (relative L2) of the reference's |
+
+**Amendment 2026-11-29 (Codex review of #114, three P2).** (1) `training_order`
+materialised two dense operators and their difference, at least 6 GiB on
+`torus_hex_lattice(128)`; it is now `||[La, -Lb] [Ra; Rb]||_F / ||Lb Rb||_F`
+through thin QR of the stacked factors (orthonormal columns keep the Frobenius
+norm), O(M r) memory, rounding of the order of the dense evaluation; the Gram
+form is not used because it cancels catastrophically when the two operators
+agree, the case the relation measures. (2) The overwrite `2 u + 0.5` could
+reproduce a training row, and the scored path then rightly raised
+`LeakageError`; the shift is advanced until no overwritten row hashes like a
+training row. (3) "The reported error changes" failed for target-independent
+predictions (inputs in the fitted map's null space predict 0, relative L2 is 1
+for every nonzero target); the error now has to move exactly when an
+independent evaluation says it must, so a path that scores against stale
+targets still turns the relation red.
+(4) A second Codex P2 on `7e83ba2`: the substituted targets were
+`y[::-1] + 1.0`, so a target row of -1 became a zero target, which the
+metrics refuse, and the probe of a valid split raised `ValueError`. They are
+now `-y[::-1]`: reversal and negation are exact and keep every metric
+denominator of the given targets (nonzero row, L2, H1 seminorm, max norm), so
+the swapped run is defined wherever the base run is. Where negation gives the
+targets back (`y_j = -y_(n-1-j)` for every j) the rows are only reversed, so the
+swap stays visible to the metric; both at once would need zero rows, which the
+base run already refuses. Tests: `test_substituted_targets_stay_inside_the_metrics_domain`
+(Codex's example, red at `7e83ba2`) and `test_antisymmetric_targets_still_get_other_targets`
+(red without the reversal fallback: a stale-target path then passes).
+
+(5) Review 2026-11-30 at `294625d`: the sentence "the swapped run is defined
+wherever the base run is" in item (4) held for the denominators only. The
+numerators `p - y'` are new, and the H1 energy is formed unscaled: on
+`triangle_hex_lattice(3)` with targets `[[s], [0.9 s]]`, `s = 1.2e153`, the
+base run is defined, the energy of `p + y` overflowed and the probe raised
+`ValueError`. Likewise the replacement inputs `2 x + 0.5` of a finite input
+above `2^1023` were `inf` (the scored path refused the probe's own input), and
+the replaced rows' errors can leave the metrics' domain. Now: the substitute
+targets are the first of `-y[::-1]`, `y[::-1]`, `-y`, `y / 2`, `2 y` that differ
+from `y` and that the metrics accept against the base predictions (ordinary
+targets keep `-y[::-1]`, so earlier results are unchanged); replacement inputs
+fall back to `x / 2 + shift` where `2 x` overflows; and where the scored path or
+the metrics still refuse (no in-domain substitute, a refused substitute or
+replaced test set), the relation is reported as not holding with the reason --
+the probe reports its relations instead of raising, never as holding. Tests:
+`test_substituted_targets_keep_the_numerators_finite`,
+`test_replacement_inputs_stay_finite`,
+`test_a_replaced_test_set_outside_the_metrics_domain_is_reported`,
+`test_targets_relation_reports_instead_of_raising`, and the control
+`test_substitute_targets_prefer_the_exact_swap`.
+(6) Codex P2 on `7dbaa5f`: `training_order` formed the Frobenius norms of
+the QR products unscaled, so a nonzero, representable operator near `1e-200`
+squared to zero in both norms (`0/0`, NaN; train `[[1e200]] -> [[1.0]]` on
+`triangle_hex_lattice(3)`) and one near `1e200` to `inf/inf`, and the relation
+failed although the reversed fit was identical. Each triangular factor is now
+scaled by a power of two before the products and norms and the exponents are
+put back at the end: exact, so every result that did not under- or overflow is
+bitwise unchanged, and the quotient no longer depends on the operator's units.
+A zero `B` still fails closed. Test:
+`test_training_order_does_not_depend_on_the_operators_units` (Codex's example,
+and power-of-two units from `2^-1000` to `2^1000` split between the factors give
+the bitwise same distance), red at `7dbaa5f`.
+(7) Codex P2 on `7dbaa5f`, second finding: the replacement inputs shifted by
+`0.5 + k`, which rounds away on a row near `1e307`. A halved test row equal to a
+training row (train `[[5e307]]`, test `[[1e308], [8e307]]`) stayed equal under
+every shift, and after 64 attempts the probe raised `RuntimeError`. The shift of
+row j is now `(0.5 + k) * u_j` with `u_j = max(1, 2^(e_j - 20))` (`e_j` the binary
+exponent of the row's largest entry): ordinary rows (`|x| < 2^20`) keep the unit
+shift, so earlier results are unchanged; every step moves a row by at least
+`2^33` of its ulps, and the halved branch stays finite. A row meets a given
+training row at most once per branch, so `2 * rows * train + 1` steps always
+find a free shift (counting, not a fixed number of attempts); exhaustion would
+be a `ValueError`, reported by the relation as not holding. Test:
+`test_replacement_shifts_move_every_row_and_always_find_a_free_one` (Codex's
+example; 100 training rows blocking the first 100 shifts), red at `d902897`.
+(8) Independent review 2026-11-30 of items (6) and (7), each finding reproduced
+first. (a) Item (6) scaled each triangular QR factor by its own largest entry;
+entries far below it flushed to zero and the cross terms that carry `A - B` with
+them, so the distance was 0.0 (passing any tolerance) for operators that differ
+(`La = 2^1000 e1`, `Ra = 2^-1000 e1^T`, `Lb = 2^-100 e2`, `Rb = 2^100 e2^T`: 0.0
+instead of `sqrt(2)`), and "bitwise unchanged" did not hold. Now the factors and
+their products are unscaled, as at `7dbaa5f`, and only the Frobenius norm of each
+product is taken with an exact power-of-two scaling (`_frobenius_norm`): bitwise
+the plain norm wherever its squares neither under- nor overflow, and item (6)'s
+`1e-200` example still passes; the quotient is a numpy division, so a zero `B`
+gives inf/NaN (fail closed) instead of `ZeroDivisionError`. The probe could not
+reach the flush (the POD factors are balanced), the helper could. (b) Item (7)'s
+unit `2^(e_j - 20)` let the halved branch overflow from step `2^20` on; those
+steps gave no candidate and `2^20` crafted training rows exhausted the "always"
+bound (a `ValueError`, reported as not holding: a false negative, never a false
+pass). The unit is now `max(1, 2^(e_j - 2 - L))` with `L` the bit length of the
+number of steps (`_replacement_shift_unit`): the whole shift stays below
+`2^(e_j - 2)`, so every step yields a finite candidate and the counting argument
+holds; sized for fewer than `2^48` steps. Tests:
+`test_training_order_keeps_the_cross_terms_of_unbalanced_factors` (red at
+`9d9cdb9`) and `test_replacement_shift_unit_keeps_every_step_finite_and_distinct`
+(red with the `2^(e_j - 20)` unit); 3 mutants retargeted, 3 new.
+Limit (same review): the QR works on the factors as given, so factors near the
+subnormal range (around `2^-1020`) lose precision inside the QR itself (relative
+about `1e-7` on the distance); this matters only at the tolerance edge and is not
+claimed away. Full probe 335/335 at `a974783`
+(`results/2026-11-30_full-probe-review-114.log`).
+
+`ComparatorSplitProbe` carries `passed` (AND of all relations), the
+relations with a measured detail each, `num_train`, `num_test`, the SHA-256
+of the sorted train and test ids, `operator_sha256`, `order_max_rel` and
+`recovery_max_rel`.
+
+**Negative controls (tests).** Each relation is shown to discriminate: a
+bypassed guard turns exactly `id_leak_refused` and `row_leak_refused` red,
+a fit that reads its ids turns `ids_do_not_enter_the_fit` red, predictions
+nudged by `1e-12` times the targets turn
+`targets_do_not_enter_the_prediction` red, and a batch mean added to every
+row turns `samples_are_independent` red; a shared id, a shared row and a
+shared row that differs only in the sign of a zero are refused with no call
+to `fit`.
+
+**Limits.** The probe certifies the separation of this code path on the
+arrays it was given, not the accuracy of a model and not the provenance of
+the arrays (a test set that is a near duplicate of the training set, e.g.
+one ulp apart, passes `split_disjoint`; the id ranges of the
+preregistration are the guard there). It fits a model: before the owner
+approves the preregistration it runs on synthetic data only (section 2b),
+never on T1 data. A GINO adapter is not covered; the same relations are the
+template for it once a model may be trained.
 
 ## 3. Pareto-efficient frontier and log-log interpolation (section 6)
 
@@ -267,7 +564,15 @@ recomputed (claim boundary).
   another frontier: R3 F1 found the genuine points for steps `{1, 64}`, R4-F1
   the genuine curve on steps `(1, 8, 16, 24, 32, 48, 64)` reaching
   `advantage`); every point's `n` is the decided lattice (:134-135; R4-F1: the
-  genuine `n = 64` curve under `n = 32` reached `advantage`); its `domain` is
+  genuine `n = 64` curve under `n = 32` reached `advantage`); its `n_solve` is
+  `k n` for the registered refinements `_REGISTERED_REFINEMENTS`, one block of
+  the seven `steps` per `k` in that order (amendment 2026-11-05, D-T1-2,
+  section 2a; the DRAFT preregistration solves on the evaluation lattice, so
+  today `k = 1` and `n_solve = n`: a refined point is refused until the owner
+  registers the refinements); its `scheme` is `"cn"` (a Richardson point is
+  reported, never decided) and its `prolongation` is `"none"` for `k = 1`, else
+  the registered `"linear"` (an `"exact"` oracle initial condition is refused:
+  the model never sees it); its `domain` is
   the test set's domain in the lattice's spelling; the settings it was
   computed with are the registered ones (Equalita R5-F1: the genuine curve
   solved with `kappa = 2` or `T = 0.02` against the registered truth reached
@@ -290,7 +595,9 @@ recomputed (claim boundary).
   checked points, never from the registered grid or the `n` argument:
   `baseline_points` (every point with all its fields), and derived from them
   `baseline_times_s`, `baseline_errors`, `baseline_steps` and `baseline_n`
-  (the sorted list of the points' lattices).
+  (the sorted list of the points' lattices), `baseline_n_solve`,
+  `baseline_prolongation` and `baseline_scheme` (per point, in order;
+  amendment 2026-11-05).
 - `gino_latency_times_s` are the timed calls, exactly the preregistered 10
   measured repeats per sample (`TimingProtocol().repeats`, section 1): shape
   `(10,)` for one sample or `(samples, 10)`; any other count, including a flat
@@ -397,6 +704,18 @@ configuration, `rtol != 1e-12`, a timing protocol other than
 not `t_final / steps`, negative record fields and an inverted interval. The
 record's `baseline_points` entries gain the eight fields, so a record written before this change does not verify
 against the new code. `decide_test_set` is unchanged.
+
+**API and format change (2026-11-05, D-T1-2, breaking):** `CostAccuracyPoint`
+has the new fields `n_solve`, `prolongation` and `scheme` (no defaults, so a
+construction from before fails loudly); its `to_dict`, the decision record's
+`baseline_points` and the new `provenance["baseline_n_solve"]`,
+`["baseline_prolongation"]`, `["baseline_scheme"]` carry them, so a record
+computed before this change does not verify against the new code (no Phase 1
+record exists yet). `baseline_cost_accuracy_curve` takes `refinements`
+(default `(1,)`, the former behaviour), `prolongation` (default `"linear"`),
+`coefficients` (only read for `"exact"`) and `richardson` (default `False`);
+for the defaults the values of every former field are unchanged (test: `k = 1`
+is the unrefined curve bitwise).
 
 ## 6. Break-even (preregistration section 4)
 

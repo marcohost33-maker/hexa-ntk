@@ -74,13 +74,17 @@ RC = "reference_case_hex_v3.py"
 FV = "hex_fv_solver_hex_v3.py"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
+LB = "linear_baseline_hex_v3.py"
 NT = "ntk_trajectory_hex_v3.py"
 DDP = "ddp_hex_v3.py"
 T2 = "test_ddp_hex_v3.TestTwoRanks"
 I82 = "test_phase1_protocol_hex_v3.TestIssue82Residuals"
+RBC = "test_phase1_protocol_hex_v3.TestRefinedBaselineCurve"
+FRR = "test_phase1_protocol_hex_v3.TestFairRefinementAndRichardson"
 ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
 NF = "test_runner_hex_v3.TestNonFiniteGradient"
 CS = "test_runner_hex_v3.TestConsecutiveSkips"
+SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
 SD = "test_ddp_hex_v3.TestResumeStateDigest"
 CS8 = "test_ddp_hex_v3.TestComparableState"
 W1 = "test_ddp_hex_v3.TestWorldSizeOne"
@@ -570,6 +574,111 @@ MUTANTS = (
     Mutant(P1, "        if not isinstance(dirty, bool):\n", "        if False:\n", I82),
     Mutant(P1, "    if upper < float(fe[-1]) or upper > float(fe[0]):\n        return None\n", "", I82),
     Mutant(P1, "    return np.where(np.isfinite(out), out, fallback)\n", "    return fallback\n", I82),
+    # 2026-11-05 D-T1-2 (spec/PHASE1_PROTOCOL_v1.md section 2a, HEX_FV_SOLVER_v1.md nesting): the refined
+    # baseline solve, its injection, the input identity and the registered-refinement binding.
+    Mutant(FV, "    if k & (k - 1):\n", "    if False:\n", "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
+    Mutant(FV, "    index = table[k * ci, k * cj]\n", "    index = table[ci, cj]\n",
+           "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
+    Mutant(P1, "        if k & (k - 1):\n", "        if False:\n", RBC),
+    Mutant(P1, "    if deviation > _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n", "    if False:\n", RBC),
+    Mutant(P1, '        return (out if inject is None else out[inject]), int(info["cg_iterations"])\n',
+           '        return (out if inject is None else out[:len(inject)]), int(info["cg_iterations"])\n', RBC),
+    Mutant(P1, '        if p["n_solve"] != k * n:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-11-05 fair prolongation and Richardson (section 2a, second round): the P1 interpolant's
+    # midpoint rule and its boundary value, the extrapolation formula, the k = 1 label, and the
+    # scheme / prolongation binding of the decision.
+    Mutant(FV, "        out[fine.neighbors[index, slot]] = 0.5 * (u + partner_value)\n",
+           "        out[fine.neighbors[index, slot]] = u\n", "test_hex_fv_solver_hex_v3.TestProlongateLinear"),
+    Mutant(FV, "        partner_value = np.where(partner >= 0, u[np.maximum(partner, 0)], 0.0)\n",
+           "        partner_value = u[np.maximum(partner, 0)]\n", "test_hex_fv_solver_hex_v3.TestProlongateLinear"),
+    Mutant(P1, '                holder["out"] = ((4.0 * out_f - out_c) / 3.0, it_c + it_f)\n',
+           '                holder["out"] = (out_f, it_c + it_f)\n', FRR),
+    Mutant(P1, '            n_solve=n_solve, prolongation="none" if k == 1 and scheme == _REGISTERED_SCHEME else '
+           'prolongation,\n', '            n_solve=n_solve, prolongation=prolongation,\n', FRR),
+    Mutant(P1, '        if p["scheme"] != _REGISTERED_SCHEME:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    Mutant(P1, '        if p["prolongation"] != expected_prolongation:\n', "        if False:\n",
+           "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-11-05 D-T1-1 (section 2b): the oracle's rank refusal and the comparator's leakage guard.
+    Mutant(P1, "    if rank < len(basis):\n", "    if False:\n", "test_phase1_protocol_hex_v3.TestExactLinearMap"),
+    Mutant(P1, "        comparator.predict(inputs, sample_ids)\n", "        pass\n",
+           "test_phase1_protocol_hex_v3.TestLinearComparatorPoint"),
+    Mutant(LB, '        return fit["p_out"] @ fit["b"].T, (fit["p_in"].T * self.weights[None, :])\n',
+           '        return fit["p_out"] @ fit["b"], (fit["p_in"].T * self.weights[None, :])\n',
+           "test_linear_baseline_hex_v3.TestViewsAndInvariance"),
+    # 2026-11-10 HNTK-98-01 (section 2c): role label and the end-to-end split probe.
+    Mutant(P1, '    "pod_ridge": "learned_from_train_split",\n', '    "pod_ridge": "oracle_upper_bound",\n',
+           "test_phase1_protocol_hex_v3.TestLinearComparatorPoint"),
+    Mutant(P1, "    if shared_ids:\n", "    if False:\n", SPP),
+    Mutant(P1, "    if shared_rows:\n", "    if False:\n", SPP),
+    Mutant(P1, "    same = _factor_digest(fit(x_train, y_train, relabelled)) == digest\n",
+           "    same = _factor_digest(fit(x_train, y_train, tr_ids)) == digest\n", SPP),
+    Mutant(P1, "    same_predictions = bool(np.array_equal(swapped_predictions, predictions))\n",
+           "    same_predictions = bool(np.array_equal(predictions, predictions))\n", SPP),
+    Mutant(P1, "    independent = bool(np.array_equal(reversed_pred, predictions))\n",
+           "    independent = True\n", SPP),
+    Mutant(P1, "        independent = independent and bool(np.array_equal(run(others, y_test, te_ids)[1][i], "
+           "predictions[i]))\n", "        pass\n", SPP),
+    Mutant(P1, "    predictions.flags.writeable = False\n    return LinearComparatorPoint(\n",
+           "    return LinearComparatorPoint(\n", SPP),
+    # Split-probe guards of the Codex/review rounds on #114 (2026-11-29/30, PHASE1_PROTOCOL 2c items
+    # (1)-(7)); each measured first by a single discrimination run, red exactly at its named test.
+    Mutant(P1, "    exponent = math.frexp(top)[1]\n    return float(np.ldexp(",
+           "    exponent = 0\n    return float(np.ldexp(", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    # Independent review 2026-11-30 of d902897/675c366 (2c item 8): factors and products unscaled, only
+    # the norms; numpy division (fail closed); the shift unit sized to the number of steps.
+    Mutant(P1, "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n",
+           "    s1 = np.linalg.qr(np.hstack([la, -lb]), mode=\"r\")\n"
+           "    s1 = np.ldexp(s1, -math.frexp(float(np.max(np.abs(s1))))[1])\n", SPP,
+           expect=("test_training_order_keeps_the_cross_terms_of_unbalanced_factors",)),
+    Mutant(P1, "        return float(np.float64(_frobenius_norm(s1 @ s2.T)) / "
+           "np.float64(_frobenius_norm(t1 @ t2.T)))\n",
+           "        return float(_frobenius_norm(s1 @ s2.T) / _frobenius_norm(t1 @ t2.T))\n", SPP,
+           expect=("test_training_order_does_not_depend_on_the_operators_units",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.maximum(1.0, np.ldexp(1.0, exponents - 20))\n", SPP,
+           expect=("test_replacement_shift_unit_keeps_every_step_finite_and_distinct",)),
+    Mutant(P1, "    order_rel = _factored_relative_distance("
+           "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n",
+           "    order_rel = 0.0 * model.matrix().sum() + _factored_relative_distance("
+           "fit(x_train[::-1], y_train[::-1], tr_ids[::-1]).factors(),\n", SPP,
+           expect=("test_training_order_is_measured_without_the_dense_operator",)),
+    Mutant(P1, "    return np.maximum(1.0, np.ldexp(1.0, exponents - 2 - bits))\n",
+           "    return np.ones(len(exponents))\n", SPP,
+           expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
+    Mutant(P1, "    steps = 2 * rows * len(train_rows) + 1\n", "    steps = 64\n", SPP,
+           expect=("test_replacement_shifts_move_every_row_and_always_find_a_free_one",)),
+    Mutant(P1, "        if not any(h in train_rows for j, h in enumerate(hashes) if j != keep):\n",
+           "        if True:\n", SPP, expect=("test_replacement_inputs_never_reproduce_a_training_row",)),
+    Mutant(P1, "        for factor in (2.0, 0.5):\n", "        for factor in (2.0,):\n", SPP,
+           expect=("test_replacement_inputs_stay_finite",)),
+    Mutant(P1, "        if np.array_equal(candidate, y_test):\n            continue\n", "", SPP,
+           expect=("test_antisymmetric_targets_still_get_other_targets",)),
+    Mutant(P1, "        try:\n            with np.errstate(over=\"ignore\", invalid=\"ignore\"):\n"
+           "                evaluate_predictions(predictions, candidate, lattice)\n        except ValueError:\n"
+           "            continue\n", "", SPP,
+           expect=("test_substituted_targets_keep_the_numerators_finite",)),
+    Mutant(P1, "    for candidate in (-y_test[::-1], y_test[::-1], -y_test, "
+           "np.ldexp(y_test, -1), np.ldexp(y_test, 1)):\n",
+           "    for candidate in (np.ldexp(y_test, -1), -y_test[::-1], y_test[::-1], -y_test, "
+           "np.ldexp(y_test, 1)):\n",
+           SPP, expect=("test_substitute_targets_prefer_the_exact_swap",)),
+    Mutant(P1, "            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move\n",
+           "            metric_reads_targets = swapped.mean_rel_l2 != base.mean_rel_l2\n", SPP,
+           expect=("test_target_independent_predictions_are_no_separation_failure",)),
+    Mutant(P1, "            metric_reads_targets = (swapped.mean_rel_l2 != base.mean_rel_l2) == must_move\n",
+           "            metric_reads_targets = True\n", SPP,
+           expect=("test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red",)),
+    Mutant(P1, "    except ValueError as exc:\n        # The other rows' predictions are scored too",
+           "    except KeyError as exc:\n        # The other rows' predictions are scored too", SPP,
+           expect=("test_a_replaced_test_set_outside_the_metrics_domain_is_reported",)),
+    Mutant(P1, "        except ValueError as exc:  # LeakageError included: ids and inputs are those the base run "
+           "accepted\n",
+           "        except KeyError as exc:  # LeakageError included: ids and inputs are those the base run "
+           "accepted\n",
+           SPP, expect=("test_targets_relation_reports_instead_of_raising",)),
     # Resume agreement over every shared state (2026-11-10, DDP_RUNNER v1.3):
     # each component, the stop itself and the canonical digest.
     Mutant(RU, '            ("optimizer state", _state_digest(optimizer)),\n',
