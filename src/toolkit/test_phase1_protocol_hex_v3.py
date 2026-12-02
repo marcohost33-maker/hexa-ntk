@@ -1674,22 +1674,39 @@ class TestRefinedBaselineCurve(unittest.TestCase):
         self.assertGreater(points[0].mean_rel_l2 / points[1].mean_rel_l2, 3.0)
 
     def test_the_clock_reads_only_the_timed_calls(self):
+        from unittest import mock
+
         readings = []
+        prolongations = [0]         # prolongation calls before the first reading, after the first, ...
+        original = pp.prolongate_linear
 
         def clock():
             readings.append(None)
+            prolongations.append(0)
             return float(len(readings))
+
+        def prolongate(*args):
+            prolongations[-1] += 1
+            return original(*args)
 
         for mode in ("exact", "linear"):
             readings.clear()
-            pp.baseline_cost_accuracy_curve(self.config, self.data["u0"], self.data["uT"], self.lattice,
-                                            steps_grid=(1,), protocol=self.protocol, timed_samples=2, clock=clock,
-                                            refinements=(1, 2), prolongation=mode,
-                                            coefficients=self.data["coefficients"])
+            prolongations[:] = [0]
+            with mock.patch.object(pp, "prolongate_linear", prolongate):
+                pp.baseline_cost_accuracy_curve(self.config, self.data["u0"], self.data["uT"], self.lattice,
+                                                steps_grid=(1,), protocol=self.protocol, timed_samples=2, clock=clock,
+                                                refinements=(1, 2), prolongation=mode,
+                                                coefficients=self.data["coefficients"])
             # refinements x steps x timed samples x repeats x 2 readings; the exact fine inputs are built
             # untimed, the linear prolongation runs inside the timed call (no extra readings either way).
+            calls = 2 * self.protocol.repeats       # timed calls per refinement block
             with self.subTest(mode=mode):
-                self.assertEqual(len(readings), 2 * 1 * 2 * self.protocol.repeats * 2)
+                self.assertEqual(len(readings), 2 * 1 * calls * 2)
+            # Between a start and its stop reading (preregistration :135 "inside the timed call"): the k = 1
+            # block prolongates nothing, every k = 2 call prolongates once, the oracle field never. Counting
+            # readings alone missed a prolongation moved in front of the clock (mutant M11, 2026-12-02).
+            with self.subTest(mode=mode, inside="timed call"):
+                self.assertEqual(prolongations[1::2], [0] * calls + [1 if mode == "linear" else 0] * calls)
 
     def test_coefficients_must_reproduce_u0(self):
         kwargs = dict(steps_grid=(1,), protocol=self.protocol, clock=_fake_clock(), refinements=(1, 2),

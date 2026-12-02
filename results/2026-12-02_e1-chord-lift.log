@@ -1,0 +1,109 @@
+F3 of the #116 review: can the k = 2 block weaken the interpolated baseline? (ADR-003 E1d, owner note, no rule changed)
+code: phase1_protocol_hex_v3.py of 63e9698 (unchanged on this branch); python 3.14.4, torch 2.12.1+cpu, numpy 2.4.6 (local, not the CI versions); exit 0
+command: python f3_sehne.py <repo>; output, then the script
+
+--- synthetic: k = 1 errors 0.4 / t at t = 1..64
+C0 control, k=2 fully dominated: latency=3.92 k2=None on_front=False
+  k=1 alone  verdict=H0        upper=0.1530 e_base=0.10204081632653064 t_base=2.614658844521912 claims=(False,False)
+  registered verdict=H0        upper=0.1530 e_base=0.10204081632653064 t_base=2.614658844521912 claims=(False,False)
+C1 control, k=2 point exactly on the chord side below: latency=3.92 k2=(3.92, 0.101) on_front=True
+  k=1 alone  verdict=H0        upper=0.1530 e_base=0.10204081632653064 t_base=2.614658844521912 claims=(False,False)
+  registered verdict=H0        upper=0.1530 e_base=0.101 t_base=2.604165025245711 claims=(False,False)
+F3 k=2 point above the chord, not dominated: latency=3.92 k2=(3.92, 0.156) on_front=True
+  k=1 alone  verdict=H0        upper=0.1530 e_base=0.10204081632653064 t_base=2.614658844521912 claims=(False,False)
+  registered verdict=advantage upper=0.1530 e_base=0.156 t_base=3.9234787882590125 claims=(True,True)
+C2 control, same point but dominated (error above k=1 at t=2): latency=3.92 k2=(3.92, 0.21) on_front=False
+  k=1 alone  verdict=H0        upper=0.1530 e_base=0.10204081632653064 t_base=2.614658844521912 claims=(False,False)
+  registered verdict=H0        upper=0.1530 e_base=0.10204081632653064 t_base=2.614658844521912 claims=(False,False)
+--- pilot r2, N = 32, 2000 log-spaced abscissae inside the k = 1 front
+triangle_dirichlet: k2 points on union front=3 max rise e_base=0.000e+00 max rise t_base=0.000e+00 k1 range t=[0.0007404,0.003994] union to 0.05732
+  positive control (planted point): max rise e_base=2.314e+00
+torus_periodic: k2 points on union front=3 max rise e_base=0.000e+00 max rise t_base=0.000e+00 k1 range t=[0.001526,0.00649] union to 0.1039
+  positive control (planted point): max rise e_base=2.222e+00
+
+===== f3_sehne.py
+"""F3 (#116): can the k = 2 block WEAKEN the interpolated baseline? Reads, never changes, the rule.
+
+Synthetic part: decide_preregistered itself (14 registered points) against the k = 1 front alone.
+Pilot part: committed r2 points (N = 32), union front against k = 1 front, inside the k = 1 range.
+Usage: python f3_sehne.py <repo>
+"""
+import json
+import pathlib
+import sys
+from unittest import mock
+
+import numpy as np
+
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root / "src" / "toolkit"))
+import phase1_protocol_hex_v3 as pp  # noqa: E402
+import test_phase1_protocol_hex_v3 as t  # noqa: E402
+
+print("import:", pp.__file__, pp._REGISTERED_REFINEMENTS)
+times = [float(s) for s in t._REGISTERED_STEPS]
+curve = [0.4 / x for x in times]
+errors = t._raw_errors()
+manifest = pp.build_run_manifest(t._manifest_fields())
+
+
+def decide(points, latency):
+    return pp.decide_preregistered(
+        test_set="id", n=32, errors=errors, sample_ids=t._IDS, seeds=list(pp.PREREGISTERED_TRAINING_SEEDS),
+        run_manifest=manifest, gino_latency_times_s=[latency] * 10, baseline_curve=points)
+
+
+def line(name, latency, k2=None):
+    """k2 = (time, error) of one k = 2 point; the other six stay dominated (echo of k = 1)."""
+    k2t = [t._ECHO_TIME * x for x in times]
+    k2e = [t._ECHO_ERROR * e for e in curve]
+    if k2 is not None:
+        k2t[0], k2e[0] = k2
+    points = t._registered_curve(times, curve, k2_times=k2t, k2_errors=k2e)
+    now = decide(points, latency)
+    with mock.patch.object(pp, "_REGISTERED_REFINEMENTS", (1,)):
+        before = decide(points[:7], latency)
+    front = pp.pareto_frontier([p.median_wall_time_s for p in points], [p.mean_rel_l2 for p in points])
+    print(f"{name}: latency={latency:g} k2={k2} on_front={bool(k2) and 7 in front.tolist()}")
+    for tag, d in (("  k=1 alone ", before), ("  registered", now)):
+        print(f"{tag} verdict={d.verdict:9s} upper={d.gino.high:.4f} "
+              f"e_base={d.rules[0].baseline_value} t_base={d.rules[1].baseline_value} "
+              f"claims=({d.rules[0].claim},{d.rules[1].claim})")
+
+
+print("--- synthetic: k = 1 errors 0.4 / t at t = 1..64")
+line("C0 control, k=2 fully dominated", 3.92)
+line("C1 control, k=2 point exactly on the chord side below", 3.92, (3.92, 0.101))
+line("F3 k=2 point above the chord, not dominated", 3.92, (3.92, 0.156))
+line("C2 control, same point but dominated (error above k=1 at t=2)", 3.92, (3.92, 0.21))
+
+print("--- pilot r2, N = 32, 2000 log-spaced abscissae inside the k = 1 front")
+for dom in ("triangle_dirichlet", "torus_periodic"):
+    doc = json.loads((root / "results" / f"2026-11-05_t1-baseline-refinement-pilot_r2_{dom}.json").read_text("utf-8"))
+    for case in doc["cases"]:
+        groups = case["points"]
+        flat = [p for v in groups.values() for p in v] if isinstance(groups, dict) else groups
+        seen, sel = set(), {1: [], 2: []}
+        for p in flat:
+            k = p["n_solve"] // p["n"]
+            key = (p["n_solve"], p["steps"], p["prolongation"], p["scheme"])
+            if p["scheme"] != "cn" or k not in sel or p["prolongation"] != ("none" if k == 1 else "linear") or key in seen:
+                continue
+            seen.add(key)
+            sel[k].append((p["median_wall_time_s"], p["mean_rel_l2"]))
+        assert len(sel[1]) == len(sel[2]) == 7, {k: len(v) for k, v in sel.items()}
+        one, both = np.array(sel[1]).T, np.array(sel[1] + sel[2]).T
+        f1 = pp.pareto_frontier(*one)
+        fu = pp.pareto_frontier(*both)
+        ts = np.geomspace(one[0][f1].min(), one[0][f1].max(), 2000)
+        lift = [pp.error_at_time(*both, x) / pp.error_at_time(*one, x) - 1 for x in ts[1:-1]]
+        es = np.geomspace(one[1][f1].min(), one[1][f1].max(), 2000)
+        slow = [pp.time_at_error(*both, x) / pp.time_at_error(*one, x) - 1 for x in es[1:-1]]
+        print(f"{dom}: k2 points on union front={sum(i >= 7 for i in fu.tolist())} "
+              f"max rise e_base={max(lift):.3e} max rise t_base={max(slow):.3e} "
+              f"k1 range t=[{one[0][f1].min():.4g},{one[0][f1].max():.4g}] union to {both[0][fu].max():.4g}")
+        # positive control: a planted k = 2 point above the chord must be seen by the same loop
+        mid = float(np.sqrt(one[0][f1][0] * one[0][f1][1]))
+        bad = np.hstack([both, [[mid], [0.98 * one[1][f1][0]]]])
+        seen_lift = max(pp.error_at_time(*bad, x) / pp.error_at_time(*one, x) - 1 for x in ts[1:-1])
+        print(f"  positive control (planted point): max rise e_base={seen_lift:.3e}")
