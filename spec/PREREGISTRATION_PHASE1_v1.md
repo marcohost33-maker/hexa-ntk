@@ -126,7 +126,7 @@ as incomplete. They are not extended selectively.
 ## 4. Baseline (McGreivy & Hakim, rules 1 and 2)
 
 **Method.** The mechanistic baseline is `mechanistic_baseline`:
-Crank-Nicolson with warm-started CG on the evaluation lattice. It was verified
+Crank-Nicolson with warm-started CG on the solve lattice `N_solve = k N_eval` below (`k = 1`: the evaluation lattice; `k = 2`: the refined one; text follow-up 2026-12-02, section 8). It was verified
 in Phase 0 and in the instrument tests (second order in `h` and `dt`). It is
 the efficient implicit method. Explicit Euler, with `dt = O(h^2)`, would be a
 weak baseline (rule 2).
@@ -392,6 +392,11 @@ linear prolongation for `k = 2` (deviation from the text up to this amendment, w
 `_REGISTERED_REFINEMENTS = (1, 2)` changed in the same commit. Not registered: `k = 4`, the oracle
 initial condition, Richardson (ADR-003 E1b) and the linear comparator (E2); E1b, E1c and E2 stay
 PROPOSED. The survey rerun on the D5 machine comes before the first fit (E1108-01).
+
+2026-12-02 (text follow-up to the amendment above, no new decision): the section 4 "Method" sentence
+still named the evaluation lattice as the only solve lattice; it now names `N_solve = k N_eval`, as the
+curve paragraph of the same amendment and `decide_preregistered` already do. No decision rule, threshold,
+number, test set or timing rule changes, and the line numbers of sections 1-7 stay the same.
 
 The status line therefore stays DRAFT; nothing here allows a fit on T1 data.
 

@@ -12,9 +12,12 @@ zusammengefuehrt nach #91 (main f221d26, 2026-12-01; §8 traegt beide Absaetze, 
 `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitte 4-6 und 8 (DRAFT) sowie den Freigabekandidaten
 Draft-PR #91. Entscheider: Owner `[M]`.
 
-Dieses ADR ist eine **Entscheidungsvorlage**. Es aendert die Vorregistrierung nicht, und nichts
-hier erlaubt einen Fit auf T1-Daten. Die Instrumente sind gebaut und getestet; ob und wie sie
-in den registrierten Vertrag kommen, entscheidet der Owner.
+Dieses ADR war bis zum Owner-Entscheid eine **Entscheidungsvorlage** und aenderte die Vorregistrierung
+nicht. Seit der Umsetzung von E1 (437f627, PR #116) aendert es sie: Abschnitt 4 (Kurve, Verfahren) und der
+Vermerk in Abschnitt 8. Fuer E1b, E1c und E2 bleibt es Vorlage: ob und wie diese Instrumente in den
+registrierten Vertrag kommen, entscheidet der Owner. Nichts hier erlaubt einen Fit auf T1-Daten. Die
+Abschnitte "Selbstpruefung", "Messung r2" und "Entscheidungsvorschlag" stehen auf dem Stand vor dem
+Entscheid; "registriert" heisst dort `k = 1`. (Text berichtigt 2026-12-02.)
 
 ## Kontext
 
@@ -48,7 +51,7 @@ Stufe), nicht einer Kurve aus `u0` auf `N`.
 | `nested_node_index(coarse, fine)` | `src/toolkit/hex_fv_solver_hex_v3.py` | `spec/HEX_FV_SOLVER_v1.md` §2, Nesting: Knoten `(i, j)` von `N` ist `(k i, k j)` von `k N`, `k` Zweierpotenz, Koordinaten **bitgleich** (geprueft) |
 | `prolongate_linear(u, coarse, fine)` | `hex_fv_solver_hex_v3.py` | §2, Prolongation: P1-Interpolant auf der groben Triangulation (Rand 0), bitgleich mit einem unabhaengigen Paritaets-Orakel, zweite Ordnung; kennt keine Basis der Aufgabe |
 | `baseline_cost_accuracy_curve(..., refinements, prolongation, coefficients, richardson)` | `src/toolkit/phase1_protocol_hex_v3.py` | `spec/PHASE1_PROTOCOL_v1.md` §2a: Loesung auf `k N`; `prolongation="linear"` (fair, **im getimten Aufruf**) oder `"exact"` (Orakel, ungetimt, Identitaet geprueft); Injektion auf die Auswertungsknoten; `richardson=True` fuegt `(4 u_2k - u_k)/3` als `scheme="cn_richardson_h"` hinzu (beide Loesungen in einem getimten Aufruf); Felder `n_solve`, `prolongation`, `scheme` |
-| Bindung in der Entscheidung | `decide_preregistered` | §5a: nur `_REGISTERED_REFINEMENTS = (1,)`, `scheme = "cn"`, Prolongation `none` fuer `k = 1`, registriert `"linear"` darueber; `"exact"` und Richardson werden abgelehnt |
+| Bindung in der Entscheidung | `decide_preregistered` | §5a: nur `_REGISTERED_REFINEMENTS = (1, 2)` (seit 437f627, E1 = A; davor `(1,)`), also 14 Punkte, erst der Block `k = 1`, dann `k = 2`; `scheme = "cn"`, Prolongation `none` fuer `k = 1`, `"linear"` fuer `k = 2`; `k = 4`, `"exact"` und Richardson werden abgelehnt |
 | `exact_linear_map(config, lattice)` | `phase1_protocol_hex_v3.py` | §2b: die T1-Wahrheit als Faktoren `L (R u0)`; Orakel aus der Basis, kein Fit |
 | `PODRidgeBaseline.factors()` | `src/toolkit/linear_baseline_hex_v3.py` | `G = L @ R` bitgleich `matrix()` |
 | `linear_comparator_point(...)` | `phase1_protocol_hex_v3.py` | §2b: Latenz und Fehler einer linearen Abbildung mit demselben Timing-Protokoll; Leakage-Guard vor jeder Zeitmessung; von keiner Regel gelesen |
@@ -181,8 +184,9 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
 - Der faire Gewinn der Verfeinerung ist klein; der grosse Gewinn der ersten Fassung war ein
   Orakel-Artefakt. Das ist ein Negativbefund erster Klasse, nicht ein Rueckschlag.
 - Die Baseline-Kurve wird mit `k = 2` etwa 4-5x teurer je Punkt (Messung oben).
-- PR #91 und dieses ADR beruehren die Vorregistrierung erst bei der Freigabe; dieser PR aendert
-  sie nicht, damit es keinen Konflikt mit #91 gibt.
+- Der PR der ersten Fassung (#98) aenderte die Vorregistrierung nicht, um keinen Konflikt mit #91 zu
+  erzeugen. #91 ist seit f221d26 auf `main`; die E1-Umsetzung (PR #116) aendert Abschnitt 4 und 8 der
+  weiterhin als DRAFT gefuehrten Vorregistrierung. (Text berichtigt 2026-12-02.)
 - Format: `CostAccuracyPoint` und der Entscheidungs-Record haben die neuen Felder `n_solve`,
   `prolongation`, `scheme` (Bruch, `spec/PHASE1_PROTOCOL_v1.md` §5a); es gibt noch keinen
   Phase-1-Record.
