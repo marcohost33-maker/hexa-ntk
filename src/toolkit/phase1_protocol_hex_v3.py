@@ -9,7 +9,8 @@ for sections 4-7 of spec/PREREGISTRATION_PHASE1_v1.md:
   ``steps`` grid, accuracy and latency per point), since 2026-11-05 also with
   a spatial refinement of the solve (``N_solve = k N``, injection onto the
   evaluation nodes; spec section 2a, D-T1-2; a decision accepts only the
-  registered refinements, today ``k = 1``);
+  registered refinements, ``k`` in ``(1, 2)`` since ADR-003 E1;
+  ``registered_baseline_curve`` produces exactly that curve);
 - the linear comparator beside the curve (spec section 2b, D-T1-1): the exact
   T1 linear map (an oracle from the basis) or a fitted POD-ridge map, timed
   with the same protocol; reported, read by no decision rule;
@@ -21,6 +22,9 @@ for sections 4-7 of spec/PREREGISTRATION_PHASE1_v1.md:
   set so the resolution axis stays paired);
 - the preregistered decision rules (equal runtime, equal accuracy, baseline
   floor, no claim outside the measured range);
+- the refinement sensitivity of a decision (spec section 5b, ADR-003 E1d):
+  a DIAGNOSTIC report of the verdict per registered block, of two guarded
+  readings and of the exact chord lift; it changes no rule;
 - the break-even query count;
 - the run manifest with its SHA-256.
 
@@ -45,6 +49,7 @@ __all__ = [
     "CostAccuracyPoint",
     "PROPOSED_REFINEMENTS",
     "baseline_cost_accuracy_curve",
+    "registered_baseline_curve",
     "exact_linear_map",
     "LinearComparatorPoint",
     "linear_comparator_point",
@@ -71,6 +76,13 @@ __all__ = [
     "PreregisteredDecision",
     "decide_preregistered",
     "verify_preregistered_decision",
+    "FrontReading",
+    "GuardedRule",
+    "GuardedReading",
+    "ChordLift",
+    "RefinementSensitivity",
+    "chord_lift",
+    "refinement_sensitivity",
     "break_even_queries",
     "break_even_at_equal_accuracy",
     "RunManifestError",
@@ -690,6 +702,29 @@ def baseline_cost_accuracy_curve(
 # ------------------------------------------------------------------
 # Section 2b: linear comparator beside the curve (D-T1-1)
 # ------------------------------------------------------------------
+
+
+def registered_baseline_curve(
+    config: HeatOperatorTaskConfig,
+    u0: Any,
+    truth: Any,
+    lattice: HexLattice,
+    *,
+    timed_samples: Optional[int] = None,
+) -> Tuple[CostAccuracyPoint, ...]:
+    """The curve ``decide_preregistered`` accepts, by construction (follow-up of ADR-003 E1, PR #116).
+
+    ``baseline_cost_accuracy_curve`` keeps ``refinements=(1,)`` as its default, and a default call
+    yields the seven evaluation-lattice points the decision refuses since E1. This producer takes no
+    setting the preregistration fixes: the steps grid, the refinements ``_REGISTERED_REFINEMENTS``
+    with the timed linear prolongation, the plain Crank-Nicolson scheme, the tolerance, the timing
+    protocol and the clock are the registered ones. Only the data (``u0``, ``truth``, ``lattice``,
+    ``config``) and ``timed_samples`` remain, and the decision checks those per point.
+    """
+    return baseline_cost_accuracy_curve(
+        config, u0, truth, lattice, steps_grid=_DEFAULT_STEPS_GRID, protocol=TimingProtocol(),
+        timed_samples=timed_samples, rtol=_REGISTERED_BASELINE_RTOL, clock=time.perf_counter,
+        refinements=_REGISTERED_REFINEMENTS, prolongation=_REGISTERED_PROLONGATION, richardson=False)
 
 
 def exact_linear_map(config: HeatOperatorTaskConfig, lattice: HexLattice) -> Tuple[np.ndarray, np.ndarray]:
@@ -2223,6 +2258,233 @@ def verify_preregistered_decision(record: Any, **raw: Any) -> PreregisteredDecis
         differing = sorted(k for k in set(expected) | set(record) if expected.get(k) != record.get(k))
         raise DecisionProvenanceError(f"record does not follow from the raw data; differing fields: {differing}")
     return recomputed
+
+
+# ------------------------------------------------------------------
+# Section 5b: refinement sensitivity of a decision (ADR-003 E1d, DIAGNOSTIC)
+# ------------------------------------------------------------------
+
+_SENSITIVITY_SCHEMA = "hexantk_phase1_refinement_sensitivity_v1"
+# A ratio counts as a lift above this rounding floor of exp(interp(log)): two fronts that agree
+# mathematically (a refined point exactly on a chord) differ by a few ulps, not by 1e-12.
+_LIFT_ROUNDING_FLOOR = 1e-12
+
+
+@dataclass(frozen=True)
+class FrontReading:
+    """Both rules read on the Pareto front of one block of the registered curve (or of all blocks)."""
+
+    name: str
+    refinements: Tuple[int, ...]
+    verdict: str
+    rules: Tuple[RuleVerdict, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"name": self.name, "refinements": list(self.refinements), "verdict": self.verdict,
+                "rules": [r.to_dict() for r in self.rules]}
+
+
+@dataclass(frozen=True)
+class GuardedRule:
+    """One rule read on the strongest of several fronts: the smallest baseline value that is defined.
+
+    ``claim`` therefore holds exactly when every front on which the rule is evaluable grants it.
+    ``extended_domain`` marks a value that exists only because a front other than the reference
+    (``k = 1``) defines it: the case E1 wants (decidable where the evaluation lattice alone is not).
+    """
+
+    rule: str
+    evaluable: bool
+    claim: bool
+    baseline_value: Optional[float]
+    basis: Optional[str]
+    extended_domain: bool
+    values: Tuple[Tuple[str, Optional[float]], ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"rule": self.rule, "evaluable": self.evaluable, "claim": self.claim,
+                "baseline_value": self.baseline_value, "basis": self.basis,
+                "extended_domain": self.extended_domain, "values": {k: v for k, v in self.values}}
+
+
+@dataclass(frozen=True)
+class GuardedReading:
+    name: str
+    fronts: Tuple[str, ...]
+    verdict: str
+    rules: Tuple[GuardedRule, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"name": self.name, "fronts": list(self.fronts), "verdict": self.verdict,
+                "rules": [r.to_dict() for r in self.rules]}
+
+
+@dataclass(frozen=True)
+class ChordLift:
+    """How far the front of all blocks lies above the reference front, inside the range both cover.
+
+    ``error_ratio_max`` is the largest ``e_all(t) / e_reference(t)`` over the common time range and
+    ``time_ratio_max`` the largest ``t_all(e) / t_reference(e)`` over the common error range; a
+    value above 1 means the added blocks weakened the interpolated baseline there. Both fronts are
+    piecewise linear in log-log coordinates, so the maximum is attained at a knot of one of them
+    or at an end of the common range: the values are exact maxima, not a sampled estimate.
+    ``None`` when the two fronts share no range.
+    """
+
+    reference: str
+    error_ratio_max: Optional[float]
+    error_ratio_at_time_s: Optional[float]
+    time_ratio_max: Optional[float]
+    time_ratio_at_rel_l2: Optional[float]
+    error_ratio_at_gino_latency: Optional[float]
+    time_ratio_at_gino_bound: Optional[float]
+    lifted: bool
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RefinementSensitivity:
+    """DIAGNOSTIC report beside one decision record: does the verdict depend on the refined blocks?
+
+    Never a decision: ``registered_verdict`` is the verdict of ``decide_preregistered`` and stays
+    the only registered one; the report changes no rule (ADR-003 E1d, option A).
+    """
+
+    test_set: str
+    n: int
+    decision_record_sha256: str
+    registered_verdict: str
+    fronts: Tuple[FrontReading, ...]
+    guarded: Tuple[GuardedReading, ...]
+    chord_lift: ChordLift
+    guards_agree: bool
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"schema": _SENSITIVITY_SCHEMA, "protocol": PROTOCOL_ID, "grade": "diagnostic",
+                "adr": "ADR-003 E1d", "test_set": self.test_set, "n": self.n,
+                "decision_record_sha256": self.decision_record_sha256,
+                "registered_verdict": self.registered_verdict,
+                "fronts": [f.to_dict() for f in self.fronts],
+                "guarded": [g.to_dict() for g in self.guarded],
+                "chord_lift": self.chord_lift.to_dict(), "guards_agree": self.guards_agree}
+
+
+def _guarded_rule(index: int, readings: Sequence[FrontReading], reference: str) -> GuardedRule:
+    rule = readings[0].rules[index].rule
+    values = tuple((f.name, f.rules[index].baseline_value if f.rules[index].evaluable else None) for f in readings)
+    defined = [(v, name) for name, v in values if v is not None]
+    if not defined:
+        return GuardedRule(rule, False, False, None, None, False, values)
+    # min() keeps the first of equal values: the reference front names the basis when it ties.
+    value, basis = min(defined, key=lambda pair: pair[0])
+    claims = [f.rules[index].claim for f in readings if f.rules[index].evaluable]
+    return GuardedRule(rule, True, all(claims), value, basis, dict(values)[reference] is None, values)
+
+
+def _guarded_reading(name: str, readings: Sequence[FrontReading], reference: str) -> GuardedReading:
+    rules = tuple(_guarded_rule(i, readings, reference) for i in range(2))
+    verdict = "advantage" if any(r.claim for r in rules) else "H0"
+    return GuardedReading(name, tuple(f.name for f in readings), verdict, rules)
+
+
+def _max_ratio(
+    read_all: Callable[[float], Optional[float]], read_reference: Callable[[float], Optional[float]],
+    knots: Sequence[float], low: float, high: float,
+) -> Tuple[Optional[float], Optional[float]]:
+    """Largest ``read_all(x) / read_reference(x)`` over the knots inside ``[low, high]`` and its ends."""
+    if low > high:
+        return None, None
+    best: Tuple[Optional[float], Optional[float]] = (None, None)
+    for x in sorted({low, high, *(k for k in knots if low <= k <= high)}):
+        a, b = read_all(x), read_reference(x)
+        assert a is not None and b is not None  # x lies inside both fronts by construction
+        if best[0] is None or a / b > best[0]:
+            best = (a / b, x)
+    return best
+
+
+def _ratio(a: Optional[float], b: Optional[float]) -> Optional[float]:
+    return None if a is None or b is None else a / b
+
+
+def chord_lift(
+    reference_times: Any, reference_errors: Any, all_times: Any, all_errors: Any,
+    *, reference: str = "k=1", gino_latency_s: Any = None, gino_upper_rel_l2: Any = None,
+) -> ChordLift:
+    """The lift of the front of ``all_*`` over the front of ``reference_*`` (see ``ChordLift``)."""
+    _, rt, re_ = _frontier_arrays(reference_times, reference_errors)
+    _, at, ae = _frontier_arrays(all_times, all_errors)
+    e_max, e_at = _max_ratio(
+        lambda t: error_at_time(at, ae, t), lambda t: error_at_time(rt, re_, t),
+        [float(x) for x in (*rt, *at)], max(float(rt[0]), float(at[0])), min(float(rt[-1]), float(at[-1])))
+    t_max, t_at = _max_ratio(
+        lambda e: time_at_error(at, ae, e), lambda e: time_at_error(rt, re_, e),
+        [float(x) for x in (*re_, *ae)], max(float(re_[-1]), float(ae[-1])), min(float(re_[0]), float(ae[0])))
+    at_latency = at_bound = None
+    if gino_latency_s is not None:
+        latency = _positive_float(gino_latency_s, name="gino_latency_s")
+        at_latency = _ratio(error_at_time(at, ae, latency), error_at_time(rt, re_, latency))
+    if gino_upper_rel_l2 is not None:
+        upper = _non_negative_float(gino_upper_rel_l2, name="gino_upper_rel_l2")
+        if upper > 0.0:  # a zero bound lies below every floor: no time on either front
+            at_bound = _ratio(time_at_error(at, ae, upper), time_at_error(rt, re_, upper))
+    lifted = any(r is not None and r > 1.0 + _LIFT_ROUNDING_FLOOR for r in (e_max, t_max))
+    return ChordLift(reference, e_max, e_at, t_max, t_at, at_latency, at_bound, lifted)
+
+
+def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
+    """DIAGNOSTIC: the registered decision read block by block (ADR-003 E1d, option A; no rule changed).
+
+    ``raw`` are the keyword arguments of ``decide_preregistered``, which runs first: every check of
+    the decision applies, and the points read here are its checked copy. Why the report exists
+    (review of PR #116, F3): between two measured points the baseline is the straight log-log line,
+    so a refined point that no measured point dominates, but that lies above the chord of the
+    ``k = 1`` points, joins the front and raises it. More baseline points can then turn ``H0`` into
+    ``advantage`` inside the range the ``k = 1`` block already decided.
+
+    The report holds (1) both rules on the front of every registered block alone and on the front
+    of all blocks (the latter is the registered decision, checked to be identical); (2) two guarded
+    readings, each rule on the smallest defined baseline value: ``"reference_or_all"`` over the
+    ``k = 1`` front and the front of all blocks (option B of E1d as worded in the ADR) and
+    ``"every_front"`` over all of them (the same guard without singling out ``k = 1``: a ``k = 1``
+    point above a chord of the ``k = 2`` block is the mirror case); (3) the exact chord lift of the
+    front of all blocks over the ``k = 1`` front. ``guards_agree`` is false as soon as a guarded
+    reading differs from the registered verdict; such a decision must be reported with all
+    readings (option A). A guarded reading never claims where one of its fronts does not. The
+    verdict of one block alone is context, not a criterion: a block that is weaker everywhere
+    grants ``advantage`` on its own while the front of all blocks ignores it.
+    """
+    decision = decide_preregistered(**raw)
+    points = decision.provenance["baseline_points"]
+    n = decision.n
+    upper, latency = decision.rules[0].gino_upper_rel_l2, decision.gino_latency_s
+
+    def reading(name: str, ks: Tuple[int, ...]) -> Tuple[FrontReading, List[float], List[float]]:
+        block = [p for p in points if p["n_solve"] in {k * n for k in ks}]
+        times = [p["median_wall_time_s"] for p in block]
+        errors = [p["mean_rel_l2"] for p in block]
+        runtime, accuracy, verdict = _rules(upper, latency, times, errors)
+        return FrontReading(name, ks, verdict, (runtime, accuracy)), times, errors
+
+    per_block = [reading(f"k={k}", (k,)) for k in _REGISTERED_REFINEMENTS]
+    union, all_times, all_errors = reading("all", tuple(_REGISTERED_REFINEMENTS))
+    if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (
+            decision.verdict, tuple(r.to_dict() for r in decision.rules)):
+        raise DecisionProvenanceError(
+            "the front of all registered blocks does not reproduce the decision record (internal inconsistency)")
+    fronts = tuple(f for f, _, _ in per_block) + (union,)
+    reference, reference_times, reference_errors = per_block[0]
+    guarded = (_guarded_reading("reference_or_all", (reference, union), reference.name),
+               _guarded_reading("every_front", fronts, reference.name))
+    lift = chord_lift(reference_times, reference_errors, all_times, all_errors, reference=reference.name,
+                      gino_latency_s=latency, gino_upper_rel_l2=upper)
+    agree = all(g.verdict == decision.verdict for g in guarded)
+    return RefinementSensitivity(
+        test_set=decision.test_set, n=n, decision_record_sha256=decision.record_sha256,
+        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, chord_lift=lift,
+        guards_agree=agree)
 
 
 # ------------------------------------------------------------------

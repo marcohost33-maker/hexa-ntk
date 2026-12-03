@@ -22,6 +22,28 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d: Sensitivitaets-Diagnose der Verfeinerungsbloecke + registrierter Kurvenerzeuger
+  (2026-12-03, Linux-Container, Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 von PyPI auf CPU,
+  neuraloperator 2.0.0; gestapelt auf #116 6cca400).** Ausgangspunkt: Review-Befund F3 zu #116 (ein nicht
+  dominierter k = 2-Punkt ueber der k = 1-Sehne hebt die interpolierte Baseline und kann H0 in "advantage"
+  kippen; `results/2026-12-02_e1-chord-lift.log`). Gebaut wurde das Instrument fuer Option A (berichten), keine
+  Regel, Schwelle oder registrierte Zahl geaendert: `refinement_sensitivity(**raw)` in
+  `phase1_protocol_hex_v3.py` rechnet zuerst `decide_preregistered`, dann dieselben Regeln je
+  Verfeinerungsblock und zwei abgesicherte Lesarten ("reference_or_all" = B1, "every_front" = B2), dazu den
+  exakten Sehnen-Hub `chord_lift` (Maximum an Knoten/Bereichsenden, nicht gerastert); Record mit
+  `"grade": "diagnostic"`, gebunden an den SHA-256 des Entscheidungs-Records. `registered_baseline_curve`
+  ist der in #116 benannte Folgeschritt: ein Aufruf mit allen registrierten Kurven-Einstellungen, damit der
+  Phase-1-Lauf sie nicht von Hand zusammensetzt. **Neuer Befund:** der Effekt ist symmetrisch -- ein
+  k = 1-Punkt ueber einer k = 2-Sehne kippt genauso; Option B im Wortlaut "k = 1-Front gegen Front aller
+  Punkte" (B1) deckt das nicht, das Minimum ueber jede Front (B2) deckt beide Richtungen (Test
+  `test_the_mirror_case_needs_the_guard_over_every_front`). Pilot r2 (N = 32, Dreieck/Torus, `linear`): Hub = 1.0 exakt in beiden Richtungen.
+  Evidenz: 1513 Toolkit-Tests OK (+16), Coverage ueber `fail_under`, ruff/compileall/verify_sources gruen,
+  10 neue Mutanten je durch ihren benannten Test KILLED, volle Probe 345/345;
+  `results/2026-12-03_e1d-sensitivity_local-gate.log`, `results/2026-12-03_full-probe-e1d-sensitivity.log`.
+  Grenzen: nur synthetische Tabellen und die committeten Pilotpunkte, kein GINO-Lauf, keine Aussage ueber
+  ungesehene Daten. **Offen (Owner):** E1d = A (nur berichten), B1, B2 oder C -- eine Aenderung der
+  Entscheidungsregel braucht einen Abweichungsvermerk in der Vorregistrierung, bevor ungesehene Daten
+  gelesen werden (ADR-003 E1d Nachtrag 2026-12-03).
 - [x] **GINO durch den Runner: Anbindung fuer Phase 1, vor der Freigabe gebaut und nur auf synthetischen
   Tensoren gemessen (2026-11-19, Linux-Container, Python 3.12.3, torch 2.6.0, numpy 2.5.3, neuraloperator 2.0.0).**
   Ausgangsfrage: was passiert, wenn nach der Owner-Freigabe der erste Phase-1-Lauf startet? Adapter
@@ -785,6 +807,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   PR mit Abweichungsvermerk, nachdem #91 und diese Linie auf `main` sind); E1b, E1c und E2 offen.
   Nachtrag 2026-11-30: E1 umgesetzt in 437f627 (`_REGISTERED_REFINEMENTS = (1, 2)`, 14 registrierte
   Punkte, Textbaustein Abschnitt 4 + Abweichungsvermerk Abschnitt 8; Vorregistrierung weiter DRAFT), vor #91.
+  Nachtrag 2026-12-03: E1d (Sehnen-Effekt, beide Richtungen) ist als Diagnose messbar
+  (`refinement_sensitivity`, oben unter Erledigt); die Entscheidung A / B1 / B2 / C ist Owner-Sache und offen.
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik

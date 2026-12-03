@@ -85,6 +85,8 @@ ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
 NF = "test_runner_hex_v3.TestNonFiniteGradient"
 CS = "test_runner_hex_v3.TestConsecutiveSkips"
 SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
+RSE = "test_phase1_protocol_hex_v3.TestRefinementSensitivity"
+RBP = "test_phase1_protocol_hex_v3.TestRegisteredBaselineCurve"
 SD = "test_ddp_hex_v3.TestResumeStateDigest"
 CS8 = "test_ddp_hex_v3.TestComparableState"
 W1 = "test_ddp_hex_v3.TestWorldSizeOne"
@@ -600,6 +602,40 @@ MUTANTS = (
            "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
     Mutant(P1, '        if p["prolongation"] != expected_prolongation:\n', "        if False:\n",
            "test_phase1_protocol_hex_v3.TestRefinedCurveInTheDecision"),
+    # 2026-12-03 ADR-003 E1d (section 5b): the refinement-sensitivity report and the registered producer.
+    Mutant(P1,
+           "        refinements=_REGISTERED_REFINEMENTS, prolongation=_REGISTERED_PROLONGATION, richardson=False)\n",
+           "        refinements=(1,), prolongation=_REGISTERED_PROLONGATION, richardson=False)\n", RBP,
+           expect=("test_every_registered_setting_is_pinned_and_none_is_a_parameter",
+                   "test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not")),
+    Mutant(P1,
+           "    return GuardedRule(rule, True, all(claims), value, basis, dict(values)[reference] is None, values)\n",
+           "    return GuardedRule(rule, True, any(claims), value, basis, dict(values)[reference] is None, values)\n",
+           RSE, expect=("test_a_guarded_rule_claims_exactly_when_every_evaluable_front_claims",
+                        "test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported")),
+    Mutant(P1,
+           "    return GuardedRule(rule, True, all(claims), value, basis, dict(values)[reference] is None, values)\n",
+           "    return GuardedRule(rule, True, all(claims), value, basis, False, values)\n",
+           RSE, expect=("test_the_guard_keeps_what_e1_is_for",)),
+    Mutant(P1, "    value, basis = min(defined, key=lambda pair: pair[0])\n",
+           "    value, basis = max(defined, key=lambda pair: pair[0])\n", RSE,
+           expect=("test_a_guarded_rule_claims_exactly_when_every_evaluable_front_claims",)),
+    Mutant(P1, "    for x in sorted({low, high, *(k for k in knots if low <= k <= high)}):\n",
+           "    for x in sorted({low, high}):\n", RSE, expect=("test_the_chord_lift_is_the_exact_maximum",)),
+    Mutant(P1, "    lifted = any(r is not None and r > 1.0 + _LIFT_ROUNDING_FLOOR for r in (e_max, t_max))\n",
+           "    lifted = any(r is not None and r > 1.0 for r in (e_max, t_max))\n", RSE,
+           expect=("test_a_point_on_the_chord_up_to_rounding_is_no_lift",)),
+    Mutant(P1, "        if upper > 0.0:  # a zero bound lies below every floor: no time on either front\n",
+           "        if True:\n", RSE, expect=("test_an_all_zero_error_table_is_reported",)),
+    Mutant(P1, '        block = [p for p in points if p["n_solve"] in {k * n for k in ks}]\n',
+           "        block = list(points)\n", RSE,
+           expect=("test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported",)),
+    Mutant(P1, "    if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (\n"
+           "            decision.verdict, tuple(r.to_dict() for r in decision.rules)):\n", "    if False:\n", RSE,
+           expect=("test_a_front_of_all_blocks_that_differs_from_the_record_is_refused",)),
+    Mutant(P1, '               _guarded_reading("every_front", fronts, reference.name))\n',
+           '               _guarded_reading("every_front", (reference, union), reference.name))\n', RSE,
+           expect=("test_the_mirror_case_needs_the_guard_over_every_front",)),
     # 2026-11-05 D-T1-1 (section 2b): the oracle's rank refusal and the comparator's leakage guard.
     Mutant(P1, "    if rank < len(basis):\n", "    if False:\n", "test_phase1_protocol_hex_v3.TestExactLinearMap"),
     Mutant(P1, "        comparator.predict(inputs, sample_ids)\n", "        pass\n",

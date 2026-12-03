@@ -164,6 +164,23 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
 - **Empfehlung: B vor der Freigabe**, weil der `k = 2`-Block dann innerhalb des `k = 1`-Bereichs kein Urteil
   zugunsten von GINO drehen kann (ausserhalb macht er weiterhin Faelle entscheidbar, wie E1 es will).
   B ist eine Regelaenderung und braucht den Owner-Entscheid. Ohne Entscheid mindestens A.
+- **Nachtrag 2026-12-03 (Instrument fuer A, keine Regel geaendert).** `refinement_sensitivity`
+  (`spec/PHASE1_PROTOCOL_v1.md` §5b) liefert neben jedem Entscheidungs-Record: beide Regeln je Block
+  (`k = 1`, `k = 2`) und auf allen Bloecken, zwei geschuetzte Lesarten und die exakte Anhebung
+  (Maximum an den Stuetzstellen, nicht abgetastet). Damit ist A ohne Handrechnung erfuellbar, und B waere
+  eine Textaenderung plus die Wahl einer der beiden Lesarten.
+- **Neuer Befund dabei: B in der obigen Formulierung deckt die Gegenrichtung nicht.** Ein `k = 1`-Punkt
+  ueber einer Sehne des `k = 2`-Blocks hebt die gemeinsame Front genauso an. Nachgestellt (Test
+  `test_the_mirror_case_needs_the_guard_over_every_front`): `k = 1`-Fehler `0.68 / t`, `k = 2`-Punkte bei
+  `1.5 t` mit `0.561 / t'`, GINO bei 4 s mit oberer Schranke 0.153. Gemeinsame Front bei 4 s: 0.17 (der
+  `k = 1`-Punkt), `k = 2`-Front allein: 0.140. Urteil registriert `advantage`; "`k = 1`-Front gegen
+  gemeinsame Front" (B wie oben) ebenfalls `advantage`; erst das Minimum ueber **alle** Fronten
+  (`k = 1`, `k = 2`, gemeinsam) gibt `H0`. Synthetisch, nicht in Pilotdaten beobachtet.
+- **Damit drei Fassungen von B fuer den Owner:** B1 = `"reference_or_all"` (wie oben formuliert),
+  B2 = `"every_front"` (deckt beide Richtungen; Empfehlung, falls B gewaehlt wird), oder A/C. Beide
+  Lesarten behalten, was E1 will: ausserhalb des `k = 1`-Bereichs bleibt der Fall entscheidbar
+  (`extended_domain`). Eine nach dem F3-Befund gewaehlte Regel ist keine konfirmatorische Evidenz fuer
+  sich selbst; sie gehoert datiert in die Vorregistrierung, bevor ungesehene Daten entstehen.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem

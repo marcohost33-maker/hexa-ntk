@@ -717,6 +717,90 @@ record exists yet). `baseline_cost_accuracy_curve` takes `refinements`
 for the defaults the values of every former field are unchanged (test: `k = 1`
 is the unrefined curve bitwise).
 
+**Registered producer (2026-12-03, follow-up of ADR-003 E1):**
+`registered_baseline_curve(config, u0, truth, lattice, timed_samples=None)`
+calls `baseline_cost_accuracy_curve` with every setting the preregistration
+fixes (steps grid, refinements `(1, 2)`, `"linear"` prolongation, plain
+Crank-Nicolson, `rtol = 1e-12`, `TimingProtocol()`, `time.perf_counter`) and
+exposes none of them. The general producer keeps `refinements=(1,)` as its
+default; a default call yields the seven evaluation-lattice points, which the
+decision refuses since E1. No behaviour of an existing function changes.
+
+## 5b. Refinement sensitivity of a decision (amendment 2026-12-03, ADR-003 E1d; DIAGNOSTIC)
+
+**Why.** Between two measured points the baseline is the straight log-log
+line (section 3). A refined point that no measured point dominates, but that
+lies above the chord of the `k = 1` points, joins the front and raises it
+there. More baseline points can then turn `H0` into `advantage` inside the
+range the `k = 1` block already decided (review of PR #116, finding F3;
+reproduced in `results/2026-12-02_e1-chord-lift.log`). ADR-003 E1d asks, as
+long as the owner has not decided otherwise, that every such lift is reported
+with both verdicts (option A). This section is that report. **It changes no
+rule:** the verdict of `decide_preregistered` stays the only registered one.
+
+**What.** `refinement_sensitivity(**raw)` takes the keyword arguments of
+`decide_preregistered`, runs the decision first (every check of section 5a
+applies) and reads the decision's checked points. The result
+(`RefinementSensitivity`, `to_dict()` marked `"grade": "diagnostic"`, bound to
+the decision by `decision_record_sha256`) holds:
+
+1. **Fronts.** Both rules on the Pareto front of each registered block alone
+   (`"k=1"`, `"k=2"`) and on the front of all blocks (`"all"`). The last one
+   must reproduce the decision record, else `DecisionProvenanceError`.
+2. **Guarded readings.** Each rule on the smallest baseline value that is
+   defined among several fronts, so a guarded rule claims exactly when every
+   front on which it is evaluable claims:
+   - `"reference_or_all"`: the `k = 1` front and the front of all blocks. This
+     is option B of E1d as the ADR words it.
+   - `"every_front"`: all three fronts. Same guard, without singling out
+     `k = 1`.
+   `extended_domain` marks a value that exists only because a front other than
+   `k = 1` defines it (what E1 is for: decidable where the evaluation lattice
+   alone is not). `basis` names the front that gave the value; a tie names
+   `k = 1`.
+3. **Chord lift** (`chord_lift`, `ChordLift`): the largest
+   `e_all(t) / e_k1(t)` over the common time range and the largest
+   `t_all(e) / t_k1(e)` over the common error range, with the abscissa of
+   each, and both ratios at GINO's operating point. Both fronts are piecewise
+   linear in log-log coordinates, so the maximum of the ratio is attained at a
+   knot of one of them or at an end of the common range: the function
+   evaluates those and returns the exact maximum, not a sampled one. `lifted`
+   is true when a ratio exceeds `1 + 1e-12` (rounding floor of
+   `exp(interp(log))`, a few ulps; the ratios themselves are reported as
+   computed). `None` when the fronts share no range.
+4. `guards_agree`: false as soon as a guarded reading differs from the
+   registered verdict. Such a decision is reported with all readings. The
+   verdict of one block alone is context, not a criterion: a block that is
+   weaker everywhere grants `advantage` on its own while the front of all
+   blocks ignores it (test: the dominated block).
+
+**Measured (tests, synthetic curves; no T1 data, no trained model).**
+- F3: `k = 1` errors `0.4 / t`, GINO at 3.92 s with upper bound 0.153, refined
+  point (3.92 s, 0.156). Registered verdict `advantage`, `k = 1` alone `H0`,
+  both guarded readings `H0`, error ratio 1.53 at 3.92 s.
+- Mirror case (new): a `k = 1` point above a chord of the `k = 2` block.
+  `k = 1` errors `0.68 / t`, `k = 2` points at `1.5 t` with `0.561 / t'`, GINO
+  at 4 s. The front of all blocks reads 0.17 at 4 s (the `k = 1` point), the
+  `k = 2` front alone 0.140. Registered verdict `advantage`,
+  `"reference_or_all"` also `advantage`, `"every_front"` `H0`; the chord lift
+  over `k = 1` is not raised. Option B as worded in the ADR therefore does not
+  cover this direction; `"every_front"` does.
+- Controls: dominated block (every ratio exactly 1.0), point below the chord
+  (ratio below 1, `basis` = `"all"`), GINO beyond the `k = 1` range (guarded
+  rule evaluable, `extended_domain`), all-zero error table.
+- 400 seeded random curves: guarded value = minimum of the defined values;
+  claim = conjunction over the evaluable fronts; never weaker than the
+  `k = 1` value where that is defined. 60 seeded curves: the reported maximum
+  bounds 4000 log-spaced samples per axis.
+
+**Limits.** The report shows whether a verdict depends on the refined block;
+it does not say which reading is right. Interpolating between a `k = 1` and a
+`k = 2` point describes no configuration that was run. Whether a guard
+becomes the rule (E1d option B, in which form) is an owner decision and a
+preregistration amendment dated before unseen data; a guard chosen after the
+F3 observation is not confirmatory evidence for it. The pilot r2 (`N = 32`)
+shows no lift; `N = 16, 64, 128` are not measured.
+
 ## 6. Break-even (preregistration section 4)
 
 `break_even_queries(training_time_s, data_generation_time_s, gino_latency_s,
