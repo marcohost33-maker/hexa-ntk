@@ -130,3 +130,12 @@ for name in ("triangle_dirichlet", "torus_periodic"):
     for ref in (1, 2):
         lift = pp.chord_lift(t[ref], e[ref], ta, ea, reference=f"k={ref}")
         print(f"  lift of all over k={ref}: error_ratio_max={lift.error_ratio_max} time_ratio_max={lift.time_ratio_max} lifted={lift.lifted}")
+
+===== F. appended 2026-12-03 after the runs at d4cc37b (tree 887dce9) finished; CI on d4cc37b: 5/5 check runs success
+ coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+   -> Ran 1516 tests in 856.628s; OK (skipped=8); exit 0
+      1518 test cases discovered; 2 DETAIL-only classes skip in setUpClass (as in earlier gate logs)
+ coverage report -> TOTAL 7870 345 2930 237 94% (fail_under 87), exit 0
+ python scripts/engine_gate.py -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+ python scripts/mutation_probe.py (worktree at d4cc37b) -> [MUTATION-PROBE] baseline green | 353/353 killed | PASS
+   full output: results/2026-12-03_full-probe-e1d-sensitivity-r2.log
