@@ -103,6 +103,7 @@ import math
 import numbers
 import re
 import subprocess
+import sys
 import time
 from dataclasses import asdict, dataclass
 from fractions import Fraction
@@ -2286,11 +2287,20 @@ class FrontReading:
 
 @dataclass(frozen=True)
 class GuardedRule:
-    """One rule read on the strongest of several fronts: the smallest baseline value that is defined.
+    """One rule read on several fronts at once: the smallest baseline value that is defined.
 
-    ``claim`` therefore holds exactly when every front on which the rule is evaluable grants it.
-    ``extended_domain`` marks a value that exists only because a front other than the reference
-    (``k = 1``) defines it: the case E1 wants (decidable where the evaluation lattice alone is not).
+    Guarded readings (``RefinementSensitivity.guarded``) are tied to the registered rule: the rule
+    is evaluable only where the registered rule (front of all blocks) is, and ``claim`` holds
+    exactly when the registered rule and every other front on which the rule is evaluable grant
+    it. A guarded reading is therefore never weaker than the registered decision. (The first
+    version skipped a non-evaluable front of all blocks and could claim from a dominated block
+    where the registered rule refuses; independent review 2026-12-03, finding 1.)
+    ``extended_domain`` marks a value that exists although the reference front (``k = 1``) has
+    none: the case E1 wants (decidable where the evaluation lattice alone is not).
+
+    Context readings (``RefinementSensitivity.context``) use the same record for one baseline
+    value per block (``values``) under another reading of "between two measured points"; they are
+    evaluated only where the registered rule is, and they may be weaker or stronger than it.
     """
 
     rule: str
@@ -2350,6 +2360,11 @@ class RefinementSensitivity:
 
     Never a decision: ``registered_verdict`` is the verdict of ``decide_preregistered`` and stays
     the only registered one; the report changes no rule (ADR-003 E1d, option A).
+    ``chord_lifts`` holds one lift per registered block (front of all blocks over that block's
+    front); ``chord_lift`` is the one over the reference block ``k = 1``.
+    ``interpolation_robust`` is true when every guarded and every context reading gives the
+    registered verdict: the verdict then does not depend on how the baseline is read between
+    measured points.
     """
 
     test_set: str
@@ -2358,8 +2373,14 @@ class RefinementSensitivity:
     registered_verdict: str
     fronts: Tuple[FrontReading, ...]
     guarded: Tuple[GuardedReading, ...]
-    chord_lift: ChordLift
+    context: Tuple[GuardedReading, ...]
+    chord_lifts: Tuple[ChordLift, ...]
     guards_agree: bool
+    interpolation_robust: bool
+
+    @property
+    def chord_lift(self) -> ChordLift:
+        return self.chord_lifts[0]
 
     def to_dict(self) -> Dict[str, Any]:
         return {"schema": _SENSITIVITY_SCHEMA, "protocol": PROTOCOL_ID, "grade": "diagnostic",
@@ -2368,25 +2389,77 @@ class RefinementSensitivity:
                 "registered_verdict": self.registered_verdict,
                 "fronts": [f.to_dict() for f in self.fronts],
                 "guarded": [g.to_dict() for g in self.guarded],
-                "chord_lift": self.chord_lift.to_dict(), "guards_agree": self.guards_agree}
+                "context": [g.to_dict() for g in self.context],
+                "chord_lifts": [c.to_dict() for c in self.chord_lifts],
+                "guards_agree": self.guards_agree, "interpolation_robust": self.interpolation_robust}
 
 
-def _guarded_rule(index: int, readings: Sequence[FrontReading], reference: str) -> GuardedRule:
+def _guarded_rule(index: int, readings: Sequence[FrontReading], reference: str,
+                  registered: FrontReading) -> GuardedRule:
     rule = readings[0].rules[index].rule
     values = tuple((f.name, f.rules[index].baseline_value if f.rules[index].evaluable else None) for f in readings)
-    defined = [(v, name) for name, v in values if v is not None]
-    if not defined:
+    if not registered.rules[index].evaluable:
+        # The front of all blocks refuses (no extrapolation, or the baseline floor): so does the guard.
+        # A block that is evaluable there is dominated at that operating point and proves nothing.
         return GuardedRule(rule, False, False, None, None, False, values)
+    defined = [(v, name) for name, v in values if v is not None]
     # min() keeps the first of equal values: the reference front names the basis when it ties.
     value, basis = min(defined, key=lambda pair: pair[0])
-    claims = [f.rules[index].claim for f in readings if f.rules[index].evaluable]
+    claims = [f.rules[index].claim for f in (*readings, registered) if f.rules[index].evaluable]
     return GuardedRule(rule, True, all(claims), value, basis, dict(values)[reference] is None, values)
 
 
-def _guarded_reading(name: str, readings: Sequence[FrontReading], reference: str) -> GuardedReading:
-    rules = tuple(_guarded_rule(i, readings, reference) for i in range(2))
+def _guarded_reading(name: str, readings: Sequence[FrontReading], reference: str,
+                     registered: FrontReading) -> GuardedReading:
+    rules = tuple(_guarded_rule(i, readings, reference, registered) for i in range(2))
     verdict = "advantage" if any(r.claim for r in rules) else "H0"
     return GuardedReading(name, tuple(f.name for f in readings), verdict, rules)
+
+
+def _context_reading(
+    name: str, values: Sequence[Tuple[Tuple[str, Optional[float]], ...]], registered: FrontReading,
+) -> GuardedReading:
+    """Both rules on the smallest of ``values[rule]``, only where the registered rule is evaluable."""
+    rules = []
+    for index, per_front in enumerate(values):
+        base = registered.rules[index]
+        defined = [(v, front) for front, v in per_front if v is not None]
+        if not base.evaluable or not defined:
+            rules.append(GuardedRule(base.rule, False, False, None, None, False, tuple(per_front)))
+            continue
+        value, basis = min(defined, key=lambda pair: pair[0])
+        gino = base.gino_upper_rel_l2 if index == 0 else base.gino_latency_s
+        rules.append(GuardedRule(base.rule, True, gino < value, value, basis, False, tuple(per_front)))
+    verdict = "advantage" if any(r.claim for r in rules) else "H0"
+    return GuardedReading(name, tuple(front for front, _ in values[0]), verdict, tuple(rules))
+
+
+def _block_envelope_values(times: Any, errors: Any, upper: float, latency: float) -> Tuple[
+        Optional[float], Optional[float]]:
+    """One block's baseline value per rule: log-log interpolation inside the block, held beyond it.
+
+    A step count between two measured ones is a configuration of the same solver on the same
+    lattice, so the chord inside one block is a reading of a realizable run; a chord between
+    points of two blocks is not. Beyond the block's slowest front point its floor stays reached
+    (the run just ends earlier), above its coarsest error its fastest point already suffices.
+    """
+    _, ft, fe = _frontier_arrays(times, errors)
+    e_base = None if latency < ft[0] else error_at_time(ft, fe, min(latency, float(ft[-1])))
+    if upper < fe[-1]:
+        t_base = None
+    elif upper >= fe[0]:
+        t_base = float(ft[0])
+    else:
+        t_base = time_at_error(ft, fe, upper)
+    return e_base, t_base
+
+
+def _attained_values(times: Sequence[float], errors: Sequence[float], upper: float, latency: float) -> Tuple[
+        Optional[float], Optional[float]]:
+    """The baseline value per rule from measured points alone (attainment surface, no interpolation)."""
+    in_time = [e for t, e in zip(times, errors) if t <= latency]
+    in_error = [t for t, e in zip(times, errors) if e <= upper]
+    return (min(in_time) if in_time else None), (min(in_error) if in_error else None)
 
 
 def _max_ratio(
@@ -2400,13 +2473,15 @@ def _max_ratio(
     for x in sorted({low, high, *(k for k in knots if low <= k <= high)}):
         a, b = read_all(x), read_reference(x)
         assert a is not None and b is not None  # x lies inside both fronts by construction
-        if best[0] is None or a / b > best[0]:
-            best = (a / b, x)
+        ratio = _ratio(a, b)
+        if best[0] is None or ratio > best[0]:
+            best = (ratio, x)
     return best
 
 
 def _ratio(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    return None if a is None or b is None else a / b
+    """``a / b``, capped at the largest float: the record stays strict JSON for extreme curves."""
+    return None if a is None or b is None else min(a / b, sys.float_info.max)
 
 
 def chord_lift(
@@ -2445,16 +2520,26 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
     ``advantage`` inside the range the ``k = 1`` block already decided.
 
     The report holds (1) both rules on the front of every registered block alone and on the front
-    of all blocks (the latter is the registered decision, checked to be identical); (2) two guarded
-    readings, each rule on the smallest defined baseline value: ``"reference_or_all"`` over the
-    ``k = 1`` front and the front of all blocks (option B of E1d as worded in the ADR) and
-    ``"every_front"`` over all of them (the same guard without singling out ``k = 1``: a ``k = 1``
-    point above a chord of the ``k = 2`` block is the mirror case); (3) the exact chord lift of the
-    front of all blocks over the ``k = 1`` front. ``guards_agree`` is false as soon as a guarded
-    reading differs from the registered verdict; such a decision must be reported with all
-    readings (option A). A guarded reading never claims where one of its fronts does not. The
-    verdict of one block alone is context, not a criterion: a block that is weaker everywhere
-    grants ``advantage`` on its own while the front of all blocks ignores it.
+    of all blocks (the latter is the registered decision; an internal tripwire checks it is
+    identical); (2) two guarded readings, each rule on the smallest defined baseline value and
+    only where the registered rule is evaluable: ``"reference_or_all"`` over the ``k = 1`` front
+    and the front of all blocks (option B of E1d as worded in the ADR) and ``"every_front"`` over
+    all of them (the same guard without singling out ``k = 1``: a ``k = 1`` point above a chord of
+    the ``k = 2`` block is the mirror case). A guarded reading claims only where the registered
+    rule claims, so it can remove an ``advantage`` and never add one; (3) two context readings of
+    "between two measured points", again only where the registered rule is evaluable:
+    ``"block_envelope"`` interpolates inside each block only (a step count between two measured
+    ones is a realizable run, a chord between two lattices is not) and ``"attained_points"`` uses
+    measured points alone (the attainment surface). Per rule the values are ordered
+    ``every_front <= block_envelope <= attained_points`` and ``every_front <= registered <=
+    attained_points``; ``block_envelope`` can lie on either side of the registered value (above:
+    the registered front holds a chord between two blocks that no measured or in-block
+    configuration reaches; below: the chord lift of F3 or its mirror); (4) the exact chord lift of
+    the front of all blocks over each block's front. ``guards_agree`` is false as soon as a
+    guarded reading differs from the registered verdict, ``interpolation_robust`` as soon as any
+    guarded or context reading does; such a decision must be reported with all readings (option
+    A). The verdict of one block alone is context, not a criterion: a block that is weaker
+    everywhere grants ``advantage`` on its own while the front of all blocks ignores it.
     """
     decision = decide_preregistered(**raw)
     points = decision.provenance["baseline_points"]
@@ -2475,16 +2560,23 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
         raise DecisionProvenanceError(
             "the front of all registered blocks does not reproduce the decision record (internal inconsistency)")
     fronts = tuple(f for f, _, _ in per_block) + (union,)
-    reference, reference_times, reference_errors = per_block[0]
-    guarded = (_guarded_reading("reference_or_all", (reference, union), reference.name),
-               _guarded_reading("every_front", fronts, reference.name))
-    lift = chord_lift(reference_times, reference_errors, all_times, all_errors, reference=reference.name,
-                      gino_latency_s=latency, gino_upper_rel_l2=upper)
+    reference = per_block[0][0]
+    guarded = (_guarded_reading("reference_or_all", (reference, union), reference.name, union),
+               _guarded_reading("every_front", fronts, reference.name, union))
+    envelope = [_block_envelope_values(t, e, upper, latency) for _, t, e in per_block]
+    attained = _attained_values(all_times, all_errors, upper, latency)
+    context = (
+        _context_reading("block_envelope", [tuple((f.name, v[i]) for (f, _, _), v in zip(per_block, envelope))
+                                            for i in range(2)], union),
+        _context_reading("attained_points", [(("points", attained[i]),) for i in range(2)], union))
+    lifts = tuple(chord_lift(t, e, all_times, all_errors, reference=f.name, gino_latency_s=latency,
+                             gino_upper_rel_l2=upper) for f, t, e in per_block)
     agree = all(g.verdict == decision.verdict for g in guarded)
+    robust = agree and all(c.verdict == decision.verdict for c in context)
     return RefinementSensitivity(
         test_set=decision.test_set, n=n, decision_record_sha256=decision.record_sha256,
-        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, chord_lift=lift,
-        guards_agree=agree)
+        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context,
+        chord_lifts=lifts, guards_agree=agree, interpolation_robust=robust)
 
 
 # ------------------------------------------------------------------

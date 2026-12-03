@@ -745,31 +745,59 @@ applies) and reads the decision's checked points. The result
 the decision by `decision_record_sha256`) holds:
 
 1. **Fronts.** Both rules on the Pareto front of each registered block alone
-   (`"k=1"`, `"k=2"`) and on the front of all blocks (`"all"`). The last one
-   must reproduce the decision record, else `DecisionProvenanceError`.
-2. **Guarded readings.** Each rule on the smallest baseline value that is
-   defined among several fronts, so a guarded rule claims exactly when every
-   front on which it is evaluable claims:
+   (`"k=1"`, `"k=2"`) and on the front of all blocks (`"all"`). The last one is
+   the registered decision. An internal tripwire compares it with the decision
+   record (`DecisionProvenanceError`); no input reaches that refusal, it guards
+   against a later change of one of the two code paths.
+2. **Guarded readings** (strictest). Each rule on the smallest baseline value
+   that is defined among several fronts, **and only where the registered rule
+   is evaluable**. A guarded rule claims exactly when the registered rule and
+   every other front on which the rule is evaluable claim. A guarded reading
+   can therefore remove an `advantage`, never add one.
    - `"reference_or_all"`: the `k = 1` front and the front of all blocks. This
-     is option B of E1d as the ADR words it.
+     is option B of E1d as the ADR words it (B1).
    - `"every_front"`: all three fronts. Same guard, without singling out
-     `k = 1`.
-   `extended_domain` marks a value that exists only because a front other than
-   `k = 1` defines it (what E1 is for: decidable where the evaluation lattice
-   alone is not). `basis` names the front that gave the value; a tie names
-   `k = 1`.
-3. **Chord lift** (`chord_lift`, `ChordLift`): the largest
-   `e_all(t) / e_k1(t)` over the common time range and the largest
-   `t_all(e) / t_k1(e)` over the common error range, with the abscissa of
-   each, and both ratios at GINO's operating point. Both fronts are piecewise
-   linear in log-log coordinates, so the maximum of the ratio is attained at a
-   knot of one of them or at an end of the common range: the function
-   evaluates those and returns the exact maximum, not a sampled one. `lifted`
-   is true when a ratio exceeds `1 + 1e-12` (rounding floor of
-   `exp(interp(log))`, a few ulps; the ratios themselves are reported as
-   computed). `None` when the fronts share no range.
-4. `guards_agree`: false as soon as a guarded reading differs from the
-   registered verdict. Such a decision is reported with all readings. The
+     `k = 1` (B2).
+   `extended_domain` marks a value that exists although the `k = 1` front has
+   none (what E1 is for: decidable where the evaluation lattice alone is not).
+   `basis` names the front that gave the value; a tie names `k = 1`.
+   *Correction 2026-12-03 (independent review, finding 1):* the first version
+   evaluated a guard wherever any of its fronts was evaluable. The front of all
+   blocks is not evaluable exactly where the baseline is strong (latency behind
+   the end of the front; bound above the error of the fastest point), so a
+   dominated block alone made the guard claim what the registered rule refuses.
+   Measured on the first version: 14 of 1600 guarded rules in the seeded sample.
+3. **Context readings** (another reading of "between two measured points";
+   only where the registered rule is evaluable; they may be weaker or stronger
+   than the registered value).
+   - `"block_envelope"`: log-log interpolation inside one block only, the
+     smallest value over the blocks. A step count between two measured ones is
+     a configuration of the same solver on the same lattice; a chord between a
+     `k = 1` and a `k = 2` point is no configuration. Behind a block's slowest
+     front point its floor stays reached; above its coarsest error its fastest
+     point suffices.
+   - `"attained_points"`: measured points alone, no interpolation (the
+     attainment surface of Fonseca and Fleming 1996: the best measured point
+     that is no slower, or no worse, than GINO).
+   Per rule: `every_front <= block_envelope <= attained_points` and
+   `every_front <= registered <= attained_points`. `block_envelope` lies on
+   either side of the registered value: below it where a block lifts the front
+   (F3 and its mirror), above it where the front of all blocks is a chord
+   between two blocks.
+4. **Chord lifts** (`chord_lifts`, one `ChordLift` per registered block;
+   `chord_lift` is the one over `k = 1`): the largest `e_all(t) / e_k(t)` over
+   the common time range and the largest `t_all(e) / t_k(e)` over the common
+   error range, with the abscissa of each, and both ratios at GINO's operating
+   point. Both fronts are piecewise linear in log-log coordinates, so the
+   maximum of the ratio is attained at a knot of one of them or at an end of
+   the common range: the function evaluates those and returns the exact
+   maximum, not a sampled one. `lifted` is true when a ratio exceeds
+   `1 + 1e-12` (rounding floor of `exp(interp(log))`, a few ulps; the ratios
+   themselves are reported as computed, capped at the largest float so the
+   record stays strict JSON). `None` when the fronts share no range.
+5. `guards_agree`: false as soon as a guarded reading differs from the
+   registered verdict. `interpolation_robust`: false as soon as any guarded or
+   context reading does. Such a decision is reported with all readings. The
    verdict of one block alone is context, not a criterion: a block that is
    weaker everywhere grants `advantage` on its own while the front of all
    blocks ignores it (test: the dominated block).
@@ -778,28 +806,46 @@ the decision by `decision_record_sha256`) holds:
 - F3: `k = 1` errors `0.4 / t`, GINO at 3.92 s with upper bound 0.153, refined
   point (3.92 s, 0.156). Registered verdict `advantage`, `k = 1` alone `H0`,
   both guarded readings `H0`, error ratio 1.53 at 3.92 s.
-- Mirror case (new): a `k = 1` point above a chord of the `k = 2` block.
-  `k = 1` errors `0.68 / t`, `k = 2` points at `1.5 t` with `0.561 / t'`, GINO
-  at 4 s. The front of all blocks reads 0.17 at 4 s (the `k = 1` point), the
-  `k = 2` front alone 0.140. Registered verdict `advantage`,
-  `"reference_or_all"` also `advantage`, `"every_front"` `H0`; the chord lift
-  over `k = 1` is not raised. Option B as worded in the ADR therefore does not
-  cover this direction; `"every_front"` does.
+- Mirror case: a `k = 1` point above a chord of the `k = 2` block. `k = 1`
+  errors `0.68 / t`, `k = 2` points at `1.5 t` with `0.561 / t'`, GINO at 4 s.
+  The front of all blocks reads 0.17 at 4 s (the `k = 1` point), the `k = 2`
+  front alone 0.140. Registered verdict `advantage`, `"reference_or_all"` also
+  `advantage`, `"every_front"` and `"block_envelope"` `H0`; the lift over
+  `k = 1` is not raised, the lift over `k = 2` is (1.21). Option B as worded
+  in the ADR does not cover this direction; `"every_front"` does.
+- Guard where the registered rule is not evaluable (the two counterexamples of
+  the review): both guarded readings refuse, the dominated block's value stays
+  visible in `values`.
+- Chord between two blocks: `k = 1` saturates at (4 s, 0.1), `k = 2` is
+  dominated up to 5 s and reaches 0.02 at 17 s. At 12 s the registered value
+  is 0.029 (on the chord), the block envelope 0.043, the best measured point
+  0.1. A GINO with bound 0.038 is `H0` under the registered rule and under
+  both guards, `advantage` under both context readings;
+  `interpolation_robust` is false.
 - Controls: dominated block (every ratio exactly 1.0), point below the chord
   (ratio below 1, `basis` = `"all"`), GINO beyond the `k = 1` range (guarded
-  rule evaluable, `extended_domain`), all-zero error table.
-- 400 seeded random curves: guarded value = minimum of the defined values;
-  claim = conjunction over the evaluable fronts; never weaker than the
-  `k = 1` value where that is defined. 60 seeded curves: the reported maximum
-  bounds 4000 log-spaced samples per axis.
+  rule evaluable, `extended_domain`), all-zero error table, overflowing ratio.
+- 400 seeded curves each: a guard never adds a claim and is never weaker than
+  the registered value (directions counted separately); the ordering of item 3
+  holds and `block_envelope` occurs on both sides. 60 seeded curves: the
+  reported maximum bounds 4000 log-spaced samples per axis.
+- Pilot r2 (`N = 32`, committed points, baseline only): no lift over either
+  block. The front of all blocks is `k = 1, k = 1, k = 1, k = 1, k = 2, k = 2,
+  k = 2`; the one chord between the blocks spans 43.9 % (triangle) and 47.6 %
+  (torus) of the front's log-time range, and the registered value there is up
+  to 1.36 (triangle) and 1.06 (torus) times stricter than the block envelope
+  (`results/2026-12-03_e1d-sensitivity-r2_local-gate.log`).
 
-**Limits.** The report shows whether a verdict depends on the refined block;
-it does not say which reading is right. Interpolating between a `k = 1` and a
-`k = 2` point describes no configuration that was run. Whether a guard
-becomes the rule (E1d option B, in which form) is an owner decision and a
-preregistration amendment dated before unseen data; a guard chosen after the
-F3 observation is not confirmatory evidence for it. The pilot r2 (`N = 32`)
-shows no lift; `N = 16, 64, 128` are not measured.
+**Limits.** The report shows whether a verdict depends on the reading between
+measured points; it does not say which reading is right. The registered rule
+stays the log-log front of all 14 points. The context readings can favour
+GINO (the chord between two blocks is the stricter baseline), so they are
+never a reason to upgrade a registered `H0`; they say that this `H0` rests on
+a baseline value no measured or in-block configuration reaches. Whether a
+guard or another reading becomes the rule (E1d) is an owner decision and a
+preregistration amendment dated before unseen data; a reading chosen after
+these observations is not confirmatory evidence for it. Pilot numbers are
+from `N = 32` only; `N = 16, 64, 128` are not measured.
 
 ## 6. Break-even (preregistration section 4)
 

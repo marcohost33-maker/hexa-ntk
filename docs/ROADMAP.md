@@ -22,6 +22,23 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d, Nachbesserung nach unabhaengiger Gegenpruefung (2026-12-03, gleiche Umgebung wie der
+  Eintrag darunter; PR #117).** Eine getrennte, nicht am eigenen Ergebnis verankerte Pruefung des Diffs
+  6cca400..8daa84d fand einen echten Fehler der ersten Fassung: die geschuetzten Lesarten (B1/B2) werteten
+  eine Regel ueberall aus, wo irgendeine ihrer Fronten auswertbar war, und vergaben so `advantage`, wo die
+  registrierte Regel `H0` sagt (14 von 1600 geschuetzten Regeln der geseedeten Stichprobe; der alte
+  Eigenschaftstest zaehlte beide Richtungen in einer Zahl und blieb gruen). Die registrierte Entscheidung
+  war nie betroffen (Diagnose, keine Regel). Behoben: Lesarten an die registrierte Regel gebunden, sie
+  streichen nur noch Ansprueche; Eigenschaftstest auf dem Ergebnis statt auf der Formel, Richtungen getrennt.
+  Dazu aus der eigenen Nachpruefung: (1) Sehnen-Hub je Block statt nur ueber `k = 1` (der Spiegelfall war
+  im Hub unsichtbar); (2) **zweiter Befund:** die gemeinsame Front enthaelt Sehnen zwischen zwei Gittern,
+  die keine Konfiguration beschreiben -- im Pilot r2 43.9 % / 47.6 % des log-Zeitbereichs, registrierter
+  Wert bis 1.36x / 1.06x strenger als die Block-Huellkurve (konservativ, gegen GINO); dafuer die
+  Kontext-Lesarten `block_envelope` und `attained_points` und das Feld `interpolation_robust`;
+  (3) Verhaeltnisse auf den groessten Float gedeckelt (Record bleibt striktes JSON).
+  Evidenz: `results/2026-12-03_e1d-sensitivity-r2_local-gate.log` (1518 Testfaelle entdeckt, +5;
+  Mutanten-Katalog 353, die 18 der E1d-Linie im Einzellauf 18/18 KILLED). Owner-Frage E1d jetzt mit
+  B1 / B2 / B3 (`block_envelope`) neben A und C, ADR-003 E1d.
 - [x] **ADR-003 E1d: Sensitivitaets-Diagnose der Verfeinerungsbloecke + registrierter Kurvenerzeuger
   (2026-12-03, Linux-Container, Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 von PyPI auf CPU,
   neuraloperator 2.0.0; gestapelt auf #116 6cca400).** Ausgangspunkt: Review-Befund F3 zu #116 (ein nicht
@@ -37,7 +54,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   k = 1-Punkt ueber einer k = 2-Sehne kippt genauso; Option B im Wortlaut "k = 1-Front gegen Front aller
   Punkte" (B1) deckt das nicht, das Minimum ueber jede Front (B2) deckt beide Richtungen (Test
   `test_the_mirror_case_needs_the_guard_over_every_front`). Pilot r2 (N = 32, Dreieck/Torus, `linear`): Hub = 1.0 exakt in beiden Richtungen.
-  Evidenz: 1513 Toolkit-Tests OK (+16), Coverage ueber `fail_under`, ruff/compileall/verify_sources gruen,
+  Evidenz: 1513 Testfaelle entdeckt (+16), 1511 gelaufen und OK (2 DETAIL-only-Klassen ueberspringen), Coverage 94 %, ruff/compileall/verify_sources gruen,
   10 neue Mutanten je durch ihren benannten Test KILLED, volle Probe 345/345;
   `results/2026-12-03_e1d-sensitivity_local-gate.log`, `results/2026-12-03_full-probe-e1d-sensitivity.log`.
   Grenzen: nur synthetische Tabellen und die committeten Pilotpunkte, kein GINO-Lauf, keine Aussage ueber
