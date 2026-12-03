@@ -37,8 +37,16 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Kontext-Lesarten `block_envelope` und `attained_points` und das Feld `interpolation_robust`;
   (3) Verhaeltnisse auf den groessten Float gedeckelt (Record bleibt striktes JSON).
   Evidenz: `results/2026-12-03_e1d-sensitivity-r2_local-gate.log` (1518 Testfaelle entdeckt, +5;
-  Mutanten-Katalog 353, die 18 der E1d-Linie im Einzellauf 18/18 KILLED). Owner-Frage E1d jetzt mit
+  Mutanten-Katalog 353, die 18 der E1d-Linie im Einzellauf 18/18 KILLED; volle Laeufe an d4cc37b:
+  1516 gelaufen OK, Coverage 94 %, Probe 353/353). Owner-Frage E1d jetzt mit
   B1 / B2 / B3 (`block_envelope`) neben A und C, ADR-003 E1d.
+  **Zweite Gegenpruefung (gleicher Tag):** kein P1, Korrektur haelt (rund 150 000 Betriebspunkte, kein
+  hinzugefuegter Anspruch), alle dokumentierten Zahlen reproduziert. Nachgezogen: Test fuer exakte
+  Gleichstaende (5 vorher ueberlebende Mutanten jetzt im Katalog, 358), Ordnung der Lesarten "bis auf
+  Rundung" formuliert, "innerhalb eines Blocks realisierbar" als Annahme gekennzeichnet. **Offen (Owner,
+  aelter als dieser PR):** die registrierte Interpolation kann um 1 ulp ueber eine Stuetzstelle runden
+  und so an einem exakt getroffenen Messpunkt einen Anspruch aus Rundung vergeben; Abhilfe (Klemmen)
+  aendert die registrierte Rechenvorschrift, ADR-003 E1d.
 - [x] **ADR-003 E1d: Sensitivitaets-Diagnose der Verfeinerungsbloecke + registrierter Kurvenerzeuger
   (2026-12-03, Linux-Container, Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 von PyPI auf CPU,
   neuraloperator 2.0.0; gestapelt auf #116 6cca400).** Ausgangspunkt: Review-Befund F3 zu #116 (ein nicht
@@ -52,7 +60,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   ist der in #116 benannte Folgeschritt: ein Aufruf mit allen registrierten Kurven-Einstellungen, damit der
   Phase-1-Lauf sie nicht von Hand zusammensetzt. **Neuer Befund:** der Effekt ist symmetrisch -- ein
   k = 1-Punkt ueber einer k = 2-Sehne kippt genauso; Option B im Wortlaut "k = 1-Front gegen Front aller
-  Punkte" (B1) deckt das nicht, das Minimum ueber jede Front (B2) deckt beide Richtungen (Test
+  Punkte" (B1) deckt das nicht, das Minimum ueber jede Front (B2) deckt beide Richtungen -- in der
+  ersten Fassung nicht uneingeschraenkt, siehe Korrektur im Eintrag darueber -- (Test
   `test_the_mirror_case_needs_the_guard_over_every_front`). Pilot r2 (N = 32, Dreieck/Torus, `linear`): Hub = 1.0 exakt in beiden Richtungen.
   Evidenz: 1513 Testfaelle entdeckt (+16), 1511 gelaufen und OK (2 DETAIL-only-Klassen ueberspringen), Coverage 94 %, ruff/compileall/verify_sources gruen,
   10 neue Mutanten je durch ihren benannten Test KILLED, volle Probe 345/345;

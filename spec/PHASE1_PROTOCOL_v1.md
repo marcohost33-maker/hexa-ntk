@@ -768,19 +768,30 @@ the decision by `decision_record_sha256`) holds:
    dominated block alone made the guard claim what the registered rule refuses.
    Measured on the first version: 14 of 1600 guarded rules in the seeded sample.
 3. **Context readings** (another reading of "between two measured points";
-   only where the registered rule is evaluable; they may be weaker or stronger
-   than the registered value).
+   only where the registered rule is evaluable; `attained_points` is never
+   stricter than the registered value, `block_envelope` lies on either side).
    - `"block_envelope"`: log-log interpolation inside one block only, the
-     smallest value over the blocks. A step count between two measured ones is
-     a configuration of the same solver on the same lattice; a chord between a
-     `k = 1` and a `k = 2` point is no configuration. Behind a block's slowest
+     smallest value over the blocks. The in-block chord joins two runs of the
+     same solver on the same lattice; where an integer step count lies between
+     them it is a candidate for a run, **not a measured one** (the registered
+     grid 1, 2, 4, ... has none between 1 and 2; the pilot errors are not
+     log-linear in the step count, and F3 is itself a point 1.53 times above a
+     chord). A chord between a `k = 1` and a `k = 2` point has no such
+     candidate. Behind a block's slowest
      front point its floor stays reached; above its coarsest error its fastest
      point suffices.
    - `"attained_points"`: measured points alone, no interpolation (the
      attainment surface of Fonseca and Fleming 1996: the best measured point
-     that is no slower, or no worse, than GINO).
+     that is no slower, or no worse, than GINO). The only reading without an
+     assumption about unmeasured runs.
    Per rule: `every_front <= block_envelope <= attained_points` and
-   `every_front <= registered <= attained_points`. `block_envelope` lies on
+   `every_front <= registered <= attained_points`, **up to the rounding of
+   `exp(interp(log))`**: an interpolated value can land 1-2 ulp beyond an
+   adjacent knot, measured points and held floors are exact (review round 2,
+   F1; largest relative excess found 4.4e-16). At a GINO operating point that
+   coincides with a measured point to the last bit the readings, and the
+   registered rule itself, can therefore differ by one ulp; ADR-003 E1d lists
+   the registered-rule side as an owner note. `block_envelope` lies on
    either side of the registered value: below it where a block lifts the front
    (F3 and its mirror), above it where the front of all blocks is a chord
    between two blocks.
@@ -834,6 +845,7 @@ the decision by `decision_record_sha256`) holds:
   k = 2`; the one chord between the blocks spans 43.9 % (triangle) and 47.6 %
   (torus) of the front's log-time range, and the registered value there is up
   to 1.36 (triangle) and 1.06 (torus) times stricter than the block envelope
+  (largest of 2000 log-spaced abscissae on the chord, not an exact maximum)
   (`results/2026-12-03_e1d-sensitivity-r2_local-gate.log`).
 
 **Limits.** The report shows whether a verdict depends on the reading between
@@ -841,7 +853,10 @@ measured points; it does not say which reading is right. The registered rule
 stays the log-log front of all 14 points. The context readings can favour
 GINO (the chord between two blocks is the stricter baseline), so they are
 never a reason to upgrade a registered `H0`; they say that this `H0` rests on
-a baseline value no measured or in-block configuration reaches. Whether a
+a baseline value no measured point reaches and no in-block chord predicts
+(an unmeasured step count could still reach it). Exact ties (GINO equal to a
+measured time or error) are pinned by a test: every reading keeps the strict
+inequality of the rule. Whether a
 guard or another reading becomes the rule (E1d) is an owner decision and a
 preregistration amendment dated before unseen data; a reading chosen after
 these observations is not confirmatory evidence for it. Pilot numbers are

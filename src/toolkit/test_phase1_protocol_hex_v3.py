@@ -2427,6 +2427,27 @@ class TestRefinementSensitivity(unittest.TestCase):
         self.assertEqual((report.guards_agree, report.interpolation_robust), (True, False))
         self.assertEqual([lift.lifted for lift in report.chord_lifts], [False, False])
 
+    def test_exact_ties_keep_the_strict_inequality_of_the_rule(self):
+        # Review round 2, F2: the samplers draw continuous operating points and never hit a measured
+        # point. A GINO exactly as fast (or exactly as accurate) as a measured point has no advantage:
+        # the point counts for the baseline ("no slower", "no worse"), and equality is no claim.
+        times, errors = [1.0, 2.0, 4.0], [0.4, 0.2, 0.1]
+        self.assertEqual(pp._attained_values(times, errors, 0.2, 2.0), (0.2, 2.0))
+        # At a block's fastest point and at its floor the block has a value: the measured one.
+        self.assertEqual(pp._block_envelope_values(times, errors, 0.1, 1.0), (0.4, 4.0))
+        self.assertEqual(pp._block_envelope_values(times, errors, 0.4, 4.0), (0.1, 1.0))
+        registered = _front_reading("all", (1, 2), 0.2, 2.0, times, errors)
+        self.assertEqual([(r.evaluable, r.claim, r.baseline_value) for r in registered.rules],
+                         [(True, False, 0.2), (True, False, 2.0)])
+        tie = pp._context_reading("attained_points", [(("points", 0.2),), (("points", 2.0),)], registered)
+        self.assertEqual([(r.evaluable, r.claim, r.baseline_value) for r in tie.rules],
+                         [(True, False, 0.2), (True, False, 2.0)])
+        self.assertEqual(tie.verdict, "H0")
+        # One ulp inside, the same reading claims.
+        inside = _front_reading("all", (1, 2), math.nextafter(0.2, 0.0), math.nextafter(2.0, 0.0), times, errors)
+        won = pp._context_reading("attained_points", [(("points", 0.2),), (("points", 2.0),)], inside)
+        self.assertEqual(([r.claim for r in won.rules], won.verdict), ([True, True], "advantage"))
+
     def test_extreme_ratios_stay_strict_json(self):
         # Independent review 2026-12-03, finding 3: a ratio that overflows was written as inf.
         lift = pp.chord_lift([1.0, 2.0], [1e300, 1e-320], [1.0, 2.0, 1.5], [1e300, 1e-320, 9e299],

@@ -2438,10 +2438,12 @@ def _block_envelope_values(times: Any, errors: Any, upper: float, latency: float
         Optional[float], Optional[float]]:
     """One block's baseline value per rule: log-log interpolation inside the block, held beyond it.
 
-    A step count between two measured ones is a configuration of the same solver on the same
-    lattice, so the chord inside one block is a reading of a realizable run; a chord between
-    points of two blocks is not. Beyond the block's slowest front point its floor stays reached
-    (the run just ends earlier), above its coarsest error its fastest point already suffices.
+    The chord inside one block joins two runs of the same solver on the same lattice; where an
+    integer step count lies between them it is a candidate for a run, not a measured one (the
+    registered grid 1, 2, 4, ... has none between 1 and 2, and the pilot errors are not log-linear
+    in the step count). A chord between points of two blocks has no such candidate. Beyond the
+    block's slowest front point its floor stays reached (the run just ends earlier), above its
+    coarsest error its fastest point already suffices. Only ``attained_points`` assumes nothing.
     """
     _, ft, fe = _frontier_arrays(times, errors)
     e_base = None if latency < ft[0] else error_at_time(ft, fe, min(latency, float(ft[-1])))
@@ -2528,13 +2530,15 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
     the ``k = 2`` block is the mirror case). A guarded reading claims only where the registered
     rule claims, so it can remove an ``advantage`` and never add one; (3) two context readings of
     "between two measured points", again only where the registered rule is evaluable:
-    ``"block_envelope"`` interpolates inside each block only (a step count between two measured
-    ones is a realizable run, a chord between two lattices is not) and ``"attained_points"`` uses
-    measured points alone (the attainment surface). Per rule the values are ordered
-    ``every_front <= block_envelope <= attained_points`` and ``every_front <= registered <=
-    attained_points``; ``block_envelope`` can lie on either side of the registered value (above:
-    the registered front holds a chord between two blocks that no measured or in-block
-    configuration reaches; below: the chord lift of F3 or its mirror); (4) the exact chord lift of
+    ``"block_envelope"`` interpolates inside each block only (a chord between two lattices has no
+    step count that could realize it; an in-block chord is an assumption too, see
+    ``_block_envelope_values``) and ``"attained_points"`` uses measured points alone (the
+    attainment surface). Per rule the values are ordered ``every_front <= block_envelope <=
+    attained_points`` and ``every_front <= registered <= attained_points``, up to the rounding of
+    ``exp(interp(log))`` (1-2 ulp at a knot; measured points and held floors are exact);
+    ``block_envelope`` can lie on either side of the registered value (above: the registered
+    front holds a chord between two blocks; below: the chord lift of F3 or its mirror); (4) the
+    exact chord lift of
     the front of all blocks over each block's front. ``guards_agree`` is false as soon as a
     guarded reading differs from the registered verdict, ``interpolation_robust`` as soon as any
     guarded or context reading does; such a decision must be reported with all readings (option

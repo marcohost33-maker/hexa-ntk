@@ -203,9 +203,26 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   Risiko fuer einen falschen `advantage`, aber ein `H0` in diesem Band stuetzt sich auf einen Wert, den
   keine Konfiguration erreicht. Der Bericht fuehrt dafuer zwei Kontext-Lesarten: `"block_envelope"`
   (Interpolation nur innerhalb eines Blocks, Boden gehalten) und `"attained_points"` (nur gemessene
-  Punkte; Attainment-Flaeche nach Fonseca/Fleming 1996, die das Verbinden nicht dominierter Punkte durch
-  eine Kurve ausdruecklich nicht als erreicht werten). Je Regel gilt
-  `every_front <= block_envelope <= attained_points` und `every_front <= registriert <= attained_points`.
+  Punkte; Attainment-Flaeche nach Fonseca/Fleming 1996 -- nach der Sekundaerdarstellung in MDPI
+  Algorithms 16(6):283 halten sie das Verbinden nicht dominierter Punkte durch eine Kurve fuer nicht
+  korrekt; Primaerquelle hier nicht gegengelesen). Je Regel gilt
+  `every_front <= block_envelope <= attained_points` und `every_front <= registriert <= attained_points`,
+  bis auf die Rundung von `exp(interp(log))` (1-2 ulp an einer Stuetzstelle).
+- **Einordnung nach der zweiten Gegenpruefung (2026-12-03, kein P1; Korrektur haelt).** (1) "Innerhalb
+  eines Blocks realisierbar" ist eine Annahme, keine Messung: zwischen den Schrittzahlen 1 und 2 gibt es
+  keine ganze Zahl, die Pilot-Fehler sind nicht log-linear in der Schrittzahl (Dreieck `k = 1`: 8 Schritte
+  0.003471, 16 Schritte 0.004908), und F3 selbst ist ein Punkt 1.53-fach ueber einer Sehne. Nur
+  `attained_points` kommt ohne Annahme aus. Die Zahlen 1.36 / 1.06 sind das Maximum ueber 2000 abgetastete
+  Stellen, kein exaktes. (2) **Owner-Notiz zur registrierten Regel (aelter als dieser PR):**
+  `error_at_time` / `time_at_error` runden `exp(interp(log))`; der Wert kann 1 ulp jenseits der
+  benachbarten Stuetzstelle landen. Nachgestellt: ein Baseline-Punkt exakt bei GINOs Latenz mit Fehler
+  1 ulp unter GINOs Schranke -- registriert `advantage` (Baseline-Zeit 1 ulp ueber der Latenz), obwohl
+  ein gemessener Punkt gleich schnell und genauer ist. Praktisch ein Ereignis vom Mass null, aber ein
+  Anspruch aus Rundung. Abhilfe waere ein Klemmen des interpolierten Werts in das Intervall der beiden
+  Stuetzstellen; das aendert die registrierte Rechenvorschrift und braucht deshalb Owner-Entscheid und
+  datierten Vermerk (hier nicht geaendert). (3) B3 als Regel braeuchte einen eigenen
+  Auswertbarkeitsbereich: die Kontext-Lesart wertet nur aus, wo die registrierte Regel auswertbar ist,
+  obwohl die Huellkurve dahinter (gehaltener Boden) einen Wert haette.
 - **Fuer den Owner damit vier Fassungen neben A:** B1, B2 (beide streng: nie schwaecher als registriert),
   **B3 = `"block_envelope"`** (behebt F3, den Spiegelfall und die Sehne zwischen Gittern in einem; ist an
   manchen Stellen schwaecher als die registrierte Regel, kann also ein `H0` in ein `advantage` wenden und

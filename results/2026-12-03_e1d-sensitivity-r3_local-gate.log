@@ -1,0 +1,78 @@
+ADR-003 E1d, second independent review of 8daa84d..b3d3faf -- local gate r3, 2026-12-03
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  neuraloperator 2.0.0, ruff 0.17.6, coverage 7.17.4
+
+A. Verdict of the reviewer (separate, read-only, given the diff): no P1. The round-1 fix holds: about 150 000
+   operating points over four curve families, with points at knots and one ulp either side -- no guard claim
+   without a registered claim. Every documented number recomputed (mirror lift 1.212; 0.0295 / 0.0432 / 0.1 at
+   12 s; bound 0.0383; "14 of 1600" on the old module; pilot 43.9 % / 47.6 %, 1.364 / 1.058).
+B. Findings and what was done
+ F1 P3 (root cause older than this PR, in the registered rule): exp(interp(log)) can round 1-2 ulp beyond a
+    knot, so the documented ordering of the readings holds only up to rounding -> spec 5b, ADR-003 and the
+    docstring say so. Reproduced by the author through refinement_sensitivity (script below):
+      upper=0.15298362952323888 baseline point at GINO's latency: error=0.15298362952323885 (one ulp below the bound)
+      registered: verdict=advantage equal_accuracy claim=True t_base=2.7438236034178685 latency=2.743823603417868
+        t_base - latency = 4.441e-16 (1 ulp)
+      guarded: {'reference_or_all': 'advantage', 'every_front': 'advantage'} context: {'block_envelope': 'advantage', 'attained_points': 'H0'}
+      attained_points value=2.743823603417868; guards_agree=True interpolation_robust=False
+    The registered "advantage" here is a rounding artefact (a measured point is as fast and more accurate).
+    Measure-zero in practice. NOT changed: clamping the interpolated value changes the registered computation
+    and is the owner's decision with a dated note (ADR-003 E1d, ROADMAP).
+ F2 P2: no test at exact ties; five mutants survived the class -> test_exact_ties_keep_the_strict_inequality_
+    of_the_rule, the five mutants are in the catalogue (358). A sixth survivor (dropping "registered" from the
+    claim list of _guarded_rule) is equivalent at both call sites; left as is, no mutant.
+ F3 P3: "in-block interpolation is realizable" was stated as fact -> worded as an assumption (no integer step
+    count between 1 and 2; pilot errors not log-linear in the step count; only attained_points assumes nothing).
+    The Fonseca/Fleming reference is now marked as taken from a secondary source.
+ F4 P3: gate log r2, A.5 said "closed by the invariant". More exact: not reproduced (48 000 operating points);
+    argued by the monotonicity of a single front, not proven here.
+ F5 P3: B3 as a rule would need its own evaluability domain -> one sentence in ADR-003.
+ F6 P3: one test pins the order of internal calls of a refusal no input reaches; two property tests rebuild
+    the wiring from private helpers (the wiring itself is covered end to end). Left as is, named here.
+ F7 P3: "1.36 / 1.06" are maxima over 2000 sampled abscissae -> said so; README count wording; older ROADMAP
+    entry points to the correction.
+ F8 note: schema string still ..._v1 although fields changed between two pushed commits; nothing in the repo
+    consumes the record, the PR is unmerged. Left as is.
+
+C. Gates at the working tree of this commit (code of Section 5b unchanged against d4cc37b, docstrings only)
+ ruff check src scripts            -> All checks passed
+ python -m compileall src          -> exit 0
+ python scripts/verify_sources.py  -> [VERIFY-SOURCES] 66 Toolkit-Eintraege + 21 Spec-Eintraege + 24 Script-Eintraege | Dateiliste: git (111 Dateien) | PASS
+ TestRefinementSensitivity         -> Ran 20 tests, OK
+ test cases discovered: 1519 (+1); mutant catalogue: 358 (+5)
+ the 23 mutants of the E1d line run alone (11m12s): 23/23 KILLED by their named tests; the five new ones:
+   M217 KILLED   -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+   M218 KILLED   -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+   M219 KILLED   -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+   M220 KILLED   -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+   M221 KILLED   -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+ full toolkit suite and full probe at this state: appended under D once they exist. Full runs at d4cc37b
+ (same code): results/2026-12-03_e1d-sensitivity-r2_local-gate.log, section F.
+
+Limits: as before -- synthetic tables and the committed pilot points (N = 32); no GINO run; no rule changed.
+
+===== f1_rounding.py
+"""Review round 2, F1: exp(interp(log)) can round one ulp beyond a knot. A baseline point exactly at GINO's
+latency with an error one ulp below GINO's bound; the registered equal-accuracy value lands above the latency.
+Usage: python f1_rounding.py <repo>"""
+import math, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root / "src" / "toolkit"))
+import test_phase1_protocol_hex_v3 as T
+pp = T.pp
+errors = T._raw_errors()
+upper = pp.paired_bootstrap_iqm(errors, sample_ids=T._IDS)[""].high
+latency = 2.743823603417868
+times = [1.0, 2.0, latency, 8.0, 16.0, 32.0, 64.0]
+k1 = [0.6, 0.3, math.nextafter(upper, 0.0), 0.04834607977150715, 0.03, 0.015, 0.007]
+curve = T._registered_curve(times, k1, n=32)
+r = pp.refinement_sensitivity(test_set="id", n=32, errors=errors, sample_ids=T._IDS,
+                              seeds=list(pp.PREREGISTERED_TRAINING_SEEDS),
+                              run_manifest=pp.build_run_manifest(T._manifest_fields()),
+                              gino_latency_times_s=[latency] * 10, baseline_curve=curve)
+acc = r.fronts[2].rules[1]
+print(f"upper={upper!r} baseline point at GINO's latency: error={k1[2]!r} (one ulp below the bound)")
+print(f"registered: verdict={r.registered_verdict} equal_accuracy claim={acc.claim} t_base={acc.baseline_value!r} latency={latency!r}")
+print(f"  t_base - latency = {acc.baseline_value - latency:.3e} ({(acc.baseline_value - latency) / math.ulp(latency):.0f} ulp)")
+print("guarded:", {g.name: g.verdict for g in r.guarded}, "context:", {c.name: c.verdict for c in r.context})
+print(f"attained_points value={r.context[1].rules[1].baseline_value!r}; guards_agree={r.guards_agree} interpolation_robust={r.interpolation_robust}")
