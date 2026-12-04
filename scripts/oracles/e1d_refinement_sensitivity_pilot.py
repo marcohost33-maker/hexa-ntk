@@ -20,22 +20,36 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    ``phase1_protocol._sensitivity_readings`` -- the code ``refinement_sensitivity`` runs after the
    decision, not a copy -- and counted: registered ``advantage``, and per guarded and context
    reading how many registered claims it removes and adds, and how many cells are not
-   ``interpolation_robust``.
+   ``interpolation_robust``;
+5. (v2) how robust item 3 is against timing noise: the errors are deterministic, the median wall
+   times are not, so every time is multiplied by an independent log-uniform factor in ``[1/f, f]``
+   (seeded, ``f`` in 1.1, 1.25, 1.5, 2, 4; 2000 draws each) and the exact chord lift is recomputed.
+   A guarded reading differs from the registered one only where a block's front is the stricter
+   baseline, so "the guards change no cell" follows from "no lift" and is no second finding.
+
+``--dataset-seed`` measures another pilot dataset (the cross-check against pilot r2 then does not
+apply and says so). ``--reread REPORT`` measures nothing: it takes the measured points of an earlier
+report of this script, recomputes every reading (items 1 to 5) and checks that the stored front and
+map are reproduced; this is how a committed measurement gets item 5 without being re-timed.
 
 No rule, threshold or registered number is read differently from the protocol: the script decides
 nothing and fits no model. Times are this machine's, not the D5 machine's; the decision of a cell
 near the front can move with them (ADR-003, r1 against r2).
 
 Exit 0 iff the instrument checks hold (every curve is the registered one: 14 points, the ``k = 1``
-block "none" on ``N``, the ``k = 2`` block "linear" on ``2 N``; at ``N = 32`` the deterministic errors
-equal the committed pilot r2 errors of the same blocks to ``1e-12`` relative; no guarded reading adds
-a claim anywhere on the map) and the source revision is bound; otherwise 1.
+block "none" on ``N``, the ``k = 2`` block "linear" on ``2 N``; at ``N = 32`` with the default seed
+and ids the dataset digest and the deterministic errors equal the committed pilot r2 run of the same
+blocks, errors to ``1e-12`` relative -- a missing reference file fails, it does not skip; no guarded
+reading adds a claim anywhere on the map; under ``--reread`` the stored front blocks, lifts and map
+counts are reproduced) and the source revision is bound; otherwise 1.
 
     python scripts/oracles/e1d_refinement_sensitivity_pilot.py --output results/<name>.json [--threads 4]
+    python scripts/oracles/e1d_refinement_sensitivity_pilot.py --reread results/<report>.json --output ...
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -56,6 +70,9 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
                         help="evaluation lattices (default: the registered 16 32 64 128)")
     parser.add_argument("--first-id", type=int, default=900100, help="first pilot sample id (default 900100)")
     parser.add_argument("--domains", nargs="+", default=["triangle_dirichlet", "torus_periodic"])
+    parser.add_argument("--dataset-seed", type=int, default=1, help="pilot dataset seed (default 1, as pilot r2)")
+    parser.add_argument("--reread", type=Path, default=None,
+                        help="measure nothing: re-read the measured points of this earlier report")
     return parser.parse_args(argv)
 
 
@@ -78,14 +95,19 @@ from heat_operator_task_hex_v3 import HeatOperatorTaskConfig, generate_dataset  
 from hex_fv_solver_hex_v3 import torus_hex_lattice, triangle_hex_lattice  # noqa: E402
 from hex_heat_tri_reference_oracle import _report_source_binding, _source_revision  # noqa: E402
 
-SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v1"
-DATASET_SEED = 1
+SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v2"
+_REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", SCHEMA)
+R2_DATASET_SEED = 1
 FACTORIES = {"triangle_dirichlet": triangle_hex_lattice, "torus_periodic": torus_hex_lattice}
 # Registered id ranges of the preregistration (section 2 [D3]); the pilot must avoid all of them.
 _REGISTERED_RANGES = (range(0, 2000), range(100000, 100500), range(200000, 200500))
 MAP_LATENCIES = tuple(10.0 ** (-4.0 + 0.1 * i) for i in range(51))      # 0.1 ms .. 10 s
 MAP_UPPERS = tuple(10.0 ** (-5.0 + 0.1 * i) for i in range(46))         # 1e-5 .. 10^-0.5
 CHORD_ABSCISSAE = 2000
+# Timing noise against "no lift": independent log-uniform factors in [1/f, f] on every median wall time.
+PERTURBATION_FACTORS = (1.1, 1.25, 1.5, 2.0, 4.0)
+PERTURBATION_DRAWS = 2000
+PERTURBATION_SEED = 20261204
 # The committed pilot r2 (2026-11-05, refinements 1, 2, 4; same ids, seed and task): its "linear" run holds
 # the k = 1 ("none") and k = 2 ("linear") blocks of N = 32. Errors are deterministic, times are not.
 R2_REFERENCE = "results/2026-11-05_t1-baseline-refinement-pilot_r2_{domain}.json"
@@ -165,85 +187,203 @@ def _decision_map(points: list, n: int) -> dict:
     return {"counts": counts, "per_reading": per_reading, "first_disagreement": examples}
 
 
-def _r2_check(domain: str, n: int, points: list) -> dict | None:
-    """At N = 32: the deterministic errors against the committed pilot r2 run of the same blocks."""
-    path = _REPO / R2_REFERENCE.format(domain=domain)
-    if n != 32 or not path.is_file():
-        return None
+def _time_perturbation(points: list, n: int, domain: str, *, factors: tuple = PERTURBATION_FACTORS,
+                       draws: int = PERTURBATION_DRAWS) -> dict:
+    """How far the measured times are from a chord lift: lifts under seeded multiplicative timing noise.
+
+    Errors are deterministic and stay; every median wall time is multiplied by an independent factor
+    ``exp(U(-ln f, ln f))``. Per factor: in how many draws the front of all blocks is lifted over the
+    ``k = 1`` front, over the ``k = 2`` front, over either. The stream depends on the seed, ``n``, the
+    domain and the factor only, so the same points give the same counts.
+    """
+    times = numpy.array([p["median_wall_time_s"] for p in points], dtype=float)
+    errors = [p["mean_rel_l2"] for p in points]
+    owner = [p["n_solve"] // n for p in points]
+    rows = []
+    for factor in factors:
+        rng = numpy.random.default_rng([PERTURBATION_SEED, n, sorted(FACTORIES).index(domain),
+                                        int(round(1000 * factor))])
+        hits = {k: 0 for k in pp._REGISTERED_REFINEMENTS}
+        either = 0
+        for _ in range(draws):
+            noisy = (times * numpy.exp(rng.uniform(-math.log(factor), math.log(factor), size=times.size))).tolist()
+            lifted = [pp.chord_lift([t for t, o in zip(noisy, owner) if o == k],
+                                    [e for e, o in zip(errors, owner) if o == k],
+                                    noisy, errors, reference=f"k={k}").lifted for k in hits]
+            for k, flag in zip(hits, lifted):
+                hits[k] += flag
+            either += any(lifted)
+        rows.append({"factor": factor, "draws_lifted_over": {f"k={k}": v for k, v in hits.items()},
+                     "draws_lifted_over_any": either})
+    clean = [r["factor"] for r in rows if r["draws_lifted_over_any"] == 0]
+    first = [r["factor"] for r in rows if r["draws_lifted_over_any"] > 0]
+    return {"distribution": "independent log-uniform factor in [1/f, f] on every median wall time; errors unchanged",
+            "seed": PERTURBATION_SEED, "draws": draws, "factors": rows,
+            # only meaningful as a pair: no lift in any draw up to the first, a lift in some draw from the second
+            "largest_factor_without_lift": max((f for f in clean if not first or f < min(first)), default=None),
+            "smallest_factor_with_lift": min(first, default=None)}
+
+
+def _r2_check(domain: str, n: int, points: list, *, dataset_seed: int, sample_ids: list, dataset_sha256: str) -> dict:
+    """At N = 32, default seed and ids: the dataset digest and the deterministic errors against pilot r2.
+
+    Where the comparison does not apply it says why; where it applies and the committed reference is
+    missing, it fails (v1 skipped silently).
+    """
+    name = R2_REFERENCE.format(domain=domain)
+    if n != 32 or dataset_seed != R2_DATASET_SEED:
+        return {"applicable": False, "reason": "pilot r2 holds N = 32 with dataset seed 1 only"}
+    path = _REPO / name
+    if not path.is_file():
+        return {"applicable": True, "reference": name, "within_rtol": False, "reason": "reference file missing"}
     case = json.loads(path.read_text(encoding="utf-8"))["cases"][0]
+    if list(case["sample_ids"]) != list(sample_ids):
+        return {"applicable": False, "reason": "other sample ids than pilot r2"}
     reference = {(p["n_solve"], p["steps"]): p["mean_rel_l2"] for p in case["points"]["linear"]
                  if p["scheme"] == "cn" and p["n_solve"] in (n, 2 * n)}
     pairs = [(p["mean_rel_l2"], reference[(p["n_solve"], p["steps"])]) for p in points]
     deviation = max(abs(value - ref) / ref for value, ref in pairs)
     bitwise = all(value == ref for value, ref in pairs)
-    return {"reference": R2_REFERENCE.format(domain=domain), "max_relative_deviation": deviation,
-            "bitwise": bitwise, "within_rtol": deviation <= R2_RTOL}
+    same_data = case["dataset_sha256"] == dataset_sha256
+    return {"applicable": True, "reference": name, "max_relative_deviation": deviation, "bitwise": bitwise,
+            "same_dataset_sha256": same_data, "within_rtol": same_data and deviation <= R2_RTOL}
+
+
+def _registered_rows(rows: list, n: int) -> bool:
+    steps = list(pp._DEFAULT_STEPS_GRID)
+    return (len(rows) == 2 * len(steps)
+            and [p["n_solve"] for p in rows] == [n] * len(steps) + [2 * n] * len(steps)
+            and [p["prolongation"] for p in rows] == ["none"] * len(steps) + ["linear"] * len(steps)
+            and [p["steps"] for p in rows] == steps + steps)
+
+
+def _read_case(domain: str, n: int, rows: list, *, dataset_seed: int, sample_ids: list, dataset_sha256: str) -> dict:
+    """Every reading of one measured curve (items 1 to 5) and the instrument checks; measures nothing."""
+    front = _front(rows, n)
+    decision_map = _decision_map(rows, n)
+    r2 = _r2_check(domain, n, rows, dataset_seed=dataset_seed, sample_ids=sample_ids, dataset_sha256=dataset_sha256)
+    checks = {"registered_curve": _registered_rows(rows, n),
+              "no_guarded_reading_adds_a_claim": all(decision_map["per_reading"][g]["adds_claim"] == 0
+                                                     for g in ("reference_or_all", "every_front"))}
+    if r2["applicable"]:
+        checks["errors_equal_committed_pilot_r2"] = r2["within_rtol"]
+    return {"points": rows, "front": front, "decision_map": decision_map,
+            "time_perturbation": _time_perturbation(rows, n, domain, factors=PERTURBATION_FACTORS,
+                                                    draws=PERTURBATION_DRAWS),
+            "pilot_r2_cross_check": r2, "checks": checks}
 
 
 def _case(domain: str, n: int, args: argparse.Namespace) -> dict:
     config = HeatOperatorTaskConfig(domain=domain)
     lattice = FACTORIES[domain](n)
     ids = tuple(range(args.first_id, args.first_id + args.samples))
-    data = generate_dataset(config, n=n, sample_ids=ids, dataset_seed=DATASET_SEED)
+    data = generate_dataset(config, n=n, sample_ids=ids, dataset_seed=args.dataset_seed)
     started = time.perf_counter()
     curve = pp.registered_baseline_curve(config, data["u0"], data["uT"], lattice, timed_samples=args.timed_samples)
     elapsed = time.perf_counter() - started
     points = [p.to_dict() for p in curve]
-    registered = (len(points) == 2 * len(pp._DEFAULT_STEPS_GRID)
-                  and [p["n_solve"] for p in points] == [n] * 7 + [2 * n] * 7
-                  and [p["prolongation"] for p in points] == ["none"] * 7 + ["linear"] * 7
-                  and all(p["scheme"] == pp._REGISTERED_SCHEME and p["n"] == n for p in points))
-    front = _front(points, n)
-    decision_map = _decision_map(points, n)
-    r2 = _r2_check(domain, n, points)
-    checks = {"registered_curve": registered,
-              "no_guarded_reading_adds_a_claim": all(decision_map["per_reading"][g]["adds_claim"] == 0
-                                                     for g in ("reference_or_all", "every_front"))}
-    if r2 is not None:
-        checks["errors_equal_committed_pilot_r2"] = r2["within_rtol"]
-    print(f"[E1D-PILOT] {domain} N={n}: curve {elapsed:.1f} s; front blocks {front['front_blocks']}",
+    read = _read_case(domain, n, _rows(points), dataset_seed=args.dataset_seed, sample_ids=[ids[0], ids[-1]],
+                      dataset_sha256=data["manifest"]["dataset_sha256"])
+    # the rows drop scheme and lattice; the registered-curve check of a measurement covers them here
+    read["checks"]["registered_curve"] = (read["checks"]["registered_curve"] and all(
+        p["scheme"] == pp._REGISTERED_SCHEME and p["n"] == n for p in points))
+    print(f"[E1D-PILOT] {domain} N={n}: curve {elapsed:.1f} s; front blocks {read['front']['front_blocks']}",
           file=sys.stderr)
     return {"domain": domain, "n": n, "num_nodes": lattice.num_nodes, "sample_ids": [ids[0], ids[-1]],
             "sample_count": len(ids), "timed_samples": args.timed_samples,
-            "dataset_sha256": data["manifest"]["dataset_sha256"], "curve_wall_time_s": elapsed,
-            "points": _rows(points), "front": front, "decision_map": decision_map,
-            "pilot_r2_cross_check": r2, "checks": checks}
+            "dataset_sha256": data["manifest"]["dataset_sha256"], "curve_wall_time_s": elapsed, **read}
+
+
+def _reproduces(read: dict, stored: dict) -> bool:
+    """The discrete readings of a stored case come back: front blocks, lift flags, chords, every map count."""
+    old_front, old_map = stored["front"], stored["decision_map"]
+    return (read["front"]["front_blocks"] == old_front["front_blocks"]
+            and {k: v["lifted"] for k, v in read["front"]["chord_lifts"].items()}
+            == {k: v["lifted"] for k, v in old_front["chord_lifts"].items()}
+            and len(read["front"]["chords_between_blocks"]) == len(old_front["chords_between_blocks"])
+            and read["decision_map"]["counts"] == old_map["counts"]
+            and read["decision_map"]["per_reading"] == old_map["per_reading"])
+
+
+def _reread_case(stored: dict, dataset_seed: int) -> dict:
+    """One case of an earlier report read again from its measured points; the stored readings must come back."""
+    read = _read_case(stored["domain"], stored["n"], stored["points"], dataset_seed=dataset_seed,
+                      sample_ids=stored["sample_ids"], dataset_sha256=stored["dataset_sha256"])
+    read["checks"]["reread_reproduces_stored_readings"] = _reproduces(read, stored)
+    kept = {k: stored[k] for k in ("domain", "n", "num_nodes", "sample_ids", "sample_count", "timed_samples",
+                                   "dataset_sha256", "curve_wall_time_s")}
+    return {**kept, **read}
+
+
+def _load_reread(path: Path) -> tuple[dict, dict]:
+    raw = path.read_bytes()
+    stored = json.loads(raw.decode("utf-8"))
+    if stored.get("schema") not in _REREADABLE:
+        raise SystemExit(f"--reread: {path} is not a report of this script (schema {stored.get('schema')!r})")
+    if stored.get("chord_abscissae") != CHORD_ABSCISSAE or stored.get("map_grid", {}).get("latencies_s") != [
+            MAP_LATENCIES[0], MAP_LATENCIES[-1], len(MAP_LATENCIES)] or stored["map_grid"].get("uppers_rel_l2") != [
+            MAP_UPPERS[0], MAP_UPPERS[-1], len(MAP_UPPERS)]:
+        raise SystemExit("--reread: the stored report used another map grid or chord sampling")
+    try:
+        shown = str(path.resolve().relative_to(_REPO))
+    except ValueError:
+        shown = path.name
+    return stored, {"path": shown, "sha256": hashlib.sha256(raw).hexdigest(), "schema": stored["schema"],
+                    "source": stored["source"], "environment": stored["environment"]}
 
 
 def build_report(args: argparse.Namespace) -> dict:
-    if args.samples < 1 or args.timed_samples < 1 or args.timed_samples > args.samples:
-        raise SystemExit("need 1 <= --timed-samples <= --samples")
-    ids = range(args.first_id, args.first_id + args.samples)
-    if any(i in r for i in ids for r in _REGISTERED_RANGES):
-        raise SystemExit("pilot ids overlap a registered id range of the preregistration")
-    if args.threads is not None:
-        torch.set_num_threads(args.threads)
-    cases = [_case(domain, n, args) for domain in args.domains for n in args.eval_n]
-    return {
-        "schema": SCHEMA,
-        "grade": "diagnostic",
-        "adr": "ADR-003 E1d",
-        "claim_boundary": ("instrument measurement on pilot ids outside the registered id ranges; not a Phase 1 "
-                           "result; no model fitted, the GINO outcomes of the map are hypothetical; wall times are "
-                           "this machine's, not the D5 machine's; decision support for the owner's E1d choice "
-                           "(A / B1 / B2 / B3 / C), no rule changed"),
-        "source": _source_revision(),
-        "environment": {
+    reread_of = None
+    if args.reread is not None:
+        stored, reread_of = _load_reread(args.reread)
+        dataset_seed = stored["dataset_seed"]
+        cases = [_reread_case(case, dataset_seed) for case in stored["cases"]]
+        environment = {"python": platform.python_version(), "numpy": numpy.__version__, "torch": torch.__version__,
+                       "platform": platform.platform(), "machine": platform.machine(),
+                       "note": "environment of the re-reading; the times were measured in reread_of.environment"}
+    else:
+        if args.samples < 1 or args.timed_samples < 1 or args.timed_samples > args.samples:
+            raise SystemExit("need 1 <= --timed-samples <= --samples")
+        ids = range(args.first_id, args.first_id + args.samples)
+        if any(i in r for i in ids for r in _REGISTERED_RANGES):
+            raise SystemExit("pilot ids overlap a registered id range of the preregistration")
+        unknown = [d for d in args.domains if d not in FACTORIES]
+        if unknown or any(n < 1 for n in args.eval_n):
+            raise SystemExit(f"unknown domain {unknown} or non-positive lattice in --eval-n")
+        if args.threads is not None:
+            torch.set_num_threads(args.threads)
+        dataset_seed = args.dataset_seed
+        cases = [_case(domain, n, args) for domain in args.domains for n in args.eval_n]
+        environment = {
             "python": platform.python_version(), "numpy": numpy.__version__, "torch": torch.__version__,
             "platform": platform.platform(), "machine": platform.machine(), "cpu_count": os.cpu_count(),
             "torch_threads": torch.get_num_threads(), "threads_pinned": args.threads,
             "thread_env": {k: os.environ.get(k) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                                                          "MKL_NUM_THREADS")},
-        },
+        }
+    return {
+        "schema": SCHEMA,
+        "grade": "diagnostic",
+        "adr": "ADR-003 E1d",
+        "claim_boundary": ("instrument measurement on pilot ids outside the registered id ranges; not a Phase 1 "
+                           "result; no model fitted, the GINO outcomes of the map are hypothetical and a share of "
+                           "map cells is no probability; wall times are this machine's, not the D5 machine's; the "
+                           "perturbed times are synthetic noise, not measurements; decision support for the owner's "
+                           "E1d choice (A / B1 / B2 / B3 / C), no rule changed"),
+        "source": _source_revision(),
+        "reread_of": reread_of,
+        "environment": environment,
         "registered": {"refinements": list(pp._REGISTERED_REFINEMENTS), "prolongation": pp._REGISTERED_PROLONGATION,
                        "scheme": pp._REGISTERED_SCHEME, "steps_grid": list(pp._DEFAULT_STEPS_GRID),
                        "timing_protocol": pp.TimingProtocol().canonical()},
         "map_grid": {"latencies_s": [MAP_LATENCIES[0], MAP_LATENCIES[-1], len(MAP_LATENCIES)],
                      "uppers_rel_l2": [MAP_UPPERS[0], MAP_UPPERS[-1], len(MAP_UPPERS)], "step_decades": 0.1},
         "chord_abscissae": CHORD_ABSCISSAE,
-        "dataset_seed": DATASET_SEED,
+        "time_perturbation": {"factors": list(PERTURBATION_FACTORS), "draws": PERTURBATION_DRAWS,
+                              "seed": PERTURBATION_SEED},
+        "dataset_seed": dataset_seed,
         "cases": cases,
-        "passed": all(all(c["checks"].values()) for c in cases),
+        "passed": bool(cases) and all(all(c["checks"].values()) for c in cases),
     }
 
 
@@ -259,9 +399,12 @@ def main(args: argparse.Namespace) -> int:
         chords = [(round(c["share_of_front_log_time_range"], 3), round(c["block_envelope_over_registered_max"], 3))
                   for c in case["front"]["chords_between_blocks"]]
         lifts = {k: v["lifted"] for k, v in case["front"]["chord_lifts"].items()}
+        noise = case["time_perturbation"]
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
-              f"lifted {lifts}; map {m['counts']}; readings {m['per_reading']}; checks {case['checks']}",
+              f"lifted {lifts}; timing noise: no lift up to x{noise['largest_factor_without_lift']}, first at "
+              f"x{noise['smallest_factor_with_lift']}; map {m['counts']}; readings {m['per_reading']}; "
+              f"checks {case['checks']}",
               file=sys.stderr)
     bound = _report_source_binding(report["source"], "E1D-PILOT")
     ok = report["passed"] and bound

@@ -1,0 +1,358 @@
+"""
+test_e1d_pilot_oracle.py
+========================
+The pilot oracle of ADR-003 E1d (scripts/oracles/e1d_refinement_sensitivity_pilot.py) writes the
+evidence the owner reads for E1d = A / B1 / B2 / B3 / C. Its own arithmetic (chord share, envelope and
+attainment ratios, the directions of the map, the timing-noise study, the cross-check against pilot r2,
+the re-reading of a committed report) is pinned here against closed forms and against the committed
+measurement, so that a change of the reading code that alters the evidence turns a test red.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import copy
+import hashlib
+import io
+import json
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_REPO = Path(__file__).resolve().parents[2]
+_ORACLES = _REPO / "scripts" / "oracles"
+if str(_ORACLES) not in sys.path:
+    sys.path.insert(0, str(_ORACLES))
+
+import e1d_refinement_sensitivity_pilot as oracle  # noqa: E402
+
+_COMMITTED = _REPO / "results" / "2026-12-04_e1d-refinement-sensitivity-pilot.json"
+_STEPS = [1, 2, 4, 8, 16, 32, 64]
+_T1 = [0.25 * 2 ** i for i in range(7)]          # 0.25 .. 16 s
+
+
+def _rows(k1, k2, n=8):
+    """Fourteen rows as the oracle stores them: the k = 1 block ("none") and the k = 2 block ("linear")."""
+    return ([{"n_solve": n, "prolongation": "none", "steps": s, "median_wall_time_s": t, "mean_rel_l2": e}
+             for s, (t, e) in zip(_STEPS, k1)]
+            + [{"n_solve": 2 * n, "prolongation": "linear", "steps": s, "median_wall_time_s": t, "mean_rel_l2": e}
+               for s, (t, e) in zip(_STEPS, k2)])
+
+
+def _dominated():
+    """k = 1 on the line 0.4 / t; every k = 2 point has the same error at twice the time."""
+    return _rows([(t, 0.4 / t) for t in _T1], [(2 * t, 0.4 / t) for t in _T1])
+
+
+def _f3():
+    """ADR-003 F3: the k = 2 point (3.92 s, 0.156) is not dominated and lies above the k = 1 chord."""
+    k2 = [(2 * t, 0.4 / t) for t in _T1]
+    k2[3] = (3.92, 0.156)
+    return _rows([(t, 0.4 / t) for t in _T1], k2)
+
+
+def _cross_block():
+    """k = 1 saturates at (4 s, 0.1); k = 2 is dominated up to 5 s and reaches 0.05 at 9 s."""
+    return _rows([(t, max(0.4 / t, 0.1)) for t in _T1],
+                 list(zip([1.5, 2.0, 3.0, 5.0, 9.0, 17.0, 33.0], [1.0, 0.9, 0.8, 0.7, 0.05, 0.02, 0.015])))
+
+
+class TestFront(unittest.TestCase):
+    def test_a_dominated_block_leaves_the_front_alone(self):
+        front = oracle._front(_dominated(), 8)
+        self.assertEqual(front["front_blocks"], [1] * 7)
+        self.assertEqual(front["chords_between_blocks"], [])
+        self.assertEqual([front["chord_lifts"][k]["lifted"] for k in ("k=1", "k=2")], [False, False])
+        self.assertEqual(front["chord_lifts"]["k=1"]["error_ratio_max"], 1.0)
+
+    def test_the_f3_point_is_on_the_front_and_lifts_it(self):
+        front = oracle._front(_f3(), 8)
+        self.assertEqual(front["front_blocks"], [1, 1, 1, 1, 2, 1, 1, 1])
+        self.assertEqual([(c["from"]["k"], c["to"]["k"]) for c in front["chords_between_blocks"]], [(1, 2), (2, 1)])
+        lift = front["chord_lifts"]["k=1"]
+        self.assertTrue(lift["lifted"])
+        self.assertAlmostEqual(lift["error_ratio_max"], 0.156 / (0.4 / 3.92), places=12)
+        self.assertEqual(lift["error_ratio_at_time_s"], 3.92)
+        self.assertFalse(front["chord_lifts"]["k=2"]["lifted"])
+
+    def test_the_chord_between_two_blocks_against_its_closed_form(self):
+        front = oracle._front(_cross_block(), 8)
+        self.assertEqual(front["front_blocks"], [1, 1, 1, 1, 1, 2, 2, 2])
+        self.assertEqual(front["front_time_range_s"], [0.25, 33.0])
+        (chord,) = front["chords_between_blocks"]
+        self.assertEqual((chord["from"], chord["to"]), ({"k": 1, "time_s": 4.0, "rel_l2": 0.1},
+                                                       {"k": 2, "time_s": 9.0, "rel_l2": 0.05}))
+        self.assertAlmostEqual(chord["share_of_front_log_time_range"], math.log(9 / 4) / math.log(33 / 0.25), places=12)
+        # Measured points only: 0.1 holds until 9 s, the chord falls to 0.05 there; the supremum 2 is not attained.
+        self.assertTrue(1.99 < chord["attained_over_registered_max"] < 2.0)
+        # Block envelope: the k = 1 floor 0.1 until the k = 2 chord (5 s, 0.7) -- (9 s, 0.05) falls below it.
+        crossing = 5.0 * math.exp(math.log(0.1 / 0.7) / (math.log(0.05 / 0.7) / math.log(9 / 5)))
+        closed = 0.1 / (0.1 * math.exp(math.log(0.5) / math.log(9 / 4) * math.log(crossing / 4.0)))
+        self.assertTrue(4.0 < crossing < 9.0 and 1.7 < closed < 1.8)
+        self.assertLessEqual(chord["block_envelope_over_registered_max"], closed + 1e-12)   # sampled, never above
+        self.assertAlmostEqual(chord["block_envelope_over_registered_max"], closed, delta=2e-3)
+        self.assertAlmostEqual(chord["block_envelope_over_registered_at_s"], crossing, delta=5e-3)
+        self.assertEqual([front["chord_lifts"][k]["lifted"] for k in ("k=1", "k=2")], [False, False])
+
+
+class TestDecisionMap(unittest.TestCase):
+    def one_cell(self, rows, latency, upper):
+        with mock.patch.object(oracle, "MAP_LATENCIES", (latency,)), mock.patch.object(oracle, "MAP_UPPERS", (upper,)):
+            return oracle._decision_map(rows, 8)
+
+    def test_the_registered_grid(self):
+        self.assertEqual((len(oracle.MAP_LATENCIES), len(oracle.MAP_UPPERS)), (51, 46))
+        self.assertAlmostEqual(oracle.MAP_LATENCIES[0], 1e-4, places=18)
+        self.assertAlmostEqual(oracle.MAP_LATENCIES[-1], 10.0, places=12)
+        self.assertAlmostEqual(oracle.MAP_UPPERS[0], 1e-5, places=18)
+        self.assertAlmostEqual(oracle.MAP_UPPERS[-1], 10.0 ** -0.5, places=12)
+
+    def test_a_guard_that_strikes_the_f3_claim_is_counted_as_removing(self):
+        cell = self.one_cell(_f3(), 3.92, 0.153)        # registered advantage on the lifted front, H0 on k = 1
+        self.assertEqual(cell["counts"], {"cells": 1, "registered_advantage": 1, "registered_evaluable_any_rule": 1,
+                                          "not_interpolation_robust": 1, "registered_lifted_at_gino_latency": 1})
+        for guard in ("reference_or_all", "every_front"):
+            self.assertEqual(cell["per_reading"][guard], {"removes_claim": 1, "adds_claim": 0})
+        self.assertEqual(cell["first_disagreement"]["every_front"],
+                         {"latency_s": 3.92, "upper_rel_l2": 0.153, "registered": "advantage", "reading": "H0"})
+
+    def test_a_context_reading_that_turns_h0_is_counted_as_adding(self):
+        # At 7.7 s the registered chord reads about 0.057, the block envelope and the measured points 0.1.
+        cell = self.one_cell(_cross_block(), 7.7, 0.08)
+        self.assertEqual(cell["counts"], {"cells": 1, "registered_advantage": 0, "registered_evaluable_any_rule": 1,
+                                          "not_interpolation_robust": 1, "registered_lifted_at_gino_latency": 0})
+        self.assertEqual(cell["per_reading"], {"reference_or_all": {"removes_claim": 0, "adds_claim": 0},
+                                               "every_front": {"removes_claim": 0, "adds_claim": 0},
+                                               "block_envelope": {"removes_claim": 0, "adds_claim": 1},
+                                               "attained_points": {"removes_claim": 0, "adds_claim": 1}})
+
+    def test_a_cell_every_reading_agrees_on_is_robust(self):
+        cell = self.one_cell(_dominated(), 3.0, 0.5)     # the baseline reads 0.133 at 3 s on every reading
+        self.assertEqual((cell["counts"]["not_interpolation_robust"], cell["counts"]["registered_advantage"]), (0, 0))
+        self.assertEqual(set(cell["first_disagreement"].values()), {None})
+
+
+class TestTimePerturbation(unittest.TestCase):
+    def test_the_same_points_give_the_same_counts(self):
+        first = oracle._time_perturbation(_dominated(), 8, "triangle_dirichlet", draws=40)
+        self.assertEqual(first, oracle._time_perturbation(_dominated(), 8, "triangle_dirichlet", draws=40))
+        self.assertEqual([r["factor"] for r in first["factors"]], [1.1, 1.25, 1.5, 2.0, 4.0])
+        self.assertEqual((first["draws"], first["seed"]), (40, oracle.PERTURBATION_SEED))
+
+    def test_a_lift_that_is_measured_stays_under_negligible_noise(self):
+        study = oracle._time_perturbation(_f3(), 8, "triangle_dirichlet", factors=(1.000001,), draws=25)
+        self.assertEqual(study["factors"], [{"factor": 1.000001, "draws_lifted_over": {"k=1": 25, "k=2": 0},
+                                             "draws_lifted_over_any": 25}])
+        self.assertEqual((study["largest_factor_without_lift"], study["smallest_factor_with_lift"]), (None, 1.000001))
+
+    def test_a_dominated_block_needs_a_factor_above_root_two(self):
+        # A k = 2 point (2 t, 0.4 / t) leaves the dominated region only below t: both times must move, the
+        # k = 2 time down and the k = 1 time up, by a combined factor of 2, so no draw up to 1.25 can lift.
+        study = oracle._time_perturbation(_dominated(), 8, "triangle_dirichlet", draws=300)
+        by_factor = {r["factor"]: r["draws_lifted_over_any"] for r in study["factors"]}
+        self.assertEqual((by_factor[1.1], by_factor[1.25]), (0, 0))
+        self.assertGreater(by_factor[4.0], 0)             # the noise does reach the measurement: a positive control
+        self.assertGreaterEqual(study["largest_factor_without_lift"], 1.25)
+        self.assertLess(study["largest_factor_without_lift"], study["smallest_factor_with_lift"])
+
+    def test_the_errors_and_the_stored_points_are_not_touched(self):
+        rows = _dominated()
+        before = copy.deepcopy(rows)
+        oracle._time_perturbation(rows, 8, "torus_periodic", draws=5)
+        self.assertEqual(rows, before)
+
+
+class TestPilotR2CrossCheck(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = json.loads(_COMMITTED.read_text(encoding="utf-8"))
+
+    def case(self, domain, n=32):
+        return next(c for c in self.report["cases"] if c["domain"] == domain and c["n"] == n)
+
+    def check(self, case, **changes):
+        kwargs = {"dataset_seed": 1, "sample_ids": case["sample_ids"], "dataset_sha256": case["dataset_sha256"]}
+        return oracle._r2_check(case["domain"], case["n"], changes.pop("points", case["points"]),
+                                **{**kwargs, **changes})
+
+    def test_the_committed_n32_errors_are_pilot_r2_bit_for_bit(self):
+        for domain in ("triangle_dirichlet", "torus_periodic"):
+            with self.subTest(domain):
+                result = self.check(self.case(domain))
+                self.assertEqual((result["applicable"], result["bitwise"], result["same_dataset_sha256"],
+                                  result["within_rtol"], result["max_relative_deviation"]),
+                                 (True, True, True, True, 0.0))
+
+    def test_where_pilot_r2_does_not_apply_it_says_so(self):
+        case = self.case("triangle_dirichlet")
+        self.assertEqual(self.check(case, dataset_seed=2)["applicable"], False)
+        self.assertEqual(self.check(case, sample_ids=[900200, 900249])["applicable"], False)
+        self.assertEqual(self.check(self.case("triangle_dirichlet", n=16))["applicable"], False)
+
+    def test_another_dataset_or_another_error_fails(self):
+        case = self.case("torus_periodic")
+        self.assertFalse(self.check(case, dataset_sha256="0" * 64)["within_rtol"])
+        points = copy.deepcopy(case["points"])
+        points[5]["mean_rel_l2"] *= 1.0 + 1e-9
+        result = self.check(case, points=points)
+        self.assertEqual((result["bitwise"], result["within_rtol"]), (False, False))
+
+    def test_a_missing_reference_fails_instead_of_skipping(self):
+        case = self.case("triangle_dirichlet")
+        with mock.patch.object(oracle, "R2_REFERENCE", "results/no-such-pilot_{domain}.json"):
+            result = self.check(case)
+            self.assertEqual((result["applicable"], result["within_rtol"]), (True, False))
+            with mock.patch.object(oracle, "PERTURBATION_DRAWS", 2), \
+                    mock.patch.object(oracle, "MAP_LATENCIES", (1e-3,)), \
+                    mock.patch.object(oracle, "MAP_UPPERS", (1e-2,)):
+                read = oracle._read_case(case["domain"], 32, case["points"], dataset_seed=1,
+                                         sample_ids=case["sample_ids"], dataset_sha256=case["dataset_sha256"])
+        self.assertIs(read["checks"]["errors_equal_committed_pilot_r2"], False)
+
+
+class TestReread(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.report = json.loads(_COMMITTED.read_text(encoding="utf-8"))
+
+    def test_the_committed_measurement_comes_back_from_its_points(self):
+        # The evidence of ADR-003 E1d (2026-12-04) against the reading code of today: the smallest lattice
+        # of each domain, the full map of 2346 cells.
+        for index in (0, 4):
+            stored = self.report["cases"][index]
+            with self.subTest(stored["domain"]), mock.patch.object(oracle, "PERTURBATION_DRAWS", 2):
+                read = oracle._reread_case(stored, self.report["dataset_seed"])
+                self.assertEqual(stored["n"], 16)
+                self.assertTrue(all(read["checks"].values()), read["checks"])
+                self.assertEqual(read["front"], stored["front"])
+                self.assertEqual(read["decision_map"], stored["decision_map"])
+                self.assertEqual(read["checks"]["registered_curve"], True)
+
+    def test_a_stored_reading_that_differs_is_not_reproduced(self):
+        stored = self.report["cases"][0]
+        read = {"front": copy.deepcopy(stored["front"]), "decision_map": copy.deepcopy(stored["decision_map"])}
+        self.assertTrue(oracle._reproduces(read, stored))
+        for path in (("front", "front_blocks"), ("decision_map", "counts"), ("decision_map", "per_reading")):
+            other = copy.deepcopy(read)
+            target = other[path[0]][path[1]]
+            if isinstance(target, list):
+                target[0] = 2
+            elif path[1] == "counts":
+                target["not_interpolation_robust"] += 1
+            else:
+                target["attained_points"]["adds_claim"] += 1
+            with self.subTest(path):
+                self.assertFalse(oracle._reproduces(other, stored))
+        lifted = copy.deepcopy(read)
+        lifted["front"]["chord_lifts"]["k=1"]["lifted"] = True
+        self.assertFalse(oracle._reproduces(lifted, stored))
+
+    def test_only_a_report_of_this_script_on_the_same_grid_is_reread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            path.write_bytes(_COMMITTED.read_bytes())
+            _, origin = oracle._load_reread(path)
+            self.assertEqual(origin["sha256"], hashlib.sha256(_COMMITTED.read_bytes()).hexdigest())
+            self.assertEqual((origin["schema"], origin["source"]), (self.report["schema"], self.report["source"]))
+            for change in ({"schema": "hexantk_t1_baseline_refinement_pilot_v2"}, {"chord_abscissae": 1000},
+                           {"map_grid": {**self.report["map_grid"], "latencies_s": [1e-4, 10.0, 26]}}):
+                path.write_text(json.dumps({**self.report, **change}), encoding="utf-8")
+                with self.subTest(sorted(change)), self.assertRaises(SystemExit):
+                    oracle._load_reread(path)
+
+
+class TestRun(unittest.TestCase):
+    """The measuring path on the smallest lattice: two samples, one timed, a map of four cells."""
+
+    @staticmethod
+    def args(**changes):
+        base = {"output": None, "threads": None, "samples": 2, "timed_samples": 1, "eval_n": [8], "first_id": 900100,
+                "domains": ["triangle_dirichlet"], "dataset_seed": 1, "reread": None}
+        return argparse.Namespace(**{**base, **changes})
+
+    def small(self):
+        return (mock.patch.object(oracle, "MAP_LATENCIES", (1e-3, 1e-1)),
+                mock.patch.object(oracle, "MAP_UPPERS", (1e-3, 1e-1)),
+                mock.patch.object(oracle, "PERTURBATION_DRAWS", 3))
+
+    def test_a_measurement_and_its_rereading(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            report = oracle.build_report(self.args())
+            (case,) = report["cases"]
+            self.assertEqual((report["schema"], report["dataset_seed"], report["reread_of"], report["passed"]),
+                             (oracle.SCHEMA, 1, None, True))
+            self.assertEqual((case["n"], len(case["points"]), case["sample_ids"], case["sample_count"]),
+                             (8, 14, [900100, 900101], 2))
+            self.assertEqual(case["checks"], {"registered_curve": True, "no_guarded_reading_adds_a_claim": True})
+            self.assertEqual(case["pilot_r2_cross_check"]["applicable"], False)
+            self.assertEqual(case["decision_map"]["counts"]["cells"], 4)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "report.json"
+                text = json.dumps(report, allow_nan=False, sort_keys=True, indent=2) + "\n"
+                path.write_text(text, encoding="utf-8")
+                again = oracle.build_report(self.args(reread=path))
+            self.assertEqual(again["reread_of"]["sha256"], hashlib.sha256(text.encode("utf-8")).hexdigest())
+            (reread,) = again["cases"]
+            self.assertEqual(reread["checks"], {**case["checks"], "reread_reproduces_stored_readings": True})
+            for key in ("points", "front", "decision_map", "time_perturbation", "dataset_sha256", "curve_wall_time_s"):
+                self.assertEqual(reread[key], case[key], key)
+            self.assertTrue(again["passed"])
+
+    def test_another_seed_is_another_dataset(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(mock.patch.object(oracle.pp, "registered_baseline_curve",
+                                                  side_effect=RuntimeError("stop")))
+            seen = []
+            real = oracle.generate_dataset
+
+            def record(config, **kwargs):
+                data = real(config, **kwargs)
+                seen.append((kwargs["dataset_seed"], data["manifest"]["dataset_sha256"]))
+                return data
+
+            stack.enter_context(mock.patch.object(oracle, "generate_dataset", side_effect=record))
+            for seed in (1, 2):
+                with self.assertRaisesRegex(RuntimeError, "stop"):
+                    oracle.build_report(self.args(dataset_seed=seed))
+        self.assertEqual([seed for seed, _ in seen], [1, 2])
+        self.assertNotEqual(seen[0][1], seen[1][1])
+
+    def test_refused_arguments(self):
+        for changes in ({"first_id": 1990, "samples": 20}, {"first_id": 100499}, {"first_id": 200000},
+                        {"timed_samples": 3}, {"samples": 0, "timed_samples": 0}, {"domains": ["square"]},
+                        {"eval_n": [0]}):
+            with self.subTest(changes), self.assertRaises(SystemExit):
+                oracle.build_report(self.args(**changes))
+
+    def test_an_empty_report_does_not_pass(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(oracle.build_report(self.args(domains=[]))["passed"])
+
+    def test_exit_zero_needs_the_checks_and_a_bound_source(self):
+        case = {"domain": "triangle_dirichlet", "n": 8, "checks": {"registered_curve": True},
+                "front": {"front_blocks": [1], "chords_between_blocks": [], "chord_lifts": {}},
+                "decision_map": {"counts": {}, "per_reading": {}},
+                "time_perturbation": {"largest_factor_without_lift": 4.0, "smallest_factor_with_lift": None}}
+        bound = {"git_sha": "a" * 40, "github_sha": None, "worktree_dirty": False, "bound": True}
+        outcomes = {}
+        for name, passed, source in (("ok", True, bound), ("check failed", False, bound),
+                                     ("dirty", True, {**bound, "worktree_dirty": True, "bound": False})):
+            report = {"cases": [case], "passed": passed, "source": source}
+            with mock.patch.object(oracle, "build_report", return_value=report), \
+                    contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                outcomes[name] = oracle.main(self.args())
+        self.assertEqual(outcomes, {"ok": 0, "check failed": 1, "dirty": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

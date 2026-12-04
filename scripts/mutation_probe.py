@@ -70,6 +70,7 @@ CK = "checkpoint_integration_hex_v3.py"
 DS = "dataset_split_hex_v3.py"
 RU = "runner_hex_v3.py"
 DCP = "scripts/oracles/distributed_checkpoint_bundle_v1.py"
+E1DP = "scripts/oracles/e1d_refinement_sensitivity_pilot.py"
 RC = "reference_case_hex_v3.py"
 FV = "hex_fv_solver_hex_v3.py"
 T1 = "heat_operator_task_hex_v3.py"
@@ -662,6 +663,37 @@ MUTANTS = (
     Mutant(P1, "        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context,\n",
            "        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context[::-1],\n",
            RSE, expect=("test_the_reading_core_is_the_report_without_the_decision",)),
+    # 2026-12-04 (self-review of #118): the pilot oracle's own arithmetic, one guard or formula each.
+    Mutant(E1DP, '"share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,\n',
+           '"share_of_front_log_time_range": (t1 - t0) / log_range if log_range else None,\n',
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_chord_between_two_blocks_against_its_closed_form",)),
+    Mutant(E1DP, "            envelope = min(v for v in (", "            envelope = max(v for v in (",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_chord_between_two_blocks_against_its_closed_form",)),
+    Mutant(E1DP, 'key = "removes_claim" if union.verdict == "advantage" else "adds_claim"\n',
+           'key = "adds_claim" if union.verdict == "advantage" else "removes_claim"\n',
+           "test_e1d_pilot_oracle.TestDecisionMap",
+           expect=("test_a_guard_that_strikes_the_f3_claim_is_counted_as_removing",
+                   "test_a_context_reading_that_turns_h0_is_counted_as_adding")),
+    Mutant(E1DP, "size=times.size))).tolist()\n", "size=times.size) * 0.0)).tolist()\n",
+           "test_e1d_pilot_oracle.TestTimePerturbation",
+           expect=("test_a_dominated_block_needs_a_factor_above_root_two",)),
+    Mutant(E1DP, '"within_rtol": False, "reason": "reference file missing"}\n',
+           '"within_rtol": True, "reason": "reference file missing"}\n',
+           "test_e1d_pilot_oracle.TestPilotR2CrossCheck",
+           expect=("test_a_missing_reference_fails_instead_of_skipping",)),
+    Mutant(E1DP, '"within_rtol": same_data and deviation <= R2_RTOL}\n', '"within_rtol": deviation <= R2_RTOL}\n',
+           "test_e1d_pilot_oracle.TestPilotR2CrossCheck", expect=("test_another_dataset_or_another_error_fails",)),
+    Mutant(E1DP, '            and read["decision_map"]["counts"] == old_map["counts"]\n', "",
+           "test_e1d_pilot_oracle.TestReread", expect=("test_a_stored_reading_that_differs_is_not_reproduced",)),
+    Mutant(E1DP, "        if any(i in r for i in ids for r in _REGISTERED_RANGES):\n",
+           "        if any(i in r for i in ids for r in _REGISTERED_RANGES[:1]):\n",
+           "test_e1d_pilot_oracle.TestRun", expect=("test_refused_arguments",)),
+    Mutant(E1DP, '"passed": bool(cases) and all(', '"passed": all(',
+           "test_e1d_pilot_oracle.TestRun", expect=("test_an_empty_report_does_not_pass",)),
+    Mutant(E1DP, "sample_ids=ids, dataset_seed=args.dataset_seed)\n", "sample_ids=ids, dataset_seed=R2_DATASET_SEED)\n",
+           "test_e1d_pilot_oracle.TestRun", expect=("test_another_seed_is_another_dataset",)),
+    Mutant(E1DP, '    ok = report["passed"] and bound\n', '    ok = report["passed"]\n',
+           "test_e1d_pilot_oracle.TestRun", expect=("test_exit_zero_needs_the_checks_and_a_bound_source",)),
     # Review round 2 (F2): exact ties; each of these survived the class before the tie test existed.
     Mutant(P1, "    in_time = [e for t, e in zip(times, errors) if t <= latency]\n",
            "    in_time = [e for t, e in zip(times, errors) if t < latency]\n", RSE,
