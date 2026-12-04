@@ -22,6 +22,20 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d: Pilot auf allen registrierten Gittern (2026-12-04, Linux-Container, 4 Kerne, Python 3.12.3,
+  torch 2.6.0+cu124 auf der CPU, numpy 2.5.3, neuraloperator 2.0.0; PR #118).** Neues Orakel
+  `scripts/oracles/e1d_refinement_sensitivity_pilot.py` misst je Gebiet und `N` in 16, 32, 64, 128 die registrierte
+  Baseline-Kurve auf 50 Pilot-Proben und liest sie gegen 2346 hypothetische GINO-Ergebnisse mit demselben Lese-Kern
+  wie `refinement_sensitivity` (Refactor `_sensitivity_readings`, reiner Auszug; ein neuer Test bindet Kern und
+  Bericht, ein neuer Mutant prueft das). Ergebnis an 144823f, Quelle gebunden, `exit 0`, 72.6 min: keine Anhebung
+  ueber einem Block auf keinem Gitter; B1/B2 aendern 0 von 8 x 2346 Zellen; `interpolation_robust` falsch in
+  14-38 Zellen je Gitter (0.6-1.6 %), stets ein registriertes `H0`, das eine Kontext-Lesart in `advantage` wendet;
+  Fehler bei `N = 32` bitgleich mit Pilot r2. Tabelle und Grenzen in ADR-003 E1d (Nachtrag 2026-12-04) und
+  `spec/PHASE1_PROTOCOL_v1.md` §5b. Volle Suite und volle Probe (359 Mutanten) an
+  diesem Stand laufen; Nachtrag mit Log folgt.
+  _Evidenz:_ `results/2026-12-04_e1d-refinement-sensitivity-pilot.json`,
+  `results/2026-12-04_e1d-refinement-sensitivity-pilot.log`. Ein erster Lauf wurde bei Torus `N = 128` vom Zeitlimit der
+  Sitzung abgebrochen und hat kein JSON geschrieben; er zaehlt nicht.
 - [x] **ADR-003 E1d, Nachbesserung nach unabhaengiger Gegenpruefung (2026-12-03, gleiche Umgebung wie der
   Eintrag darunter; PR #117).** Eine getrennte, nicht am eigenen Ergebnis verankerte Pruefung des Diffs
   6cca400..8daa84d fand einen echten Fehler der ersten Fassung: die geschuetzten Lesarten (B1/B2) werteten
@@ -835,6 +849,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Punkte, Textbaustein Abschnitt 4 + Abweichungsvermerk Abschnitt 8; Vorregistrierung weiter DRAFT), vor #91.
   Nachtrag 2026-12-03: E1d (Sehnen-Effekt, beide Richtungen) ist als Diagnose messbar
   (`refinement_sensitivity`, oben unter Erledigt); die Entscheidung A / B1 / B2 / C ist Owner-Sache und offen.
+  Nachtrag 2026-12-04: auf allen acht Pilot-Gittern gemessen (oben unter Erledigt): keine Anhebung, B1/B2 aendern
+  keine Zelle, die Kontext-Lesarten wenden 0.6-1.6 % der Zellen von `H0` zu `advantage`. Die Entscheidung
+  A / B1 / B2 / B3 / C bleibt Owner-Sache und offen, ebenso das 1-ulp-Klemmen (ADR-003 E1d).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik

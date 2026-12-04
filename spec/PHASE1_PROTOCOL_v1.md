@@ -847,6 +847,24 @@ the decision by `decision_record_sha256`) holds:
   to 1.36 (triangle) and 1.06 (torus) times stricter than the block envelope
   (largest of 2000 log-spaced abscissae on the chord, not an exact maximum)
   (`results/2026-12-03_e1d-sensitivity-r2_local-gate.log`).
+- Pilot on every registered lattice (2026-12-04,
+  `scripts/oracles/e1d_refinement_sensitivity_pilot.py` at 144823f, source
+  bound, `results/2026-12-04_e1d-refinement-sensitivity-pilot.json`): per
+  domain and `N` in 16, 32, 64, 128, 50 pilot samples (10 timed) through
+  `registered_baseline_curve`, read against a grid of 2346 hypothetical GINO
+  outcomes (51 latencies 1e-4..10 s x 46 bounds 1e-5..10^-0.5) by the same
+  reading core as this report (`_sensitivity_readings`). No lift over either
+  block on any lattice. The guarded readings change no cell (0 claims removed,
+  0 added, 8 x 2346 cells). The front is always one `k = 1` block followed by
+  one `k = 2` block; the chord between them spans 33.7-57.1 % of the front's
+  log-time range, and the registered value there is up to 1.34-1.39
+  (triangle) and 1.05-1.07 (torus) times stricter than the block envelope.
+  `interpolation_robust` is false in 14-38 cells per lattice (0.6-1.6 %),
+  each time because a context reading turns a registered `H0` into
+  `advantage` (`block_envelope` in 0-9 of them). The `N = 32` errors equal the
+  committed pilot r2 bitwise; wall times are re-measured, so chord shares
+  differ from the r2 reading above (triangle 45.0 %, torus 52.6 %). Pilot ids,
+  this machine's times, hypothetical GINO side: not a Phase 1 result.
 
 **Limits.** The report shows whether a verdict depends on the reading between
 measured points; it does not say which reading is right. The registered rule

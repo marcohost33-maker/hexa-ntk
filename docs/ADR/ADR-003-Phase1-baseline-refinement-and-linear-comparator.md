@@ -157,7 +157,8 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   GINO bei 3.92 s mit oberer Schranke 0.153, `k = 2`-Punkt (3.92 s, 0.156). Die Baseline bei 3.92 s steigt von
   0.102 auf 0.156, das Urteil kippt von H0 auf advantage (beide Regeln). Drei Kontrollen (dominiert; Punkt
   unter der Sehne; gleicher Punkt, aber dominiert) bleiben H0.
-- **Echte Pilotdaten r2, `N = 32`:** Anhebung 0 auf Dreieck und Torus. `N = 16, 64, 128` sind nicht gemessen.
+- **Echte Pilotdaten r2, `N = 32`:** Anhebung 0 auf Dreieck und Torus. `N = 16, 64, 128` sind nicht gemessen
+  (Stand 2026-12-02; nachgemessen 2026-12-04 auf allen vier Gittern, Nachtrag am Ende dieses Abschnitts).
 - **Optionen.** A: Regel lassen und im Bericht jede Anhebung innerhalb des `k = 1`-Bereichs mit beiden Urteilen
   nennen. B: die staerkere der beiden Kurven nehmen (bei gleicher Zeit der kleinere Fehler, bei gleichem Fehler
   die kuerzere Zeit, `k = 1`-Front gegen gemeinsame Front). C: nichts tun.
@@ -230,6 +231,46 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   bleibt es bei A: registrierte Regel unveraendert, Bericht mit allen Lesarten, sobald
   `interpolation_robust` falsch ist. Kontext-Lesarten sind nie ein Grund, ein registriertes `H0`
   aufzuwerten.
+- **Nachtrag 2026-12-04: Pilot auf allen registrierten Gittern (Messung, keine Regel geaendert).**
+  `scripts/oracles/e1d_refinement_sensitivity_pilot.py` an 144823f (Baum sauber, Quelle gebunden), Linux-Container
+  mit 4 Kernen, 4 Threads, Python 3.12.3, torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; `exit 0`, 72.6 min
+  (`results/2026-12-04_e1d-refinement-sensitivity-pilot.json`, Log daneben). Je Gebiet und `N` in
+  16, 32, 64, 128: 50 Pilot-Proben ausserhalb der registrierten Id-Bereiche (ab 900100, Datensatz-Seed 1),
+  10 davon getimt, registrierter Kurvenerzeuger (14 Punkte, `k = 1` ohne, `k = 2` mit linearer
+  Prolongation). Ausgewertet wird die Kurve gegen ein Raster hypothetischer GINO-Ergebnisse (51 Latenzen
+  1e-4..10 s x 46 obere Schranken 1e-5..10^-0.5 = 2346 Zellen je Gitter), jede Zelle mit demselben Lese-Kern
+  wie `refinement_sensitivity` (`_sensitivity_readings`, per Test an den Bericht gebunden).
+  | Gitter | Front | Sehne zw. Bloecken: Anteil / Huelle / gemessen | registr. `advantage` | nicht robust | `block_envelope` +Anspruch |
+  |---|---|---|---|---|---|
+  | Dreieck 16 | 1112222 | 41.1 % / 1.337 / 1.467 | 638 | 21 | 4 |
+  | Dreieck 32 | 1111222 | 45.0 % / 1.370 / 1.425 | 705 | 28 | 6 |
+  | Dreieck 64 | 1111122 | 49.4 % / 1.386 / 1.415 | 879 | 38 | 8 |
+  | Dreieck 128 | 1111112 | 54.6 % / 1.380 / 1.413 | 1204 | 35 | 9 |
+  | Torus 16 | 11122222 | 33.7 % / 1.072 / 1.075 | 623 | 14 | 0 |
+  | Torus 32 | 1111222 | 52.6 % / 1.057 / 1.064 | 721 | 25 | 2 |
+  | Torus 64 | 1111122 | 57.1 % / 1.055 / 1.058 | 902 | 28 | 3 |
+  | Torus 128 | 1111112 | 55.1 % / 1.054 / 1.057 | 1240 | 30 | 4 |
+  "Huelle" / "gemessen" = groesstes Verhaeltnis `block_envelope` bzw. `attained_points` zum registrierten Wert
+  auf der Sehne (2000 abgetastete Stellen, kein exaktes Maximum). Befunde: (1) **Keine Anhebung** ueber
+  einem der beiden Bloecke auf keinem der acht Gitter; F3 und der Spiegelfall kommen in diesen Pilotdaten
+  nicht vor. (2) **B1 und B2 aendern keine einzige Zelle** (0 gestrichene, 0 hinzugefuegte Ansprueche in
+  8 x 2346 Zellen): auf diesen Daten haben B1/B2 dasselbe Ergebnis wie A; die Wahl zwischen ihnen schuetzt
+  nur gegen die synthetisch nachgestellten, hier nicht beobachteten Faelle. (3) Die Front ist ueberall genau
+  ein `k = 1`-Block gefolgt von einem `k = 2`-Block, also genau eine Sehne zwischen den Gittern; mit
+  wachsendem `N` verschiebt sie sich zum `k = 1`-Block (`k = 2`-Punkte auf der Front 4/5 bei `N = 16`,
+  1 bei `N = 128`). (4) `interpolation_robust` ist in 14-38 von 2346 Zellen falsch (0.6-1.6 %); in jeder
+  davon wendet eine Kontext-Lesart ein registriertes `H0` in `advantage` (`attained_points` in allen,
+  `block_envelope` in 0-9), nie umgekehrt. Ein `H0` in diesem Band stuetzt sich auf die Sehne zwischen den
+  Gittern. (5) Die Fehler bei `N = 32` sind bitgleich mit dem committeten Pilot r2; die Zeiten nicht (neu
+  gemessen), daher weichen die Sehnenanteile von der r2-Auswertung ab (Dreieck 43.9 -> 45.0 %, Torus
+  47.6 -> 52.6 %), die Verhaeltnisse kaum (1.36 -> 1.37, 1.06 -> 1.057). **Grenzen:** Pilot-Ids, nicht die
+  registrierten; Zeiten dieser Maschine, nicht der D5-Maschine; die GINO-Seite ist ein Raster, kein Modell;
+  kein Phase-1-Ergebnis. **Fuer den Owner:** die Messung stuetzt "B2, falls B" weiter (kostet auf den
+  Pilotdaten keine Zelle, schliesst F3 und den Spiegelfall); sie sagt nichts darueber, ob B3 gewaehlt werden
+  sollte, ausser dass B3 hier 0-9 Zellen je Gitter zugunsten von GINO wenden wuerde. Die Primaerquelle zu
+  Fonseca/Fleming 1996 ist inzwischen verortet (PPSN IV, LNCS 1141, S. 584-593,
+  DOI 10.1007/3-540-61723-X_1022), aus dem Container aber nicht lesbar; die Aussage oben bleibt deshalb als
+  Sekundaerdarstellung markiert.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem

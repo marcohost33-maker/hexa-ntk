@@ -1141,3 +1141,4 @@
 | AF47EB1D08CE5F81 | 2026-12-04 17:31 | src/toolkit | test_the_reading_core_is_the_report_without_the_decision (dominated, F3, below the chord, mirror); 1520 tests: test_phase1_protocol_hex_v3.py |
 | 216B79200957F079 | 2026-12-04 17:31 | scripts | 1 mutant for the split reading core (report context reversed); catalogue 359: mutation_probe.py |
 | CA20468B9AB01AB5 | 2026-12-04 17:31 | scripts/oracles | new: ADR-003 E1d on pilot ids for every registered lattice N = 16, 32, 64, 128 (registered_baseline_curve, front blocks, chords between blocks, exact chord lifts, map of hypothetical outcomes read with _sensitivity_readings); DIAGNOSTIC, decides nothing: e1d_refinement_sensitivity_pilot.py |
+| 309C7BD361B12811 | 2026-12-04 19:30 | spec | section 5b: pilot on every registered lattice N = 16, 32, 64, 128 (no lift, guards change no cell, context readings 0.6-1.6 % of cells); DIAGNOSTIC, no rule changed: PHASE1_PROTOCOL_v1.md |
