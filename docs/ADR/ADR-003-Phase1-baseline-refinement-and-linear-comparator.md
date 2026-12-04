@@ -231,12 +231,12 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   bleibt es bei A: registrierte Regel unveraendert, Bericht mit allen Lesarten, sobald
   `interpolation_robust` falsch ist. Kontext-Lesarten sind nie ein Grund, ein registriertes `H0`
   aufzuwerten.
-- **Nachtrag 2026-12-04: Pilot auf den registrierten Gittern (Messung, keine Regel geaendert).**
+- **Nachtrag 2026-12-04: Pilot auf acht Gittern, fuenf davon registriert (Messung, keine Regel geaendert).**
   `scripts/oracles/e1d_refinement_sensitivity_pilot.py`, Linux-Container mit 4 Kernen, 4 Threads, Python 3.12.3,
   torch 2.6.0+cu124 auf der CPU, numpy 2.5.3. Je Gebiet und `N`: 50 Pilot-Proben ausserhalb der registrierten
   Id-Bereiche (ab 900100), 10 davon getimt, registrierter Kurvenerzeuger (14 Punkte, `k = 1` ohne, `k = 2` mit
   linearer Prolongation). Registriert sind fuenf (Gebiet, `N`)-Paare (Dreieck 16, 32, 64, 128 und Torus 32);
-  Torus 16, 64, 128 sind zusaetzlich gemessen und unten mit `*` markiert. Laeufe, alle `exit 0` und an ihren
+  Torus 16, 64, 128 sind zusaetzlich gemessen und unten mit `(+)` markiert. Laeufe, alle `exit 0` und an ihren
   Commit gebunden:
   (a) alle acht Gitter, Datensatz-Seed 1, an 144823f, 72.7 min (`results/2026-12-04_e1d-refinement-sensitivity-pilot.json`);
   (b) dieselben Messpunkte mit dem nachgebesserten Orakel erneut gelesen, an 7f6473a
@@ -247,48 +247,62 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   (`_sensitivity_readings`), auch ueber ein Raster hypothetischer GINO-Ergebnisse (51 Latenzen 1e-4..10 s x 46
   obere Schranken 1e-5..10^-0.5 = 2346 Zellen je Gitter, Schritt 0.1 Dekade).
 
-  | Gitter | Front | Sehne zw. Bloecken: Anteil / Huelle / gemessen | nicht robust (zw. Bloecken / in einem Block) | Bandflaeche gemessen (davon zw. Bloecken) / Huelle | kein Lift bis / erster ab |
-  |---|---|---|---|---|---|
-  | Dreieck 16 | 1112222 | 41.1 % / 1.337 / 1.467 | 21 (5 / 16) | 0.238 (0.063) / 0.0478 | 1.5 / 2 |
-  | Dreieck 32 | 1111222 | 45.0 % / 1.370 / 1.425 | 28 (8 / 20) | 0.322 (0.066) / 0.0583 | 1.5 / 2 |
-  | Dreieck 64 | 1111122 | 49.4 % / 1.386 / 1.415 | 38 (9 / 29) | 0.368 (0.072) / 0.0681 | 2 / 4 |
-  | Dreieck 128 | 1111112 | 54.6 % / 1.380 / 1.413 | 35 (9 / 26) | 0.396 (0.081) / 0.0751 | 2 / 4 |
-  | Torus 16* | 11122222 | 33.7 % / 1.072 / 1.075 | 14 (0 / 14) | 0.179 (0.010) / 0.0094 | 2 / 4 |
-  | Torus 32 | 1111222 | 52.6 % / 1.057 / 1.064 | 25 (2 / 23) | 0.235 (0.013) / 0.0121 | 2 / 4 |
-  | Torus 64* | 1111122 | 57.1 % / 1.055 / 1.058 | 28 (3 / 25) | 0.253 (0.013) / 0.0125 | 2 / 4 |
-  | Torus 128* | 1111112 | 55.1 % / 1.054 / 1.057 | 30 (4 / 26) | 0.276 (0.012) / 0.0113 | 2 / 4 |
+  | Gitter | Front | Sehne zw. Bloecken: Anteil / Huelle / gemessen | nicht robust (zw. Bloecken / in einem Block) | davon wendet `block_envelope` | Bandflaeche gemessen (davon zw. Bloecken) / Huelle | keine Anhebung bis `f` / erste ab `f` |
+  |---|---|---|---|---|---|---|
+  | Dreieck 16 | 1112222 | 41.1 % / 1.337 / 1.467 | 21 (5 / 16) | 4 | 0.238 (0.063) / 0.0478 | 1.5 / 2 |
+  | Dreieck 32 | 1111222 | 45.0 % / 1.370 / 1.425 | 28 (8 / 20) | 6 | 0.322 (0.066) / 0.0583 | 1.5 / 2 |
+  | Dreieck 64 | 1111122 | 49.4 % / 1.386 / 1.415 | 38 (9 / 29) | 8 | 0.368 (0.072) / 0.0681 | 2 / 4 |
+  | Dreieck 128 | 1111112 | 54.6 % / 1.380 / 1.413 | 35 (9 / 26) | 9 | 0.396 (0.081) / 0.0751 | 2 / 4 |
+  | Torus 16 (+) | 11122222 | 33.7 % / 1.072 / 1.075 | 14 (0 / 14) | 0 | 0.179 (0.010) / 0.0094 | 2 / 4 |
+  | Torus 32 | 1111222 | 52.6 % / 1.057 / 1.064 | 25 (2 / 23) | 2 | 0.235 (0.013) / 0.0121 | 2 / 4 |
+  | Torus 64 (+) | 1111122 | 57.1 % / 1.055 / 1.058 | 28 (3 / 25) | 3 | 0.253 (0.013) / 0.0125 | 2 / 4 |
+  | Torus 128 (+) | 1111112 | 55.1 % / 1.054 / 1.057 | 30 (4 / 26) | 4 | 0.276 (0.012) / 0.0113 | 2 / 4 |
 
   Spalten (Lauf (a), gelesen in (b)): "Huelle" = groesstes Verhaeltnis `block_envelope` zum registrierten Wert auf
   der Sehne (Maximum ueber die 1999 inneren Stellen von 2000 log-gleichen Intervallen, kein exaktes);
   "gemessen" = `e0 / e1` der Sehne, das exakte Supremum von `attained_points` zum registrierten Wert;
   "nicht robust" = Zellen mit `interpolation_robust` falsch, geteilt danach, ob eine gewendete Regel auf der
-  Sehne zwischen den Bloecken liegt oder auf einer Sehne innerhalb eines Blocks; "Bandflaeche" = Flaeche
+  Sehne zwischen den Bloecken liegt oder auf einer Sehne innerhalb eines Blocks ("zw. Bloecken" zaehlt jede
+  Lesart, auch Zellen, in denen dort nur `attained_points` widerspricht; was B3 = `block_envelope` allein wendet,
+  steht in der Spalte daneben); "Bandflaeche" = Flaeche
   zwischen registrierter Front und Lesart im log-log-Raum in Quadratdekaden (die Menge der Ergebnisse, die die
-  Lesart wendet; braucht kein Raster; eine Rasterzelle hat 0.01); "kein Lift bis / erster ab" = Faktor `f` der
-  Stoerungsstudie unten.
+  Lesart wendet; braucht kein Raster; eine Rasterzelle hat 0.01); "keine Anhebung bis / erste ab" = groesste getestete Stufe `f` der
+  Stoerungsstudie (Punkt 1) ohne Anhebung in 2000 Ziehungen und die naechste Stufe mit einer; die Stufen sind
+  1.1, 1.25, 1.5, 2, 4, es ist also keine Schwelle.
   1. **Keine Anhebung** ueber einem der beiden Bloecke: auf keinem der acht Gitter, in keiner der 6
      Wiederholungen und in keinem der 12 Faelle mit Seed 2 oder 3. F3 und der Spiegelfall kommen in diesen
      Pilotdaten nicht vor. Die Fehler sind deterministisch (Wiederholung bitgleich), verrauscht sind nur die
-     Zeiten: zwischen zwei Laeufen mit Seed 1 weichen die Mediane je Punkt um Faktor 0.81-1.10 ab, das
-     Bootstrap-Intervall eines Punkts ist bis +-19 % breit. **Stoerungsstudie** (im Orakel, geseedet): jede Zeit mit
-     einem unabhaengigen log-uniformen Faktor in `[1/f, f]` multipliziert, Anhebung exakt neu gerechnet, 2000
-     Ziehungen je `f`: keine Anhebung bis `f = 1.5` (Dreieck 16 und 32; mit Seed 2 auch Torus 16 und 32) bzw.
-     `f = 2` (uebrige), erste Anhebungen bei `f = 2` (in 1-47 von 2000 Ziehungen) bzw. `4` (53-411). Das Instrument
-     findet Anhebungen also, wenn es sie gibt. Die groesste gemessene Abweichung eines Punkts zwischen zwei
-     Laeufen (Faktor 1.24) liegt unter dem kleinsten gestoerten `f` ohne Anhebung (1.5); der Abstand ist damit
-     klein (Faktor 1.2) und nur an einer Wiederholung gemessen. Grund fuer das Ausbleiben: bei gleicher Schrittzahl
-     kostet `k = 2` das 1.9- bis 10.1-fache von `k = 1`, die `k = 2`-Punkte im `k = 1`-Bereich sind weit dominiert.
-     Die Stoerungen sind synthetisch, keine Messung.
-  2. **B1 und B2 aendern keine Zelle** (0 gestrichene, 0 hinzugefuegte Ansprueche in allen 26 gelesenen Karten).
+     Zeiten. **Gemessenes Zeitrauschen:** zwischen Lauf (a) und (c) weicht ein Median um Faktor 0.81-1.10 ab
+     (groesste Abweichung 1.24), zwei Punkte desselben Gitters gegeneinander um hoechstens 1.34; das
+     95-%-Bootstrap-Intervall eines Medians reicht in (c) und (d) von -29 % bis +36 % (Halbbreite bis 19 %;
+     fuer Lauf (a) nicht gespeichert). **Abstand zur Anhebung, deterministisch** (Rechnung auf den gespeicherten
+     Punkten, Gate-Log Abschnitt E): eine Anhebung erscheint erst, wenn der ganze `k = 2`-Block gegen `k = 1` um
+     Faktor 3.4 / 3.0 / 4.6 / 5.5 (Dreieck 16..128) bzw. 4.0 / 4.2 / 6.6 / 5.3 (Torus) billiger wird, ueber alle
+     26 Kurven 2.6-6.6; je Punkt gegenlaeufig verteilt sind das 1.60-2.57. Wird `k = 2` teurer, entsteht bis
+     Faktor 40 keine. An keiner der 2^14 Ecken des Wuerfels `[1/1.5, 1.5]^14` entsteht eine (alle 26 Kurven).
+     **Zufaellig** (Stoerungsstudie im Orakel, geseedet): jede Zeit mit einem unabhaengigen log-uniformen Faktor
+     in `[1/f, f]` multipliziert, Anhebung exakt neu gerechnet, 2000 Ziehungen je Stufe: keine Anhebung bis
+     `f = 1.5`; bei `f = 2` in 0-47 Ziehungen (hoechstens 2.4 %), bei `f = 4` in 53-411. "Keine in 2000
+     Ziehungen" ist schwaecher als "keine Ecke". Die Studie zeigt, dass der Schalter unter Stoerung anspricht;
+     dass er jede Anhebung findet, belegen die Tests, nicht sie. Sie stoert unabhaengig je Punkt um die Zeiten
+     dieser Maschine und laesst die Fehler stehen; ein anderes Kostenverhaeltnis `k = 2` / `k = 1` (andere
+     Maschine, anderer Loeser) ist eine blockweise Verschiebung, dafuer steht der Blockfaktor oben. **Warum
+     keine Anhebung:** bei gleicher Schrittzahl kostet `k = 2` das 1.9- bis 10.1-fache von `k = 1`; ein
+     `k = 2`-Punkt im Zeitbereich des `k = 1`-Blocks ist deshalb entweder dominiert oder liegt selbst auf der
+     Front und unter der `k = 1`-Sehne (so bei `N = 16`, wo `k = 2` mit wenigen Schritten `k = 1` mit vielen
+     schlaegt). Alle Stoerungen sind gerechnet, keine Messung.
+  2. **B1 und B2 aendern keine Zelle** (0 gestrichene Ansprueche in allen 26 gelesenen Karten; "0 hinzugefuegte"
+     gilt nach Konstruktion, eine Wache vergibt nur, wo die registrierte Regel vergibt).
      Das ist **kein zweiter Befund, sondern die Folge von 1**: ohne Anhebung ist das Minimum der Fronten der
-     registrierte Wert. Auf diesen Daten sind A, B1 und B2 nicht unterscheidbar; die Messung ist zwischen ihnen
+     registrierte Wert (bis auf die Rundungsschwelle der Anhebung, 1e-12 relativ). Auf diesen Daten sind A, B1 und B2 nicht unterscheidbar; die Messung ist zwischen ihnen
      neutral und sagt nur, dass B1/B2 hier nichts gekostet haetten.
   3. **Die Front** ist ueberall ein `k = 1`-Block gefolgt von einem `k = 2`-Block, also genau eine Sehne zwischen
      den Gittern; mit wachsendem `N` verschiebt sie sich zum `k = 1`-Block (4-5 `k = 2`-Punkte auf der Front bei
      `N = 16`, einer bei `N = 128`). Das Muster hielt in allen Wiederholungen und Seeds, ist aber weniger stabil
-     als "keine Anhebung": bei `f = 1.25` bleibt es nur in 1262-1952 von 2000 Ziehungen, auf Torus 128 schon bei
+     als "keine Anhebung": bei `f = 1.25` bleibt es in Lauf (a) nur in 1262-1952 von 2000 Ziehungen, auf Torus 128 schon bei
      `f = 1.1` nur in 1812.
-  4. **Kontext-Lesarten.** In 14-38 von 2346 Zellen je Gitter ist `interpolation_robust` falsch; das sind
+  4. **Kontext-Lesarten.** In 14-38 von 2346 Zellen je Gitter ist `interpolation_robust` falsch (Lauf (a); ueber
+     alle 26 Karten 12-48); das sind
      1.1-2.1 % der Zellen, in denen die registrierte Regel auswertbar ist, und 2.2-4.7 % der auswertbaren
      `H0`-Zellen. In jeder wendet eine Kontext-Lesart ein registriertes `H0` in `advantage`, nie umgekehrt.
      **Korrektur (unabhaengige Gegenpruefung, Befund 1; eigener Fehler der ersten Fassung 274e5a9):** dort stand,
@@ -296,39 +310,50 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
      (5, 8, 9, 9, 0, 2, 3, 4); die uebrigen 14-29 liegen auf Sehnen **innerhalb** eines Blocks, wo nur
      `attained_points` widerspricht (die gemessenen Punkte gegen die Sehne desselben Gitters).
   5. **Zellzahlen haengen vom Raster ab, die Flaechen nicht.** Der Rasterschritt ist Faktor 1.259 in der Schranke,
-     das Band zwischen den Gittern auf dem Torus nur Faktor 1.054-1.075 dick: eine Rasterzeile trifft es oder
+     das Band zwischen den Gittern auf dem Torus nur Faktor 1.057-1.075 dick (`e0 / e1`, Seed 1): eine Rasterzeile trifft es oder
      nicht. Die "0" bei Torus 16 ist ein Beinahe-Treffer (Band 0.007968..0.008564, naechste Rasterzeile 0.007943),
      nicht "B3 aendert nichts"; die Flaeche ist dort 0.0094. Die Wiederholung zeigt dasselbe an den Zeiten: bei
      bitgleichen Fehlern aendern sich die Zellzahlen (nicht robust 21 -> 25, 28 -> 35, 38 -> 48, 14 -> 23, 25 -> 26,
      28 -> 26), die gemessene Bandflaeche um hoechstens 4 % (0.238 -> 0.243, 0.322 -> 0.316, 0.368 -> 0.374,
      0.179 -> 0.174, 0.235 -> 0.243, 0.253 -> 0.256), die kleinere Huellkurven-Flaeche um hoechstens 11 %
-     (0.0121 -> 0.0108 auf Torus 32). Zum Vergleichen taugen deshalb die Flaechen; ein Zellanteil ist ausserdem
-     keine Wahrscheinlichkeit (das Raster ist kein Modell von GINO).
+     (0.0121 -> 0.0108 auf Torus 32). Zum Vergleichen taugen deshalb die Flaechen. Weder ein Zellanteil
+     noch eine Flaeche im log-log-Raum ist eine Wahrscheinlichkeit (das Raster ist kein Modell von GINO), und
+     stabil sind die Flaechen nur gegen die Zeiten, nicht gegen den Datensatz (Punkt 6).
   6. **Die Banddicke haengt vom Datensatz ab.** `e0 / e1` auf der Sehne zwischen den Gittern: Dreieck 1.41-1.47
      (Seed 1 und 2), 1.29-1.34 (Seed 3); Torus 1.06-1.08 (Seed 1 und 2), 1.004-1.039 (Seed 3; auf Torus 16
-     verschwindet das Huellkurven-Band fast, Flaeche 0.0005). 50 Proben je Seed; registriert sind 500.
+     verschwindet das Huellkurven-Band fast). Huellkurven-Flaeche fuer Seed 1 / 2 / 3: Dreieck 16
+     0.0478 / 0.0516 / 0.0335, Torus 16 0.0094 / 0.0082 / 0.0005. Die Tabelle zeigt nur Seed 1. 50 Proben je
+     Seed; registriert sind 500.
   7. **Quervergleich.** Bei `N = 32` und Seed 1 sind Datensatz-Digest und Fehler bitgleich mit dem committeten
      Pilot r2 (beide Laeufe); die Zeiten nicht, daher weichen die Sehnenanteile ab (Dreieck 43.9 -> 45.0 -> 43.7 %,
-     Torus 47.6 -> 52.6 -> 47.8 %), die Verhaeltnisse kaum (1.36 -> 1.37, 1.06 -> 1.06).
+     Torus 47.6 -> 52.6 -> 47.8 %), die Verhaeltnisse kaum (1.36 -> 1.37, 1.06 -> 1.06). r2 lief in einer anderen
+     Umgebung (Python 3.13.18); seine Zeiten taugen nicht als Rauschmass fuer diese.
 
   **Grenzen:** Pilot-Ids, nicht die registrierten; 50 statt 500 Proben; Zeiten dieser Maschine, nicht der
-  D5-Maschine, bei `N = 16` ab 0.2 ms je Loesung; `N = 128` einmal gemessen; die GINO-Seite ist ein Raster, kein
-  Modell; kein Phase-1-Ergebnis. **Fuer den Owner:** (i) Zwischen A, B1 und B2 entscheidet diese Messung nichts;
+  D5-Maschine, bei `N = 16` ab 0.2 ms je Loesung; `N = 128` einmal gemessen; was waehrend (c) und (d) sonst auf der Maschine
+  lief, ist nicht protokolliert (kein Testlauf, keine Probe); die GINO-Seite ist ein Raster, kein Modell; kein
+  Phase-1-Ergebnis. **Fuer den Owner:** (i) Zwischen A, B1 und B2 entscheidet diese Messung nichts;
   die Empfehlung "B2, falls B" stuetzt sich weiter allein auf die nachgestellten Faelle (F3, Spiegelfall), die
-  hier nicht auftreten und nach der Stoerungsstudie erst bei Zeitfehlern um Faktor 2 auftraeten. (ii) B3 wuerde
-  auf jedem Gitter Ergebnisse wenden: die Huellkurven-Flaeche ist 0.0005-0.075 Quadratdekaden, auf dem Dreieck
-  rund sechsmal so gross wie auf dem Torus; die Zellzahl 0-9 ist rasterabhaengig und eine untere Schranke, weil
-  die Kontext-Lesart nur im registrierten Auswertbarkeitsbereich liest. (iii) Der groessere Teil der nicht
+  hier nicht auftreten. Auf dieser Maschine braeuchte eine Anhebung ein um Faktor 2.6-6.6 guenstigeres `k = 2`; ueber eine
+  Maschine oder einen Loeser mit anderem Kostenverhaeltnis sagt die Messung nichts. (ii) B3 wuerde auf jedem
+  Gitter Ergebnisse wenden: die Huellkurven-Flaeche ist 0.0005-0.075 Quadratdekaden, bei Seed 1 auf dem Dreieck
+  rund fuenf- bis siebenmal so gross wie auf dem Torus. Auf diesem Raster wendet `block_envelope` 4, 6, 8, 9, 0,
+  2, 3, 4 Zellen (ueber alle Karten 0-9); die Zahl ist rasterabhaengig und gilt nur fuer eine B3, die im
+  registrierten Auswertbarkeitsbereich bleibt. Eine B3 mit dem eigenen Bereich der Huellkurve (Punkt (3) oben,
+  gehaltener Boden) wuerde weit mehr wenden: nach einer Ueberschlagsrechnung der Gegenpruefung (eigene
+  Nachimplementierung, nicht im Orakel, nicht committet) rund 100-900 weitere Zellen je Gitter. Die Bereichswahl
+  wiegt dann schwerer als das Band; sie ist hier nicht gemessen. (iii) Der groessere Teil der nicht
   robusten Zellen betrifft keine der Optionen B1-B3, sondern die Frage, ob zwischen zwei Punkten desselben
   Gitters interpoliert werden darf (`attained_points`); sie ist mit der registrierten Regel entschieden und
   wird unter A nur berichtet.
+
   **Quellen.** Die Primaerquelle zu Fonseca/Fleming 1996 ist verortet (PPSN IV, LNCS 1141, S. 584-593,
   DOI 10.1007/3-540-61723-X_1022; Nachdruck auf der Seite des Erstautors), aus dem Container aber nicht
   abrufbar; die Aussage oben bleibt als Sekundaerdarstellung markiert (eine zweite Suche fand nur dieselbe
   Sekundaerquelle). Kontext zur Fairness von Baselines, ebenfalls nur ueber Abstract und Verlagsangaben belegt:
-  McGreivy und Hakim, Nature Machine Intelligence 6, 1256-1269 (2024), DOI 10.1038/s42256-024-00897-5, finden in
-  79 % (60 von 76) der Arbeiten, die ML gegen ein Standardverfahren fuer stroemungsnahe PDEs vergleichen, eine
-  schwache Baseline; der Volltext ist hier nicht gelesen.
+  McGreivy und Hakim, Nature Machine Intelligence 6, 1256-1269 (2024), DOI 10.1038/s42256-024-00897-5, finden
+  laut Abstract in 79 % (60 von 76) der Arbeiten, die fuer stroemungsnahe PDEs einen Vorteil von ML gegenueber
+  einem Standardverfahren behaupten, eine schwache Baseline; der Volltext ist hier nicht gelesen.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem

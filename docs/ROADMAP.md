@@ -22,7 +22,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
-- [x] **ADR-003 E1d-Pilot: Selbstpruefung, unabhaengige Gegenpruefung, Falsifikationsversuche (2026-12-04,
+- [x] **ADR-003 E1d-Pilot: Selbstpruefung, zwei unabhaengige Gegenpruefungen, Falsifikationsversuche (2026-12-04,
   gleiche Umgebung wie der Eintrag darunter; PR #118).** Der erste Stand (Eintrag darunter) hielt einer
   getrennten, nicht am eigenen Ergebnis verankerten Pruefung nicht in allen Punkten stand. Behoben:
   (1) **falscher Satz in ADR-003** ("ein `H0` in diesem Band stuetzt sich auf die Sehne zwischen den Gittern"):
@@ -40,8 +40,15 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   `f = 1.5` bzw. `2`, erste bei `f = 2` bzw. `4`; Wiederholung mit Seed 1 und zwei weitere Datensatz-Seeds
   (je `N` = 16, 32, 64, beide Gebiete): keine Anhebung, Wachen 0 / 0, gleiches Frontmuster; Fehler der
   Wiederholung bitgleich, Zeitmediane um Faktor 0.81-1.10 verschoben; Zellzahlen schwanken dabei (14 -> 23 auf
-  Torus 16), die gemessene Bandflaeche um hoechstens 4 %. Die Aussage hielt; ihr Abstand zum gemessenen
-  Zeitrauschen ist klein (groesste gemessene Abweichung Faktor 1.24, kleinstes `f` ohne Anhebung 1.5). 27 neue
+  Torus 16), die gemessene Bandflaeche um hoechstens 4 %. Die Aussage hielt. Abstand zum gemessenen
+  Zeitrauschen (ein Median zwischen zwei Laeufen bis Faktor 1.24, zwei Punkte eines Gitters gegeneinander bis
+  1.34, Bootstrap-Intervall eines Medians -29 % bis +36 %): gerechnet auf den gespeicherten Punkten braucht eine
+  Anhebung ein um Faktor 2.6-6.6 guenstigeres `k = 2` (je Punkt gegenlaeufig 1.60-2.57); keine Ecke des Wuerfels
+  `[1/1.5, 1.5]^14` hebt an. Das gilt fuer das Kostenverhaeltnis dieser Maschine. **Zweite Gegenpruefung** (nur
+  Doku gegen Messdateien, eigene Nachimplementierung, alle Kartenzahlen reproduziert): eine falsch gelesene
+  Rauschangabe ("+-19 %" war die Halbbreite eines schiefen Intervalls) und mehrere zu starke Schlusssaetze
+  (Abstand zum Rauschen, "erst bei Faktor 2", B3-Zellzahl als untere Schranke) berichtigt; Gate-Log Abschnitt E.
+  27 neue
   Tests (`test_e1d_pilot_oracle.py`: Flaechen und Sehnentyp gegen geschlossene Formen, Stoerungsstudie,
   Wiederlesen der committeten Messung), 17 neue Mutanten und ein neu gezielter (Katalog 376); alle 18 einzeln
   `KILLED`. Ein CI-Fehlschlag unterwegs (Job "stacked tests" mit numpy 2.5.5 neben 2.5.3: Bitvergleich von

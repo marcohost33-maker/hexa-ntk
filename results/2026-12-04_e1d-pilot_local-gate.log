@@ -87,3 +87,134 @@ D. Open, owner's decisions (nothing here decides them)
  E1d: A / B1 / B2 / B3 / C (this measurement is neutral between A, B1, B2; B3 would turn outcomes on every
    lattice, envelope area 0.0005-0.075 square decades); the 1-ulp clamp; E1b / E1c / E2; freeing the
    preregistration (still DRAFT).
+
+E. Second independent review (docs against the measurement files only), after 1dd1a3d
+ The reviewer rebuilt front, registered rule, guards, both context readings, chord lift and areas without the
+ toolkit and reproduced every stored map count on all 26 maps and all 40 perturbation counts of the re-read.
+ All 48 table cells, every count, range and "x -> y" pair of ADR-003, spec 5b, ROADMAP and section B above
+ came back. Findings and what was done:
+ E1 P1 (my error): "bootstrap interval of one median up to +-19 %" (B5, ADR). 18.7 % is the largest half-width
+    of a skewed interval; the ends reach 0.709 .. 1.359 of the median (-29 % .. +36 %), beyond the "largest
+    measured move 1.24" of the next sentence. Run (a) stores no interval. -> corrected in ADR, spec, ROADMAP;
+    B5 above stays as written and is corrected here.
+ E2 P2: "margin to the measured noise is small (1.24 against 1.5)" compared a measured move with a ladder step
+    (1.1, 1.25, 1.5, 2, 4), not with a threshold. -> deterministic margins computed on the stored points with
+    the toolkit's chord_lift (script and output below): a lift needs the whole k = 2 block cheaper against
+    k = 1 by 2.57-6.62 over the 26 curves (per point, spread both ways: 1.60-2.57); a dearer k = 2 gives none up
+    to 40; no corner of [1/1.5, 1.5]^14 lifts on any curve. Largest move of two points of one lattice against
+    each other between runs (a) and (c): 1.34.
+ E3 P2: "would appear only at timing errors of a factor 2" overstated: 0 of 2000 random draws is weaker than
+    "no corner" (corners at f = 2 do lift on some curves), and the study perturbs around this machine's cost
+    ratio k = 2 / k = 1 and leaves the errors alone. -> ADR says what the study shows and what it does not.
+ E4 P2: the reason given for "no lift" ("k = 2 points in the k = 1 range are far dominated") is wrong at N = 16,
+    where k = 2 points inside the k = 1 time range are on the front. -> reworded: dominated, or on the front
+    and below the k = 1 chord.
+ E5 P2: "between blocks" counts any reading on that chord, not what block_envelope (B3) turns (4, 6, 8, 9, 0,
+    2, 3, 4; the gap is 1, 2, 1 cells where only attained_points disagrees). -> own table column.
+ E6 P2: "the B3 cell count is a lower bound" hid the larger effect: a B3 with the envelope's own evaluability
+    domain would turn far more cells (reviewer's own re-implementation: 96-870 further cells per lattice; NOT
+    reproduced by me, not in the oracle, quoted in the ADR as an estimate of the reviewer). -> ADR says the
+    domain choice outweighs the band and is not measured here.
+ E7 P3: ranges that mixed groups or runs ("53-411", "1262-1952", "14-38", "1.054-1.075", "about six times")
+    -> each now names its run or group. Headline "registered lattices" -> "eight lattices, five registered".
+    "0 added" by the guards holds by construction; only "0 removed" carries information; the corollary is
+    exact up to _LIFT_ROUNDING_FLOOR = 1e-12. Areas are no probability and move with the dataset seed.
+    McGreivy/Hakim: "articles claiming to outperform a standard method" (abstract), not "comparing".
+    Markdown: blank line before "Quellen", "(+)" instead of "*" in the table.
+ E8 note: what else ran on the machine during runs (c) and (d) is not recorded by the oracle. No test suite and
+    no probe ran then (the CI fix 5a12b2a was committed from a separate work tree without a local run); light
+    work (git, editing) did overlap.
+ not done: the pilot r2 ran in another environment (Python 3.13.18); its times are not used as a noise measure.
+
+ script (reads results/*.json, measures nothing; run from the repo root with --corners):
+   | """Deterministic margins of "no lift" on the stored pilot points (reads results/*.json, measures nothing)."""
+   | import itertools, json, math, sys, time
+   | sys.path.insert(0, "src/toolkit")
+   | import phase1_protocol_hex_v3 as pp
+   | 
+   | R = "results/2026-12-04_e1d-"
+   | RUNS = {"a": R + "refinement-sensitivity-pilot_reread.json", "c": R + "pilot_seed1-rep2.json",
+   |         "d2": R + "pilot_seed2.json", "d3": R + "pilot_seed3.json"}
+   | 
+   | 
+   | def lifted(times, errors, owner):
+   |     return any(pp.chord_lift([t for t, o in zip(times, owner) if o == k], [e for e, o in zip(errors, owner) if o == k],
+   |                              times, errors, reference=f"k={k}").lifted for k in pp._REGISTERED_REFINEMENTS)
+   | 
+   | 
+   | def first_scale(times, errors, owner, block, direction):
+   |     """Smallest s on a 0.5 % ladder with a lift when every time of `block` is multiplied by s**direction."""
+   |     s = 1.0
+   |     while s < 40.0:
+   |         s *= 1.005
+   |         if lifted([t * s ** direction if o == block else t for t, o in zip(times, owner)], errors, owner):
+   |             return s
+   |     return None
+   | 
+   | 
+   | corners = "--corners" in sys.argv
+   | for run, path in RUNS.items():
+   |     for case in json.load(open(path))["cases"]:
+   |         n, pts = case["n"], case["points"]
+   |         times = [p["median_wall_time_s"] for p in pts]
+   |         errors = [p["mean_rel_l2"] for p in pts]
+   |         owner = [p["n_solve"] // n for p in pts]
+   |         cheaper = first_scale(times, errors, owner, 2, -1)
+   |         dearer = first_scale(times, errors, owner, 2, +1)
+   |         row = f"{run:2s} {case['domain'][:8]:8s} N={n:3d} k=2 cheaper by {cheaper:.2f} (per point {math.sqrt(cheaper):.2f})" \
+   |               f" | k=2 dearer: {'none up to 40' if dearer is None else f'{dearer:.2f}'}"
+   |         if corners:
+   |             t0 = time.time(); hit = 0
+   |             for f in (1.5,):
+   |                 for signs in itertools.product((1 / f, f), repeat=len(times)):
+   |                     hit += lifted([t * s for t, s in zip(times, signs)], errors, owner)
+   |             row += f" | corners of [1/1.5, 1.5]^14 with a lift: {hit} of {2 ** len(times)} ({time.time() - t0:.0f} s)"
+   |         print(row, flush=True)
+   | 
+   | lo = hi = 1.0
+   | half = 0.0
+   | for run in ("c", "d2", "d3"):
+   |     for case in json.load(open(RUNS[run]))["cases"]:
+   |         for p in case["points"]:
+   |             a, b = p["wall_time_ci_s"]; m = p["median_wall_time_s"]
+   |             lo, hi, half = min(lo, a / m), max(hi, b / m), max(half, (b - a) / 2 / m)
+   | print(f"bootstrap interval of one median, runs c/d: ends {lo:.3f} .. {hi:.3f} of the median, half-width up to {half:.3f}")
+   | a = {(c["domain"], c["n"]): c for c in json.load(open(RUNS["a"]))["cases"]}
+   | c_ = {(c["domain"], c["n"]): c for c in json.load(open(RUNS["c"]))["cases"]}
+   | rel = []
+   | for key, case in c_.items():
+   |     r = [p["median_wall_time_s"] / q["median_wall_time_s"] for p, q in zip(case["points"], a[key]["points"])]
+   |     rel.append((max(r) / min(r), key))
+   | print("largest relative shift of two points inside one lattice, run c against a:", max(rel))
+   | for dom in ("triangle_dirichlet", "torus_periodic"):
+   |     r2 = json.load(open(f"results/2026-11-05_t1-baseline-refinement-pilot_r2_{dom}.json"))
+   |     print(dom, "r2 keys", [k for k in r2][:12])
+ output:
+   a  triangle N= 16 k=2 cheaper by 3.41 (per point 1.85) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   a  triangle N= 32 k=2 cheaper by 3.00 (per point 1.73) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   a  triangle N= 64 k=2 cheaper by 4.60 (per point 2.14) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   a  triangle N=128 k=2 cheaper by 5.51 (per point 2.35) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (14 s)
+   a  torus_pe N= 16 k=2 cheaper by 4.02 (per point 2.01) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   a  torus_pe N= 32 k=2 cheaper by 4.25 (per point 2.06) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   a  torus_pe N= 64 k=2 cheaper by 6.62 (per point 2.57) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   a  torus_pe N=128 k=2 cheaper by 5.32 (per point 2.31) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   c  triangle N= 16 k=2 cheaper by 3.26 (per point 1.81) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   c  triangle N= 32 k=2 cheaper by 2.57 (per point 1.60) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   c  triangle N= 64 k=2 cheaper by 4.31 (per point 2.08) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   c  torus_pe N= 16 k=2 cheaper by 3.53 (per point 1.88) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   c  torus_pe N= 32 k=2 cheaper by 3.86 (per point 1.97) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   c  torus_pe N= 64 k=2 cheaper by 6.11 (per point 2.47) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   d2 triangle N= 16 k=2 cheaper by 3.64 (per point 1.91) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   d2 triangle N= 32 k=2 cheaper by 3.00 (per point 1.73) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d2 triangle N= 64 k=2 cheaper by 4.31 (per point 2.08) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   d2 torus_pe N= 16 k=2 cheaper by 3.66 (per point 1.91) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   d2 torus_pe N= 32 k=2 cheaper by 3.39 (per point 1.84) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   d2 torus_pe N= 64 k=2 cheaper by 5.67 (per point 2.38) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   d3 triangle N= 16 k=2 cheaper by 3.34 (per point 1.83) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   d3 triangle N= 32 k=2 cheaper by 3.28 (per point 1.81) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d3 triangle N= 64 k=2 cheaper by 4.31 (per point 2.08) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   d3 torus_pe N= 16 k=2 cheaper by 3.94 (per point 1.99) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d3 torus_pe N= 32 k=2 cheaper by 3.90 (per point 1.98) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d3 torus_pe N= 64 k=2 cheaper by 6.30 (per point 2.51) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   bootstrap interval of one median, runs c/d: ends 0.709 .. 1.359 of the median, half-width up to 0.187
+   largest relative shift of two points inside one lattice, run c against a: (1.3360040566332545, ('torus_periodic', 32))
