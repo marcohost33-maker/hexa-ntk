@@ -19,6 +19,7 @@ import itertools
 import json
 import math
 import pathlib
+import sys
 import tempfile
 import unittest
 
@@ -2016,6 +2017,498 @@ class TestRefinedCurveInTheDecision(unittest.TestCase):
         self.assertFalse(before.rules[0].evaluable)
         self.assertTrue(now.rules[0].evaluable)
         self.assertLess(now.rules[0].baseline_value, min(self.curve))   # e_base(100 s) from the k = 2 block
+
+
+class TestRegisteredBaselineCurve(unittest.TestCase):
+    """Follow-up of ADR-003 E1 (#116): one producer whose output is the registered curve by construction.
+    The general producer keeps refinements=(1,) as default, and that default curve is refused since E1."""
+
+    def test_every_registered_setting_is_pinned_and_none_is_a_parameter(self):
+        import inspect
+        from unittest import mock
+        self.assertEqual(list(inspect.signature(pp.registered_baseline_curve).parameters),
+                         ["config", "u0", "truth", "lattice", "timed_samples"])
+        with mock.patch.object(pp, "baseline_cost_accuracy_curve", return_value=("sentinel",)) as producer:
+            out = pp.registered_baseline_curve("config", "u0", "truth", "lattice", timed_samples=3)
+        self.assertEqual(out, ("sentinel",))
+        producer.assert_called_once_with(
+            "config", "u0", "truth", "lattice", steps_grid=_REGISTERED_STEPS, protocol=pp.TimingProtocol(),
+            timed_samples=3, rtol=1e-12, clock=pp.time.perf_counter, refinements=(1, 2), prolongation="linear",
+            richardson=False)
+
+    def test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not(self):
+        # N = 16 is a registered lattice (test set resolution_ood); with one input the first refusal a
+        # registered curve can meet is the sample count, which the gate reads after steps, n, n_solve,
+        # domain, the task settings, the tolerance, the timing protocol and the clock of that point.
+        config = HeatOperatorTaskConfig()
+        data = generate_dataset(config, n=16, sample_ids=[100000], dataset_seed=1)
+        points = pp.registered_baseline_curve(config, data["u0"], data["uT"], data["lattice"], timed_samples=1)
+        self.assertEqual([(p.n, p.steps, p.n_solve, p.prolongation, p.scheme, p.clock) for p in points],
+                         [(16, s, 16 * k, "none" if k == 1 else "linear", "cn", "time.perf_counter")
+                          for k in (1, 2) for s in _REGISTERED_STEPS])
+        kwargs = {"test_set": "resolution_ood", "n": 16, "errors": _raw_errors(), "sample_ids": _IDS,
+                  "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS),
+                  "run_manifest": pp.build_run_manifest(_manifest_fields()), "gino_latency_times_s": [4.0] * 10}
+        with self.assertRaisesRegex(pp.DecisionInputError, r"steps=1 has sample_count 1;"):
+            pp.decide_preregistered(baseline_curve=points, **kwargs)
+        default = pp.baseline_cost_accuracy_curve(config, data["u0"], data["uT"], data["lattice"], timed_samples=1)
+        with self.assertRaisesRegex(pp.DecisionInputError, "are not the registered steps"):
+            pp.decide_preregistered(baseline_curve=default, **kwargs)
+
+
+def _front_reading(name, ks, upper, latency, times, errors):
+    runtime, accuracy, verdict = pp._rules(upper, latency, times, errors)
+    return pp.FrontReading(name, ks, verdict, (runtime, accuracy))
+
+
+class TestRefinementSensitivity(unittest.TestCase):
+    """ADR-003 E1d (review of #116, F3): a refined point above a chord of the k = 1 points raises the
+    interpolated baseline. The report reads the decision block by block; it changes no rule."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.errors = _raw_errors()
+        cls.upper = pp.paired_bootstrap_iqm(cls.errors, sample_ids=_IDS)[""].high   # about 0.153
+        cls.times = [float(s) for s in _REGISTERED_STEPS]
+        cls.curve = [0.4 / t for t in cls.times]
+        cls.manifest = pp.build_run_manifest(_manifest_fields())
+
+    def kwargs(self, curve, latency=3.92):
+        return {"test_set": "id", "n": 32, "errors": self.errors, "sample_ids": _IDS,
+                "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS), "run_manifest": self.manifest,
+                "gino_latency_times_s": [latency] * 10, "baseline_curve": curve}
+
+    def planted(self, point=None, k2_times=None, k2_errors=None):
+        """The registered curve; ``point`` replaces the steps=2 point of an otherwise dominated k = 2 block."""
+        k2_times = [_ECHO_TIME * t for t in self.times] if k2_times is None else list(k2_times)
+        k2_errors = [_ECHO_ERROR * e for e in self.curve] if k2_errors is None else list(k2_errors)
+        if point is not None:
+            k2_times[1], k2_errors[1] = point
+        return _registered_curve(self.times, self.curve, n=32, k2_times=k2_times, k2_errors=k2_errors)
+
+    def test_the_bound_of_the_fixture_sits_between_the_two_baseline_values(self):
+        # Premise of the F3 cases: e_k1(3.92 s) = 0.4 / 3.92 = 0.102 < upper < 0.156 (the planted point).
+        self.assertLess(0.4 / 3.92, self.upper)
+        self.assertLess(self.upper, 0.156)
+
+    def test_a_dominated_block_changes_nothing(self):
+        curve = self.planted()
+        report = pp.refinement_sensitivity(**self.kwargs(curve))
+        decision = pp.decide_preregistered(**self.kwargs(curve))
+        self.assertEqual((report.registered_verdict, report.decision_record_sha256, report.test_set, report.n),
+                         ("H0", decision.record_sha256, "id", 32))
+        self.assertEqual([(f.name, f.refinements) for f in report.fronts],
+                         [("k=1", (1,)), ("k=2", (2,)), ("all", (1, 2))])
+        # The dominated block alone is the weaker baseline (0.158 at 3.92 s, above the bound): on its own
+        # it grants what the front of all blocks refuses. A block's own verdict is context, no criterion.
+        self.assertEqual([f.verdict for f in report.fronts], ["H0", "advantage", "H0"])
+        self.assertEqual([(g.name, g.fronts, g.verdict) for g in report.guarded],
+                         [("reference_or_all", ("k=1", "all"), "H0"), ("every_front", ("k=1", "k=2", "all"), "H0")])
+        self.assertTrue(report.guards_agree)
+        lift = report.chord_lift
+        # The front of all blocks IS the k = 1 front: measured points answer exactly, the ratios are 1.0.
+        self.assertEqual((lift.reference, lift.error_ratio_max, lift.time_ratio_max, lift.lifted),
+                         ("k=1", 1.0, 1.0, False))
+        self.assertEqual((lift.error_ratio_at_gino_latency, lift.time_ratio_at_gino_bound), (1.0, 1.0))
+        for g in report.guarded:          # a tie names the reference front
+            self.assertEqual([r.basis for r in g.rules], ["k=1", "k=1"])
+            self.assertEqual([r.extended_domain for r in g.rules], [False, False])
+
+    def test_the_report_is_a_diagnostic_json_record_bound_to_the_decision(self):
+        curve = self.planted((3.92, 0.156))
+        record = pp.refinement_sensitivity(**self.kwargs(curve)).to_dict()
+        json.dumps(record, allow_nan=False)
+        self.assertEqual((record["schema"], record["grade"], record["adr"], record["protocol"]),
+                         ("hexantk_phase1_refinement_sensitivity_v1", "diagnostic", "ADR-003 E1d", pp.PROTOCOL_ID))
+        self.assertEqual(record["decision_record_sha256"],
+                         pp.decide_preregistered(**self.kwargs(curve)).to_dict()["record_sha256"])
+        self.assertEqual(record["fronts"][2]["rules"],
+                         pp.decide_preregistered(**self.kwargs(curve)).to_dict()["rules"])
+        self.assertEqual(sorted(record["guarded"][0]["rules"][0]["values"]), ["all", "k=1"])
+        self.assertEqual(sorted(record["guarded"][1]["rules"][0]["values"]), ["all", "k=1", "k=2"])
+
+    def test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported(self):
+        # F3 as reproduced in results/2026-12-02_e1-chord-lift.log: (3.92 s, 0.156) is not dominated
+        # (the k = 1 point at 2 s has 0.2) and lies above the k = 1 chord (0.102 at 3.92 s).
+        report = pp.refinement_sensitivity(**self.kwargs(self.planted((3.92, 0.156))))
+        self.assertEqual(report.registered_verdict, "advantage")
+        self.assertEqual({f.name: f.verdict for f in report.fronts},
+                         {"k=1": "H0", "k=2": "advantage", "all": "advantage"})
+        self.assertEqual([g.verdict for g in report.guarded], ["H0", "H0"])
+        self.assertFalse(report.guards_agree)
+        runtime, accuracy = report.guarded[0].rules
+        self.assertEqual((runtime.rule, runtime.evaluable, runtime.claim, runtime.basis, runtime.extended_domain),
+                         ("equal_runtime", True, False, "k=1", False))
+        self.assertAlmostEqual(runtime.baseline_value, 0.4 / 3.92, places=12)
+        self.assertEqual(dict(runtime.values)["all"], 0.156)
+        self.assertEqual((accuracy.rule, accuracy.claim, accuracy.basis), ("equal_accuracy", False, "k=1"))
+        self.assertAlmostEqual(accuracy.baseline_value, 0.4 / self.upper, places=9)
+        lift = report.chord_lift
+        self.assertTrue(lift.lifted)
+        self.assertAlmostEqual(lift.error_ratio_at_gino_latency, 0.156 / (0.4 / 3.92), places=12)
+        # The largest lift sits at the planted knot itself.
+        self.assertEqual((lift.error_ratio_max, lift.error_ratio_at_time_s), (lift.error_ratio_at_gino_latency, 3.92))
+        self.assertGreater(lift.time_ratio_max, 1.5)
+        self.assertEqual(lift.time_ratio_at_rel_l2, 0.156)
+        self.assertGreater(lift.time_ratio_at_gino_bound, 1.0)
+
+    def test_the_same_point_dominated_or_below_the_chord_leaves_every_reading_at_h0(self):
+        for name, point, lifted in (("dominated", (3.92, 0.21), False), ("below the chord", (3.92, 0.101), False)):
+            with self.subTest(name):
+                report = pp.refinement_sensitivity(**self.kwargs(self.planted(point)))
+                self.assertEqual(report.registered_verdict, "H0")
+                self.assertTrue(report.guards_agree)
+                self.assertEqual(report.chord_lift.lifted, lifted)
+        below = pp.refinement_sensitivity(**self.kwargs(self.planted((3.92, 0.101))))
+        # A point under the chord strengthens the baseline: the ratio at GINO is below 1 and the guard
+        # takes its value from the front of all blocks.
+        self.assertLess(below.chord_lift.error_ratio_at_gino_latency, 1.0)
+        self.assertEqual(below.chord_lift.error_ratio_max, 1.0)
+        self.assertEqual([r.basis for r in below.guarded[0].rules], ["all", "all"])
+
+    def test_the_guard_keeps_what_e1_is_for(self):
+        # ADR-003 E1 ("Entscheidbarkeit"): at 100 s the k = 1 front (1..64 s) has no equal-runtime value;
+        # the k = 2 block makes the rule evaluable, and the guarded reading keeps that, marked as such.
+        k2_times = [2.1 * t for t in self.times]
+        curve = self.planted(k2_times=k2_times, k2_errors=[0.9 * 0.4 / t for t in k2_times])
+        report = pp.refinement_sensitivity(**self.kwargs(curve, latency=100.0))
+        self.assertFalse(report.fronts[0].rules[0].evaluable)
+        for guarded in report.guarded:
+            runtime = guarded.rules[0]
+            self.assertEqual((runtime.evaluable, runtime.extended_domain, dict(runtime.values)["k=1"]),
+                             (True, True, None))
+            self.assertEqual(runtime.baseline_value, report.fronts[2].rules[0].baseline_value)
+            self.assertEqual(guarded.verdict, report.registered_verdict)
+        self.assertIsNone(report.chord_lift.error_ratio_at_gino_latency)
+
+    def test_the_mirror_case_needs_the_guard_over_every_front(self):
+        # A k = 1 point above a chord of the k = 2 block: k = 2 at (3 s, 0.187) and (6 s, 0.0935) reaches
+        # 0.140 at 4 s on its own chord; the k = 1 point (4 s, 0.17) is not dominated and lifts the front of
+        # all blocks to 0.17. The guard "k = 1 front or front of all blocks" (E1d option B as worded) reads
+        # 0.17 on both and keeps the claim; only the guard over every front sees the k = 2 front.
+        k1_errors = [0.68 / t for t in self.times]
+        k2_times = [1.5 * t for t in self.times]
+        k2_errors = [0.561 / t for t in k2_times]
+        curve = _registered_curve(self.times, k1_errors, n=32, k2_times=k2_times, k2_errors=k2_errors)
+        report = pp.refinement_sensitivity(**self.kwargs(curve, latency=4.0))
+        self.assertEqual({f.name: f.verdict for f in report.fronts},
+                         {"k=1": "advantage", "k=2": "H0", "all": "advantage"})
+        self.assertEqual({g.name: g.verdict for g in report.guarded},
+                         {"reference_or_all": "advantage", "every_front": "H0"})
+        self.assertFalse(report.guards_agree)
+        runtime = report.guarded[1].rules[0]
+        self.assertEqual((runtime.basis, runtime.claim), ("k=2", False))
+        self.assertAlmostEqual(runtime.baseline_value, 0.561 / 4.0, places=12)
+        self.assertAlmostEqual(dict(runtime.values)["all"], 0.17, places=12)
+        # The lift over the k = 1 front does not show it (the front of all blocks is nowhere above it);
+        # the lift over the k = 2 front does: one lift per block, none singled out.
+        self.assertFalse(report.chord_lift.lifted)
+        self.assertEqual([(lift.reference, lift.lifted) for lift in report.chord_lifts],
+                         [("k=1", False), ("k=2", True)])
+        self.assertAlmostEqual(report.chord_lifts[1].error_ratio_at_gino_latency, 0.17 / (0.561 / 4.0), places=12)
+        # Inside each block the chord is realizable: the block envelope reads the k = 2 chord and refuses.
+        self.assertEqual([c.verdict for c in report.context], ["H0", "advantage"])
+        self.assertFalse(report.interpolation_robust)
+
+    def test_the_decisions_checks_apply_first(self):
+        with self.assertRaisesRegex(pp.DecisionInputError, "are not the registered steps"):
+            pp.refinement_sensitivity(**self.kwargs(_curve_points(self.times, self.curve, n=32)))
+
+    def test_a_front_of_all_blocks_that_differs_from_the_record_is_refused(self):
+        from unittest import mock
+        real, calls = pp._rules, []
+
+        def other_on_the_union(upper, latency, times, errors):
+            calls.append(len(times))
+            return real(upper, latency * (2.0 if len(times) == 14 and len(calls) > 1 else 1.0), times, errors)
+
+        with mock.patch.object(pp, "_rules", side_effect=other_on_the_union):
+            with self.assertRaisesRegex(pp.DecisionProvenanceError, "does not reproduce the decision record"):
+                pp.refinement_sensitivity(**self.kwargs(self.planted()))
+        self.assertEqual(calls, [14, 7, 7, 14])     # the decision, k = 1, k = 2, all blocks
+
+    def test_an_all_zero_error_table_is_reported(self):
+        report = pp.refinement_sensitivity(**{**self.kwargs(self.planted()), "errors": np.zeros_like(self.errors)})
+        # Upper bound 0: equal runtime claims (0 < e_base), equal accuracy hits the floor on every front.
+        self.assertEqual((report.registered_verdict, report.guards_agree), ("advantage", True))
+        self.assertIsNone(report.chord_lift.time_ratio_at_gino_bound)     # a zero bound has no time on a front
+        self.assertEqual([r.evaluable for r in report.guarded[1].rules], [True, False])
+        self.assertEqual((report.guarded[1].rules[1].basis, report.guarded[1].rules[1].baseline_value), (None, None))
+
+    def test_a_guard_refuses_where_the_registered_rule_is_not_evaluable(self):
+        # Independent review 2026-12-03, finding 1: the first guard skipped a front on which a rule is not
+        # evaluable. The front of all blocks is not evaluable exactly where the baseline is strong, so the
+        # guard claimed from a dominated block what the registered rule refuses.
+        # (a) equal runtime: k = 2 reaches 0.01 at 5 s and ends the front of all blocks there; at 40 s
+        #     only the dominated k = 1 block (20 / t = 0.5) is evaluable and grants the claim on its own.
+        curve = _registered_curve(self.times, [20.0 / t for t in self.times], n=32,
+                                  k2_times=[0.5, 0.8, 1.2, 2.5, 3.0, 4.5, 5.0],
+                                  k2_errors=[9.0, 5.5, 3.0, 1.1, 0.3, 0.05, 0.01])
+        report = pp.refinement_sensitivity(**self.kwargs(curve, latency=40.0))
+        self.assertEqual({f.name: f.verdict for f in report.fronts}, {"k=1": "advantage", "k=2": "H0", "all": "H0"})
+        self.assertFalse(report.fronts[2].rules[0].evaluable)
+        self.assertEqual([g.verdict for g in report.guarded], ["H0", "H0"])
+        for guarded in report.guarded:
+            runtime = guarded.rules[0]
+            self.assertEqual((runtime.evaluable, runtime.claim, runtime.baseline_value, runtime.basis,
+                              runtime.extended_domain), (False, False, None, None, False))
+            self.assertAlmostEqual(dict(runtime.values)["k=1"], 0.5, places=12)   # visible, not used
+        self.assertTrue(report.guards_agree)
+        # (b) equal accuracy: the fastest k = 1 point (1 s, 0.1) is already below the bound 0.153, so the
+        #     registered rule has no equal-accuracy value; a dominated k = 2 block reaches the bound after
+        #     about 2000 s and would grant "faster than the baseline" to a GINO that takes 50 s.
+        curve = _registered_curve(self.times, [0.1 / t for t in self.times], n=32,
+                                  k2_times=[101.0 * t for t in self.times], k2_errors=[3.1 / t for t in self.times])
+        report = pp.refinement_sensitivity(**self.kwargs(curve, latency=50.0))
+        self.assertEqual({f.name: f.verdict for f in report.fronts}, {"k=1": "H0", "k=2": "advantage", "all": "H0"})
+        self.assertEqual([g.verdict for g in report.guarded], ["H0", "H0"])
+        accuracy = report.guarded[1].rules[1]
+        self.assertEqual((accuracy.evaluable, accuracy.claim, accuracy.extended_domain), (False, False, False))
+        self.assertGreater(dict(accuracy.values)["k=2"], 2000.0)
+        self.assertTrue(report.guards_agree and report.interpolation_robust)
+
+    def _sampled_readings(self, seed, count):
+        """Deterministic curves (two blocks of 7 points scattered around 1/t) at random GINO operating points."""
+        rng = np.random.default_rng(seed)
+        for _ in range(count):
+            blocks = []
+            for scale in (1.0, rng.uniform(0.8, 3.0)):
+                times = scale * np.asarray(self.times) * rng.uniform(0.7, 1.4, size=7)
+                blocks.append((times, rng.uniform(0.2, 0.6) / times * rng.uniform(0.6, 1.6, size=7)))
+            latency = float(rng.uniform(0.6, 150.0))
+            upper = float(0.4 / latency * rng.uniform(0.5, 2.0))     # near the fronts: the readings can differ
+            both = (np.concatenate([b[0] for b in blocks]), np.concatenate([b[1] for b in blocks]))
+            fronts = (_front_reading("k=1", (1,), upper, latency, *blocks[0]),
+                      _front_reading("k=2", (2,), upper, latency, *blocks[1]),
+                      _front_reading("all", (1, 2), upper, latency, *both))
+            guarded = (pp._guarded_reading("reference_or_all", (fronts[0], fronts[2]), "k=1", fronts[2]),
+                       pp._guarded_reading("every_front", fronts, "k=1", fronts[2]))
+            envelope = [pp._block_envelope_values(t, e, upper, latency) for t, e in blocks]
+            attained = pp._attained_values(list(both[0]), list(both[1]), upper, latency)
+            context = (
+                pp._context_reading("block_envelope", [(("k=1", envelope[0][i]), ("k=2", envelope[1][i]))
+                                                       for i in range(2)], fronts[2]),
+                pp._context_reading("attained_points", [(("points", attained[i]),) for i in range(2)], fronts[2]))
+            yield upper, latency, blocks, both, fronts, guarded, context
+
+    def test_a_guarded_reading_is_never_weaker_than_the_registered_decision(self):
+        # The property the guards are for, stated on the outcome and not on the formula: a guard removes
+        # claims of the registered rule and never adds one. Counted separately per direction (the first
+        # version of this test counted "disagree" as one number and passed 14 guard-weaker cases).
+        seen = {"kept": 0, "removed": 0, "block_claims_where_registered_refuses": 0, "extended": 0}
+        for upper, latency, _, _, fronts, guarded, _ in self._sampled_readings(43103, 400):
+            registered = fronts[2]
+            for reading in guarded:
+                members = [f for f in fronts if f.name in reading.fronts]
+                for i, rule in enumerate(reading.rules):
+                    base = registered.rules[i]
+                    self.assertEqual(rule.evaluable, base.evaluable)
+                    self.assertFalse(rule.claim and not base.claim)                      # never added
+                    lone = any(f.rules[i].claim for f in members) and not base.evaluable
+                    seen["block_claims_where_registered_refuses"] += lone
+                    if not base.evaluable:
+                        self.assertEqual((rule.claim, rule.baseline_value, rule.basis, rule.extended_domain),
+                                         (False, None, None, False))
+                        continue
+                    self.assertLessEqual(rule.baseline_value, base.baseline_value)       # never weaker
+                    self.assertEqual(rule.baseline_value,
+                                     min(f.rules[i].baseline_value for f in members if f.rules[i].evaluable))
+                    # The comparison of the rule itself, on the guarded value.
+                    self.assertEqual(rule.claim, upper < rule.baseline_value if i == 0
+                                     else latency < rule.baseline_value)
+                    self.assertEqual(rule.extended_domain, not members[0].rules[i].evaluable)
+                    seen["extended"] += rule.extended_domain
+                    if base.claim:
+                        seen["kept" if rule.claim else "removed"] += 1
+                self.assertEqual(reading.verdict, "advantage" if any(r.claim for r in reading.rules) else "H0")
+                self.assertFalse(reading.verdict == "advantage" and registered.verdict == "H0")
+        # Every branch occurs (counts fixed by the seed; a zero would make the test vacuous).
+        for key, count in seen.items():
+            self.assertGreater(count, 10, key)
+
+    def test_the_readings_are_ordered_from_strictest_to_most_lenient(self):
+        # Per rule, where the registered rule is evaluable:
+        #   every_front <= block_envelope <= attained_points   and   every_front <= registered <= attained_points.
+        # block_envelope (chords inside one block only) lies on either side of the registered value.
+        seen = {"envelope_above_registered": 0, "envelope_below_registered": 0, "attained_adds_a_claim": 0,
+                "envelope_adds_a_claim": 0, "envelope_removes_a_claim": 0}
+        for upper, latency, blocks, both, fronts, guarded, context in self._sampled_readings(51217, 400):
+            registered, strict = fronts[2], guarded[1]
+            envelope, attained = context
+            self.assertEqual((envelope.fronts, attained.fronts), (("k=1", "k=2"), ("points",)))
+            for i in range(2):
+                base = registered.rules[i]
+                for reading in context:
+                    self.assertEqual(reading.rules[i].evaluable, base.evaluable)
+                if not base.evaluable:
+                    self.assertEqual([(c.rules[i].claim, c.rules[i].baseline_value) for c in context],
+                                     [(False, None), (False, None)])
+                    continue
+                low, mid, high = (r.rules[i].baseline_value for r in (strict, envelope, attained))
+                self.assertLessEqual(low, mid * (1.0 + 1e-12))
+                self.assertLessEqual(mid, high * (1.0 + 1e-12))
+                self.assertLessEqual(low, base.baseline_value)
+                self.assertLessEqual(base.baseline_value, high * (1.0 + 1e-12))
+                # Claims follow the values: the same comparison on each reading's own value.
+                gino = upper if i == 0 else latency
+                for reading in context:
+                    self.assertEqual(reading.rules[i].claim, gino < reading.rules[i].baseline_value)
+                # attained_points by its definition: the best measured point that is no slower / no worse.
+                times, errors = both
+                expected = (min(e for t, e in zip(times, errors) if t <= latency) if i == 0
+                            else min(t for t, e in zip(times, errors) if e <= upper))
+                self.assertEqual(high, expected)
+                seen["envelope_above_registered"] += mid > base.baseline_value * (1.0 + 1e-9)
+                seen["envelope_below_registered"] += mid < base.baseline_value * (1.0 - 1e-9)
+                seen["attained_adds_a_claim"] += attained.rules[i].claim and not base.claim
+                seen["envelope_adds_a_claim"] += envelope.rules[i].claim and not base.claim
+                seen["envelope_removes_a_claim"] += base.claim and not envelope.rules[i].claim
+                self.assertFalse(base.claim and not attained.rules[i].claim)
+                self.assertFalse(strict.rules[i].claim and not envelope.rules[i].claim)
+        for key, count in seen.items():
+            self.assertGreater(count, 5, key)
+
+    def test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks(self):
+        # k = 1 saturates at (4 s, 0.1); k = 2 is dominated until (16 s, 0.02). The front of all blocks joins
+        # the two by a chord: at 8 s it reads sqrt(0.1 * 0.02) = 0.0447, a value no measured point and no
+        # step count of either block reaches. Inside one block the best a run of 8 s has is the k = 1 floor.
+        k1_t, k1_e = [1.0, 2.0, 4.0, 8.0], [0.4, 0.2, 0.1, 0.1]
+        k2_t, k2_e = [2.0, 4.0, 8.0, 16.0], [0.9, 0.5, 0.3, 0.02]
+        self.assertAlmostEqual(pp.error_at_time(k1_t + k2_t, k1_e + k2_e, 8.0), math.sqrt(0.1 * 0.02), places=12)
+        self.assertEqual(pp._block_envelope_values(k1_t, k1_e, 0.05, 8.0), (0.1, None))    # floor held; 0.05 unreached
+        self.assertEqual(pp._block_envelope_values(k2_t, k2_e, 0.05, 8.0)[0], 0.3)        # its own measured point
+        self.assertEqual(pp._attained_values(k1_t + k2_t, k1_e + k2_e, 0.05, 8.0), (0.1, 16.0))
+        # Before a block's fastest point it has no run; above its coarsest error its fastest point suffices.
+        self.assertEqual(pp._block_envelope_values(k2_t, k2_e, 0.95, 1.5), (None, 2.0))
+        # Inside a block the chord is read as before.
+        e_mid, t_mid = pp._block_envelope_values(k1_t, k1_e, 0.15, 3.0)
+        self.assertAlmostEqual(e_mid, pp.error_at_time(k1_t, k1_e, 3.0), places=15)
+        self.assertAlmostEqual(t_mid, pp.time_at_error(k1_t, k1_e, 0.15), places=15)
+
+    def test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run(self):
+        # End to end: k = 1 follows 0.4 / t up to 4 s and then saturates at 0.1; k = 2 is dominated up to
+        # 5 s and reaches 0.02 at 17 s. The front of all blocks joins (4 s, 0.1) and (17 s, 0.02) by a chord
+        # between two lattices; a GINO at 12 s is compared with 0.029 there.
+        k1_errors = [0.4, 0.2, 0.1, 0.1001, 0.1002, 0.1003, 0.1004]     # saturated: dominated after 4 s
+        k2_times = [2.1, 3.0, 5.0, 17.0, 33.0, 65.0, 128.0]
+        k2_errors = [0.9, 0.5, 0.3, 0.02, 0.01, 0.005, 0.0025]
+        curve = _registered_curve(self.times, k1_errors, n=32, k2_times=k2_times, k2_errors=k2_errors)
+        latency = 12.0
+        report = pp.refinement_sensitivity(**self.kwargs(curve, latency=latency))
+        registered = report.fronts[2].rules[0]
+        chord = 0.1 * (0.02 / 0.1) ** (math.log(latency / 4.0) / math.log(17.0 / 4.0))
+        self.assertAlmostEqual(registered.baseline_value, chord, places=12)                # about 0.029
+        self.assertLess(chord, self.upper)
+        self.assertEqual(report.registered_verdict, "H0")
+        envelope, attained = report.context
+        self.assertEqual((envelope.name, attained.name), ("block_envelope", "attained_points"))
+        # Read without a chord between two lattices: k = 1 holds its floor 0.1, k = 2 reads its own chord
+        # from (5 s, 0.3) to (17 s, 0.02), 0.043 at 12 s (a step count between two measured ones); no
+        # measured point within 12 s is below 0.1. The registered value 0.029 is 1.5 times stricter than
+        # the block envelope and 3.4 times stricter than the measured points. The bound 0.153 is above all.
+        in_block = 0.3 * (0.02 / 0.3) ** (math.log(latency / 5.0) / math.log(17.0 / 5.0))
+        self.assertAlmostEqual(envelope.rules[0].baseline_value, in_block, places=12)
+        self.assertEqual(envelope.rules[0].basis, "k=2")
+        self.assertEqual(dict(envelope.rules[0].values)["k=1"], 0.1)
+        self.assertEqual((attained.rules[0].baseline_value, attained.rules[0].basis), (0.1, "points"))
+        self.assertGreater(in_block / registered.baseline_value, 1.4)
+        self.assertGreater(0.1 / registered.baseline_value, 3.3)
+        self.assertEqual([c.verdict for c in report.context], ["H0", "H0"])
+        self.assertTrue(report.guards_agree and report.interpolation_robust)
+        # The same curve with a GINO between the chord and the block envelope (errors scaled to a bound of
+        # 0.038): registered H0 against a value that exists only on the chord; both context readings claim.
+        scaled = {**self.kwargs(curve, latency=latency), "errors": self.errors / 4.0}
+        report = pp.refinement_sensitivity(**scaled)
+        upper = report.fronts[2].rules[0].gino_upper_rel_l2
+        self.assertTrue(chord < upper < in_block)
+        self.assertEqual(report.registered_verdict, "H0")
+        self.assertEqual([g.verdict for g in report.guarded], ["H0", "H0"])
+        self.assertEqual([c.verdict for c in report.context], ["advantage", "advantage"])
+        self.assertEqual((report.guards_agree, report.interpolation_robust), (True, False))
+        self.assertEqual([lift.lifted for lift in report.chord_lifts], [False, False])
+
+    def test_exact_ties_keep_the_strict_inequality_of_the_rule(self):
+        # Review round 2, F2: the samplers draw continuous operating points and never hit a measured
+        # point. A GINO exactly as fast (or exactly as accurate) as a measured point has no advantage:
+        # the point counts for the baseline ("no slower", "no worse"), and equality is no claim.
+        times, errors = [1.0, 2.0, 4.0], [0.4, 0.2, 0.1]
+        self.assertEqual(pp._attained_values(times, errors, 0.2, 2.0), (0.2, 2.0))
+        # At a block's fastest point and at its floor the block has a value: the measured one.
+        self.assertEqual(pp._block_envelope_values(times, errors, 0.1, 1.0), (0.4, 4.0))
+        self.assertEqual(pp._block_envelope_values(times, errors, 0.4, 4.0), (0.1, 1.0))
+        registered = _front_reading("all", (1, 2), 0.2, 2.0, times, errors)
+        self.assertEqual([(r.evaluable, r.claim, r.baseline_value) for r in registered.rules],
+                         [(True, False, 0.2), (True, False, 2.0)])
+        tie = pp._context_reading("attained_points", [(("points", 0.2),), (("points", 2.0),)], registered)
+        self.assertEqual([(r.evaluable, r.claim, r.baseline_value) for r in tie.rules],
+                         [(True, False, 0.2), (True, False, 2.0)])
+        self.assertEqual(tie.verdict, "H0")
+        # One ulp inside, the same reading claims.
+        inside = _front_reading("all", (1, 2), math.nextafter(0.2, 0.0), math.nextafter(2.0, 0.0), times, errors)
+        won = pp._context_reading("attained_points", [(("points", 0.2),), (("points", 2.0),)], inside)
+        self.assertEqual(([r.claim for r in won.rules], won.verdict), ([True, True], "advantage"))
+
+    def test_extreme_ratios_stay_strict_json(self):
+        # Independent review 2026-12-03, finding 3: a ratio that overflows was written as inf.
+        lift = pp.chord_lift([1.0, 2.0], [1e300, 1e-320], [1.0, 2.0, 1.5], [1e300, 1e-320, 9e299],
+                             gino_latency_s=1.5)
+        self.assertEqual(lift.error_ratio_max, sys.float_info.max)
+        json.dumps(lift.to_dict(), allow_nan=False)
+        self.assertEqual(pp._ratio(1e308, 1e-308), sys.float_info.max)
+        self.assertEqual(pp._ratio(3.0, 2.0), 1.5)
+
+    def test_the_chord_lift_is_the_exact_maximum(self):
+        # Both fronts are piecewise linear in log-log, so the maximum of their ratio sits at a knot.
+        # Checked against 4000 log-spaced abscissae per axis on 60 deterministic curves.
+        rng = np.random.default_rng(116)
+        lifted = 0
+        for _ in range(60):
+            t1 = np.asarray(self.times) * rng.uniform(0.7, 1.4, size=7)
+            e1 = 0.4 / t1 * rng.uniform(0.6, 1.6, size=7)
+            t2 = 1.3 * np.asarray(self.times) * rng.uniform(0.7, 1.4, size=7)
+            e2 = 0.4 / t2 * rng.uniform(0.6, 1.6, size=7)
+            ta, ea = np.concatenate([t1, t2]), np.concatenate([e1, e2])
+            lift = pp.chord_lift(t1, e1, ta, ea)
+            _, rt, re_ = pp._frontier_arrays(t1, e1)
+            _, at, ae = pp._frontier_arrays(ta, ea)
+            for low, high, read, best in (
+                    (max(rt[0], at[0]), min(rt[-1], at[-1]), pp.error_at_time, lift.error_ratio_max),
+                    (max(re_[-1], ae[-1]), min(re_[0], ae[0]), pp.time_at_error, lift.time_ratio_max)):
+                if low > high:
+                    self.assertIsNone(best)
+                    continue
+                grid = np.exp(np.linspace(math.log(low), math.log(high), 4000))[1:-1]
+                sampled = max(read(ta, ea, x) / read(t1, e1, x) for x in grid)
+                self.assertLessEqual(sampled, best * (1.0 + 1e-12))
+                self.assertGreater(sampled, best * (1.0 - 5e-3))     # the grid comes close to the knot value
+                # In THIS sample the reference points are part of "all", so the fronts share a knot or an
+                # end and the maximum is at least 1; chord_lift itself promises no such bound.
+                self.assertGreaterEqual(best, 1.0 - 1e-12)
+            lifted += lift.lifted
+            self.assertEqual(lift.lifted, max(lift.error_ratio_max or 0.0, lift.time_ratio_max or 0.0) > 1.0 + 1e-12)
+        self.assertGreater(lifted, 5)
+        self.assertLess(lifted, 60)
+
+    def test_fronts_without_a_common_range_report_no_ratio(self):
+        # The second block is faster AND more accurate than every reference point: the front of all blocks
+        # ends before the reference front begins.
+        lift = pp.chord_lift([10.0, 20.0], [0.2, 0.1], [10.0, 20.0, 1.0, 2.0], [0.2, 0.1, 0.05, 0.01],
+                             gino_latency_s=15.0, gino_upper_rel_l2=0.15)
+        self.assertEqual((lift.error_ratio_max, lift.error_ratio_at_time_s, lift.time_ratio_max,
+                          lift.time_ratio_at_rel_l2, lift.error_ratio_at_gino_latency, lift.time_ratio_at_gino_bound,
+                          lift.lifted), (None, None, None, None, None, None, False))
+
+    def test_a_point_on_the_chord_up_to_rounding_is_no_lift(self):
+        # exp(interp(log)) of a point on the chord differs from it by a few ulps (1e-15); the flag has a
+        # rounding floor of 1e-12, the ratio itself is reported as computed.
+        t = 3.0
+        on_chord = 0.4 / t
+        lift = pp.chord_lift(self.times, self.curve, self.times + [t], self.curve + [on_chord * (1.0 + 1e-13)])
+        self.assertGreater(lift.error_ratio_max, 1.0)          # above 1 as computed, below the floor
+        self.assertLess(lift.error_ratio_max, 1.0 + 1e-12)
+        self.assertFalse(lift.lifted)
+        above = pp.chord_lift(self.times, self.curve, self.times + [t], self.curve + [on_chord * (1.0 + 1e-9)])
+        self.assertTrue(above.lifted)
 
 
 class TestExactLinearMap(unittest.TestCase):

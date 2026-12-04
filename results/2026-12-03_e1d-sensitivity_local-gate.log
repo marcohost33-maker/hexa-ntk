@@ -1,0 +1,63 @@
+ADR-003 E1d: refinement-sensitivity diagnostic + registered curve producer -- local gate, 2026-12-03
+code: c8a5dc3 (tree c96ebea), stacked on #116 6cca400; CI on c8a5dc3: 5/5 check runs success
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU;
+  download.pytorch.org is not reachable from the container, CI uses the CPU wheel), neuraloperator 2.0.0,
+  ruff 0.17.6, coverage 7.17.4
+
+1. ruff check src scripts                         -> All checks passed (exit 0)
+2. python -m compileall src                       -> exit 0
+3. python scripts/verify_sources.py               -> [VERIFY-SOURCES] 66 Toolkit-Eintraege + 21 Spec-Eintraege + 24 Script-Eintraege | Dateiliste: git (111 Dateien) | PASS
+4. python scripts/engine_gate.py                  -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+5. coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+   -> Ran 1511 tests in 772.122s; OK (skipped=8); exit 0
+      1513 test cases discovered; 2 DETAIL-only classes skip in setUpClass (as in earlier gate logs)
+   coverage report -> TOTAL 7833 345 2922 237 94% (fail_under 87), exit 0
+6. new classes alone (TestRegisteredBaselineCurve 2, TestRefinementSensitivity 14): 16/16 OK
+7. python scripts/mutation_probe.py (worktree at c8a5dc3) -> [MUTATION-PROBE] baseline green | 345/345 killed | PASS
+   full output: results/2026-12-03_full-probe-e1d-sensitivity.log; the 10 new mutants were also run
+   alone before the commit: 10/10 KILLED by their named tests
+8. pilot r2 (committed points, N = 32, prolongation linear), chord_lift in both directions
+   (script below; exit 0):
+   triangle_dirichlet N = 32 points k=1: 7 k=2: 7
+     all over k=1: error_ratio_max=1.0 at t=0.0007489895000034608 time_ratio_max=1.0 at e=0.0034707603477321007 lifted=False
+     all over k=2: error_ratio_max=1.0 at t=0.02618574550000119 time_ratio_max=1.0 at e=0.0022538436008272887 lifted=False
+   torus_periodic N = 32 points k=1: 7 k=2: 7
+     all over k=1: error_ratio_max=1.0 at t=0.0015626440000460207 time_ratio_max=1.0 at e=0.002092638666812315 lifted=False
+     all over k=2: error_ratio_max=1.0 at t=0.05146880000006604 time_ratio_max=1.0 at e=0.0019133056626487216 lifted=False
+
+Own errors on the way (fixed before the commit, listed so the green run is not read as first-try):
+- test set "id" is registered on N = 32 only; the producer test now uses resolution_ood, n = 16
+- first agreement criterion compared every block reading with the registered verdict; a dominated (weaker)
+  block alone grants "advantage", so the field is guards_agree (guarded readings vs registered verdict)
+- an all-zero error table gives the registered verdict "advantage" (0 < e_base); expectation corrected
+- property test first produced too few disagreements; GINO operating point now sampled near the fronts
+- a first full-suite run was stopped because files were still edited while it ran; the run in 5 is the
+  only one counted
+- the commit was pushed before 5 and 7 had finished (README already named 345/345); the draft PR text said so,
+  and this log closes that gap
+
+Limits: synthetic tables and the committed pilot points only; no GINO run, no T1 fit, nothing read from unseen
+data. The diagnostic changes no rule, threshold or registered number; the E1d choice (A / B1 / B2 / C) is the
+owner's and open.
+
+===== pilot_mirror.py
+"""Committed pilot r2 points (N = 32): chord lift of the front of k in (1, 2) over each block's own front."""
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root / "src" / "toolkit"))
+import phase1_protocol_hex_v3 as pp
+
+for name in ("triangle_dirichlet", "torus_periodic"):
+    data = json.loads((root / "results" / f"2026-11-05_t1-baseline-refinement-pilot_r2_{name}.json").read_text())
+    # One run only: the "linear" run holds the k = 1 points ("none") and the k = 2 points ("linear") it timed together.
+    pts = {(p["n_solve"], p["steps"]): p for p in data["cases"][0]["points"]["linear"] if p["scheme"] == "cn"}
+    n = min(k for k, _ in pts)
+    block = {k: [p for (ns, _), p in sorted(pts.items()) if ns == k * n] for k in (1, 2)}
+    assert all(len(b) == 7 for b in block.values())
+    t = {k: [p["median_wall_time_s"] for p in block[k]] for k in block}
+    e = {k: [p["mean_rel_l2"] for p in block[k]] for k in block}
+    print(name, "N =", n, "points k=1:", len(block[1]), "k=2:", len(block[2]))
+    for ref in (1, 2):
+        lift = pp.chord_lift(t[ref], e[ref], t[1] + t[2], e[1] + e[2], reference=f"k={ref}")
+        print(f"  all over k={ref}: error_ratio_max={lift.error_ratio_max} at t={lift.error_ratio_at_time_s} "
+              f"time_ratio_max={lift.time_ratio_max} at e={lift.time_ratio_at_rel_l2} lifted={lift.lifted}")

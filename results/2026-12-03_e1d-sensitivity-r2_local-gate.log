@@ -1,0 +1,141 @@
+ADR-003 E1d, correction after an independent review of 6cca400..8daa84d -- local gate r2, 2026-12-03
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  neuraloperator 2.0.0, ruff 0.17.6, coverage 7.17.4
+supersedes nothing: results/2026-12-03_e1d-sensitivity_local-gate.log stays the record of c8a5dc3
+
+A. What the review found (separate reviewer, given the diff and not the author's conclusions; read-only)
+ 1. P1, real: a guarded reading (B1 "reference_or_all", B2 "every_front") could return "advantage" where the
+    registered decision returns "H0". Cause: a front on which a rule is not evaluable was skipped, and the
+    front of all blocks is not evaluable exactly where the baseline is strong. Reproduced by the author:
+      k=1 errors 20/t (t = 1..64 s), k=2 (0.5..5 s, 9..0.01), GINO at 40 s, bound 0.153:
+        registered H0, guards (c8a5dc3) advantage/advantage -> after the fix H0/H0
+      k=1 errors 0.1/t, k=2 at 101 t with 3.1/t, GINO at 50 s:
+        registered H0, every_front (c8a5dc3) advantage -> after the fix H0
+    In the seeded sample of the old property test: 14 of 1600 guarded rules (the test counted both
+    directions as one number and stayed green). The registered decision was never affected (diagnostic).
+    Wrong statements of the first version, now corrected in code, spec 5b and ADR-003:
+    "a guarded reading never claims where one of its fronts does not", "B2 covers both directions".
+ 2. P2: the property test re-derived the formula instead of stating the property -> rewritten on the outcome.
+ 3. P3: an overflowing ratio was written as inf (record not strict JSON) -> capped at the largest float.
+ 4. P3: the "front of all blocks reproduces the record" refusal cannot be reached by an input -> spec now
+    calls it an internal tripwire.
+ 5. P3 (suspicion, not reproduced): guards_agree compares verdicts only -> closed by the invariant that a
+    guard's claims are a subset of the registered claims.
+ 6. P3: a comment read like a general property of chord_lift -> reworded.
+ Could not be broken by the reviewer: exactness of chord_lift (1500 random front pairs against dense sampling,
+ worst relative difference 4.4e-16), edge cases, digest binding, doc numbers.
+
+B. What the author's own re-check added
+ 1. The report carried the chord lift over k = 1 only, so the mirror case was invisible in it -> one lift per
+    registered block.
+ 2. Second finding: the front of all blocks also interpolates between a k = 1 and a k = 2 point. That chord
+    is no configuration of the solver; it makes the baseline stricter than any run. Two context readings
+    (block_envelope, attained_points) and the flag interpolation_robust report it. Pilot numbers in E.
+    Literature: Fonseca and Fleming 1996 (attainment surface: joining non-dominated points by a curve is not
+    what was attained).
+
+C. Gates at the working tree of this commit
+ ruff check src scripts            -> All checks passed
+ python -m compileall src          -> exit 0
+ python scripts/verify_sources.py  -> [VERIFY-SOURCES] 66 Toolkit-Eintraege + 21 Spec-Eintraege + 24 Script-Eintraege | Dateiliste: git (111 Dateien) | PASS
+ unittest test_hex_timestep_contract + TestRefinementSensitivity (19) + TestRegisteredBaselineCurve (2)
+                                   -> Ran 61 tests, OK
+ test cases discovered: 1518 (+5); mutant catalogue: 353 (+8)
+ full toolkit suite with coverage, engine gate, full mutation probe at this state: NOT RUN when this file
+ was first committed; results are appended below under F once they exist. Until then the README mutation
+ row states exactly what is measured (335 unchanged mutants in the full probe at c8a5dc3 + 18 run alone).
+
+D. The 18 mutants of the E1d line, run alone at this state (same judge as the full probe; 9m00s)
+ catalogue 353 new 18
+ baseline TestRefinementSensitivity exit 0 ran 19
+ baseline TestRegisteredBaselineCurve exit 0 ran 2
+ M200 KILLED   -> TestRegisteredBaselineCurve | expect test_every_registered_setting_is_pinned_and_none_is_a_parameter,test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not | killed_by test_every_registered_setting_is_pinned_and_none_is_a_parameter,test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not
+ M201 KILLED   -> TestRefinementSensitivity | expect test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_a_dominated_block_changes_nothing,test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_a_re
+ M202 KILLED   -> TestRefinementSensitivity | expect test_the_guard_keeps_what_e1_is_for | killed_by test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_the_guard_keeps_what_e1_is_for
+ M203 KILLED   -> TestRefinementSensitivity | expect test_a_guarded_reading_is_never_weaker_than_the_registered_decision | killed_by test_a_dominated_block_changes_nothing,test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported,test_the_mirror_case_needs_the_guard_over_every_front,test_the_readings_are_or
+ M204 KILLED   -> TestRefinementSensitivity | expect test_the_chord_lift_is_the_exact_maximum | killed_by test_a_point_on_the_chord_up_to_rounding_is_no_lift,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported,test_extreme_ratios_stay_strict_json,test_the_chord_lift_is_the_exact_maximum,test_the_mirror_case_needs_the_guard_over_every_front
+ M205 KILLED   -> TestRefinementSensitivity | expect test_a_point_on_the_chord_up_to_rounding_is_no_lift | killed_by test_a_point_on_the_chord_up_to_rounding_is_no_lift
+ M206 KILLED   -> TestRefinementSensitivity | expect test_an_all_zero_error_table_is_reported | killed_by test_an_all_zero_error_table_is_reported
+ M207 KILLED   -> TestRefinementSensitivity | expect test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_a_dominated_block_changes_nothing,test_a_front_of_all_blocks_that_differs_from_the_record_is_refused,test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_a_refined
+ M208 KILLED   -> TestRefinementSensitivity | expect test_a_front_of_all_blocks_that_differs_from_the_record_is_refused | killed_by test_a_front_of_all_blocks_that_differs_from_the_record_is_refused
+ M209 KILLED   -> TestRefinementSensitivity | expect test_the_mirror_case_needs_the_guard_over_every_front | killed_by test_a_dominated_block_changes_nothing,test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_the_mirror_case_needs_the_guard_over_every_front,test_the_report_is_a_diagnostic_json_record_bound_to_the_decision
+ M210 KILLED   -> TestRefinementSensitivity | expect test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_a_guarded_reading_is_never_weaker_than_the_registered_decision | killed_by test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_a_guarded_reading_is_never_weaker_than_the_registered_decision
+ M211 KILLED   -> TestRefinementSensitivity | expect test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks,test_the_readings_are_ordered_from_strictest_to_most_lenient
+ M212 KILLED   -> TestRefinementSensitivity | expect test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks | killed_by test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks,test_the_readings_are_ordered_from_strictest_to_most_lenient
+ M213 KILLED   -> TestRefinementSensitivity | expect test_the_readings_are_ordered_from_strictest_to_most_lenient | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks,test_the_readings_are_ordered_from_strictest_to_most_lenient
+ M214 KILLED   -> TestRefinementSensitivity | expect test_the_readings_are_ordered_from_strictest_to_most_lenient | killed_by test_the_readings_are_ordered_from_strictest_to_most_lenient
+ M215 KILLED   -> TestRefinementSensitivity | expect test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run
+ M216 KILLED   -> TestRefinementSensitivity | expect test_the_mirror_case_needs_the_guard_over_every_front | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_the_mirror_case_needs_the_guard_over_every_front
+ M217 KILLED   -> TestRefinementSensitivity | expect test_extreme_ratios_stay_strict_json | killed_by test_extreme_ratios_stay_strict_json
+ 18/18 killed
+
+E. Pilot r2 (committed points, N = 32, baseline only; script below, exit 0)
+ triangle_dirichlet N = 32: front of all blocks, block of each point: [1, 1, 1, 1, 2, 2, 2]
+   chord between blocks: (k=1, 0.003901 s, 0.003471) -> (k=2, 0.02619 s, 0.002435); 43.9 % of the front's log-time range
+     block envelope / registered: max 1.364 at 0.02068 s (2000 log-spaced abscissae)
+     measured points / registered: max 1.425 at 0.02616 s
+   lift of all over k=1: error_ratio_max=1.0 time_ratio_max=1.0 lifted=False
+   lift of all over k=2: error_ratio_max=1.0 time_ratio_max=1.0 lifted=False
+ torus_periodic N = 32: front of all blocks, block of each point: [1, 1, 1, 1, 2, 2, 2]
+   chord between blocks: (k=1, 0.00698 s, 0.002093) -> (k=2, 0.05147 s, 0.001968); 47.6 % of the front's log-time range
+     block envelope / registered: max 1.058 at 0.04296 s (2000 log-spaced abscissae)
+     measured points / registered: max 1.064 at 0.05142 s
+   lift of all over k=1: error_ratio_max=1.0 time_ratio_max=1.0 lifted=False
+   lift of all over k=2: error_ratio_max=1.0 time_ratio_max=1.0 lifted=False
+
+Limits: synthetic tables and the committed pilot points only; no GINO run, no T1 fit, nothing read from unseen
+data. No rule, threshold or registered number changed. E1d (A / B1 / B2 / B3 / C) is the owner's and open.
+
+===== pilot_readings.py
+"""Committed pilot r2 points (N = 32): where the front of all blocks is a chord between two blocks, and how
+far its value lies below the block envelope (in-block chords, floors held) and the measured points.
+Reads, never changes, a rule. No GINO data: the scan runs over the time axis of the baseline alone.
+Usage: python pilot_readings.py <repo>"""
+import json, math, pathlib, sys
+import numpy as np
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root / "src" / "toolkit"))
+import phase1_protocol_hex_v3 as pp
+
+for name in ("triangle_dirichlet", "torus_periodic"):
+    data = json.loads((root / "results" / f"2026-11-05_t1-baseline-refinement-pilot_r2_{name}.json").read_text())
+    # One run only: the "linear" run holds the k = 1 points ("none") and the k = 2 points ("linear") it timed together.
+    pts = {(p["n_solve"], p["steps"]): p for p in data["cases"][0]["points"]["linear"] if p["scheme"] == "cn"}
+    n = min(k for k, _ in pts)
+    t = {k: [p["median_wall_time_s"] for (ns, _), p in sorted(pts.items()) if ns == k * n] for k in (1, 2)}
+    e = {k: [p["mean_rel_l2"] for (ns, _), p in sorted(pts.items()) if ns == k * n] for k in (1, 2)}
+    ta, ea = t[1] + t[2], e[1] + e[2]
+    index = [int(i) for i in pp.pareto_frontier(ta, ea)]
+    owner = [1 if i < len(t[1]) else 2 for i in index]
+    print(f"{name} N = {n}: front of all blocks, block of each point: {owner}")
+    for a, b in zip(range(len(index) - 1), range(1, len(index))):
+        if owner[a] != owner[b]:
+            (t0, e0), (t1, e1) = (ta[index[a]], ea[index[a]]), (ta[index[b]], ea[index[b]])
+            span = math.log(t1 / t0) / math.log(ta[index[-1]] / ta[index[0]])
+            print(f"  chord between blocks: (k={owner[a]}, {t0:.4g} s, {e0:.4g}) -> (k={owner[b]}, {t1:.4g} s, {e1:.4g}); "
+                  f"{100 * span:.1f} % of the front's log-time range")
+            grid = np.exp(np.linspace(math.log(t0), math.log(t1), 2001))[1:-1]
+            worst_env = worst_att = (1.0, None)
+            for x in grid:
+                x = float(x)
+                reg = pp.error_at_time(ta, ea, x)
+                env = min(v for v in (pp._block_envelope_values(t[k], e[k], 1.0, x)[0] for k in (1, 2)) if v is not None)
+                att = pp._attained_values(ta, ea, 1.0, x)[0]
+                if env / reg > worst_env[0]:
+                    worst_env = (env / reg, x)
+                if att / reg > worst_att[0]:
+                    worst_att = (att / reg, x)
+            print(f"    block envelope / registered: max {worst_env[0]:.3f} at {worst_env[1]:.4g} s (2000 log-spaced abscissae)")
+            print(f"    measured points / registered: max {worst_att[0]:.3f} at {worst_att[1]:.4g} s")
+    for ref in (1, 2):
+        lift = pp.chord_lift(t[ref], e[ref], ta, ea, reference=f"k={ref}")
+        print(f"  lift of all over k={ref}: error_ratio_max={lift.error_ratio_max} time_ratio_max={lift.time_ratio_max} lifted={lift.lifted}")
+
+===== F. appended 2026-12-03 after the runs at d4cc37b (tree 887dce9) finished; CI on d4cc37b: 5/5 check runs success
+ coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+   -> Ran 1516 tests in 856.628s; OK (skipped=8); exit 0
+      1518 test cases discovered; 2 DETAIL-only classes skip in setUpClass (as in earlier gate logs)
+ coverage report -> TOTAL 7870 345 2930 237 94% (fail_under 87), exit 0
+ python scripts/engine_gate.py -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+ python scripts/mutation_probe.py (worktree at d4cc37b) -> [MUTATION-PROBE] baseline green | 353/353 killed | PASS
+   full output: results/2026-12-03_full-probe-e1d-sensitivity-r2.log

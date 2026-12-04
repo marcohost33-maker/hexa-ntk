@@ -164,6 +164,72 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
 - **Empfehlung: B vor der Freigabe**, weil der `k = 2`-Block dann innerhalb des `k = 1`-Bereichs kein Urteil
   zugunsten von GINO drehen kann (ausserhalb macht er weiterhin Faelle entscheidbar, wie E1 es will).
   B ist eine Regelaenderung und braucht den Owner-Entscheid. Ohne Entscheid mindestens A.
+- **Nachtrag 2026-12-03 (Instrument fuer A, keine Regel geaendert).** `refinement_sensitivity`
+  (`spec/PHASE1_PROTOCOL_v1.md` §5b) liefert neben jedem Entscheidungs-Record: beide Regeln je Block
+  (`k = 1`, `k = 2`) und auf allen Bloecken, zwei geschuetzte Lesarten und die exakte Anhebung
+  (Maximum an den Stuetzstellen, nicht abgetastet). Damit ist A ohne Handrechnung erfuellbar, und B waere
+  eine Textaenderung plus die Wahl einer der beiden Lesarten.
+- **Neuer Befund dabei: B in der obigen Formulierung deckt die Gegenrichtung nicht.** Ein `k = 1`-Punkt
+  ueber einer Sehne des `k = 2`-Blocks hebt die gemeinsame Front genauso an. Nachgestellt (Test
+  `test_the_mirror_case_needs_the_guard_over_every_front`): `k = 1`-Fehler `0.68 / t`, `k = 2`-Punkte bei
+  `1.5 t` mit `0.561 / t'`, GINO bei 4 s mit oberer Schranke 0.153. Gemeinsame Front bei 4 s: 0.17 (der
+  `k = 1`-Punkt), `k = 2`-Front allein: 0.140. Urteil registriert `advantage`; "`k = 1`-Front gegen
+  gemeinsame Front" (B wie oben) ebenfalls `advantage`; erst das Minimum ueber **alle** Fronten
+  (`k = 1`, `k = 2`, gemeinsam) gibt `H0`. Synthetisch, nicht in Pilotdaten beobachtet.
+- **Damit drei Fassungen von B fuer den Owner:** B1 = `"reference_or_all"` (wie oben formuliert),
+  B2 = `"every_front"` (deckt beide Richtungen; Empfehlung, falls B gewaehlt wird), oder A/C. Beide
+  Lesarten behalten, was E1 will: ausserhalb des `k = 1`-Bereichs bleibt der Fall entscheidbar
+  (`extended_domain`). Eine nach dem F3-Befund gewaehlte Regel ist keine konfirmatorische Evidenz fuer
+  sich selbst; sie gehoert datiert in die Vorregistrierung, bevor ungesehene Daten entstehen.
+- **Korrektur 2026-12-03 (unabhaengige Gegenpruefung, Befund 1; eigener Fehler der ersten Fassung).**
+  Die geschuetzten Lesarten der ersten Fassung (c8a5dc3) werteten eine Regel ueberall aus, wo irgendeine
+  ihrer Fronten auswertbar war. Die gemeinsame Front ist aber genau dort nicht auswertbar, wo die Baseline
+  stark ist (Latenz hinter dem Frontende; Schranke ueber dem Fehler des schnellsten Punkts). Ein
+  dominierter Block allein liess die Lesart dann `advantage` vergeben, wo die registrierte Regel `H0`
+  sagt (nachgestellt: `test_a_guard_refuses_where_the_registered_rule_is_not_evaluable`; 14 von 1600
+  geschuetzten Regeln in der geseedeten Stichprobe). Der Satz oben "B2 deckt beide Richtungen" galt fuer
+  jene Fassung also nicht uneingeschraenkt. Behoben: B1 und B2 sind an die registrierte Regel gebunden
+  (auswertbar nur, wo sie es ist; Anspruch nur, wo sie und jede weitere auswertbare Front ihn geben). Eine
+  geschuetzte Lesart kann damit ein `advantage` streichen, nie eines hinzufuegen (Eigenschaftstest,
+  Richtungen getrennt gezaehlt). Die Empfehlung "B2, falls B" gilt fuer diese korrigierte Fassung.
+- **Zweiter neuer Befund (Gegenrichtung zu F3): Sehnen zwischen zwei Gittern.** Die gemeinsame Front
+  interpoliert auch zwischen einem `k = 1`- und einem `k = 2`-Punkt. Diese Sehne beschreibt keine
+  Konfiguration, die gelaufen ist oder die eine Schrittzahl zwischen zwei gemessenen erreichen wuerde; sie
+  macht die Baseline dort strenger als jeden Lauf. Im Pilot r2 (`N = 32`) ist das der Normalfall: die Front
+  ist `k=1,k=1,k=1,k=1,k=2,k=2,k=2`, die eine Sehne zwischen den Bloecken ueberspannt 43.9 % (Dreieck) bzw.
+  47.6 % (Torus) des log-Zeitbereichs der Front, und der registrierte Wert liegt dort bis zum 1.36-fachen
+  (Dreieck) bzw. 1.06-fachen (Torus) unter der Block-Huellkurve
+  (`results/2026-12-03_e1d-sensitivity-r2_local-gate.log`). Richtung: konservativ (gegen GINO), also kein
+  Risiko fuer einen falschen `advantage`, aber ein `H0` in diesem Band stuetzt sich auf einen Wert, den
+  keine Konfiguration erreicht. Der Bericht fuehrt dafuer zwei Kontext-Lesarten: `"block_envelope"`
+  (Interpolation nur innerhalb eines Blocks, Boden gehalten) und `"attained_points"` (nur gemessene
+  Punkte; Attainment-Flaeche nach Fonseca/Fleming 1996 -- nach der Sekundaerdarstellung in MDPI
+  Algorithms 16(6):283 halten sie das Verbinden nicht dominierter Punkte durch eine Kurve fuer nicht
+  korrekt; Primaerquelle hier nicht gegengelesen). Je Regel gilt
+  `every_front <= block_envelope <= attained_points` und `every_front <= registriert <= attained_points`,
+  bis auf die Rundung von `exp(interp(log))` (1-2 ulp an einer Stuetzstelle).
+- **Einordnung nach der zweiten Gegenpruefung (2026-12-03, kein P1; Korrektur haelt).** (1) "Innerhalb
+  eines Blocks realisierbar" ist eine Annahme, keine Messung: zwischen den Schrittzahlen 1 und 2 gibt es
+  keine ganze Zahl, die Pilot-Fehler sind nicht log-linear in der Schrittzahl (Dreieck `k = 1`: 8 Schritte
+  0.003471, 16 Schritte 0.004908), und F3 selbst ist ein Punkt 1.53-fach ueber einer Sehne. Nur
+  `attained_points` kommt ohne Annahme aus. Die Zahlen 1.36 / 1.06 sind das Maximum ueber 2000 abgetastete
+  Stellen, kein exaktes. (2) **Owner-Notiz zur registrierten Regel (aelter als dieser PR):**
+  `error_at_time` / `time_at_error` runden `exp(interp(log))`; der Wert kann 1 ulp jenseits der
+  benachbarten Stuetzstelle landen. Nachgestellt: ein Baseline-Punkt exakt bei GINOs Latenz mit Fehler
+  1 ulp unter GINOs Schranke -- registriert `advantage` (Baseline-Zeit 1 ulp ueber der Latenz), obwohl
+  ein gemessener Punkt gleich schnell und genauer ist. Praktisch ein Ereignis vom Mass null, aber ein
+  Anspruch aus Rundung. Abhilfe waere ein Klemmen des interpolierten Werts in das Intervall der beiden
+  Stuetzstellen; das aendert die registrierte Rechenvorschrift und braucht deshalb Owner-Entscheid und
+  datierten Vermerk (hier nicht geaendert). (3) B3 als Regel braeuchte einen eigenen
+  Auswertbarkeitsbereich: die Kontext-Lesart wertet nur aus, wo die registrierte Regel auswertbar ist,
+  obwohl die Huellkurve dahinter (gehaltener Boden) einen Wert haette.
+- **Fuer den Owner damit vier Fassungen neben A:** B1, B2 (beide streng: nie schwaecher als registriert),
+  **B3 = `"block_envelope"`** (behebt F3, den Spiegelfall und die Sehne zwischen Gittern in einem; ist an
+  manchen Stellen schwaecher als die registrierte Regel, kann also ein `H0` in ein `advantage` wenden und
+  braucht deshalb zwingend den datierten Abweichungsvermerk vor ungesehenen Daten), C. Ohne Entscheidung
+  bleibt es bei A: registrierte Regel unveraendert, Bericht mit allen Lesarten, sobald
+  `interpolation_robust` falsch ist. Kontext-Lesarten sind nie ein Grund, ein registriertes `H0`
+  aufzuwerten.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem
