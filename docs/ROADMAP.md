@@ -55,8 +55,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Gleitkommazahlen im Wiederlese-Test) ist in 5a12b2a behoben, diskrete Felder bleiben exakt.
   _Evidenz:_ `results/2026-12-04_e1d-refinement-sensitivity-pilot_reread.json`,
   `results/2026-12-04_e1d-pilot_seed1-rep2.json`, `results/2026-12-04_e1d-pilot_seed2.json`,
-  `results/2026-12-04_e1d-pilot_seed3.json` (je mit `.log`), `results/2026-12-04_e1d-pilot_local-gate.log`.
-  _Offen:_ volle Probe mit 376 Mutanten (laeuft; der Eintrag wird mit dem Log nachgetragen); `N = 128` nur einmal
+  `results/2026-12-04_e1d-pilot_seed3.json` (je mit `.log`), `results/2026-12-04_e1d-pilot_local-gate.log`,
+  `results/2026-12-04_full-probe-e1d-pilot.log` (volle Probe an 5a12b2a: 376/376 `KILLED`, Baseline gruen, exit 0;
+  lokale Gates an 7241b48: 1545 Tests gelaufen von 1547 entdeckten, OK, Branch-Coverage ueber der Schwelle,
+  Engine-Gate, Provenance, Lint gruen).
+  _Offen:_ `N = 128` nur einmal
   gemessen; 50 statt 500 Proben; Primaerquellen (Fonseca/Fleming 1996, McGreivy/Hakim 2024) aus dem Container
   nicht abrufbar und nur sekundaer belegt; der CI-Job "stacked tests" installiert numpy ungepinnt (Beobachtung,
   nicht geaendert).
