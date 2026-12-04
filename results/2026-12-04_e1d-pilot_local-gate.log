@@ -1,0 +1,89 @@
+ADR-003 E1d pilot (PR #118) -- self-review, independent review, falsification runs; local gate, 2026-12-04
+environment: Linux container (4 cores, 4 threads pinned), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI
+  wheel on the CPU), ruff 0.17.6, coverage 7.17.4
+commits: 4dd5976 144823f 274e5a9 (first state) | cb3f347 (self-review) | 7f6473a (independent review)
+  | 5a12b2a (CI fix) | this commit (docs, results)
+
+A. What the first state (274e5a9) got wrong, and what was done
+ A1 P1 (independent reviewer; my error): ADR-003 said an H0 in the non-robust band "rests on the chord between
+    the lattices". Only 0-9 of the 14-38 non-robust cells per lattice sit on that chord (5, 8, 9, 9, 0, 2, 3, 4);
+    the others sit on a chord inside one block, where only attained_points disagrees. -> the oracle counts both
+    kinds (not_robust_on_chord_between_blocks / not_robust_inside_one_block); the ADR addendum carries the
+    correction in the open.
+ A2 P2 (reviewer): the split into _sensitivity_readings was called "pure", but the tripwire of
+    refinement_sensitivity then ran after the further readings. -> check callback, runs right after the union
+    front again; test and mutant pin the order.
+ A3 P2 (reviewer, confirmed by the repeat run): cell counts of the map depend on the grid alignment (grid step
+    1.259 against a band 1.05-1.08 thick on the torus; "0 cells" on torus 16 is a near miss: band
+    0.007968..0.008564, nearest grid row 0.007943). -> grid-free measure: log-log area between the registered
+    front and a reading, in square decades (closed form for the measured points, trapezoid for the envelope).
+ A4 P2 (self-review): "B1/B2 change no cell" was reported beside "no lift" as if independent. It is its
+    corollary. The measurement is neutral between A, B1 and B2. -> ADR, spec, ROADMAP say so.
+ A5 P2 (self-review): no statement on timing noise although the times decide the lift. -> seeded perturbation
+    study in the oracle, a repeat run, two more dataset seeds (section B).
+ A6 P3: "every registered lattice" overstated: five of the eight (domain, N) pairs are registered (triangle 16,
+    32, 64, 128; torus 32). -> wording, registered_test_set per case.
+ A7 P3: r2 cross-check passed silently where it did not apply or the reference was missing. -> applicable /
+    reason; a missing reference fails; dataset digest compared as well.
+ A8 P3: unknown domain, N <= 0 and an empty run were not refused. -> refused / not passed.
+ A9 P3: "72.6 min" -> 72.7 (72m39.5s); "1.36 / 1.06" are maxima over 1999 interior abscissae, said so; the
+    exact supremum e0/e1 of the measured points is reported beside it.
+ A10 not done: the test of the reading core pins the wrapper at one outcome only (reviewer finding 10). Covered
+    instead by the oracle tests (hand-derived cells, re-reading of 2 x 2346 stored cells of the committed run).
+ A11 not done: primary sources. Fonseca/Fleming 1996 (PPSN IV, LNCS 1141, pp. 584-593) and McGreivy/Hakim 2024
+    (Nat. Mach. Intell. 6, 1256-1269) are located but not readable from this container (hosts not allowed; the
+    approval prompt for two hosts could not be shown by the client). Both stay marked as secondary.
+
+B. Falsification runs against "no lift" (all source bound at 7f6473a, exit 0, passed=True)
+ B1 re-read of the committed measurement (sha256 29a1247174e6eec7...) with the v2 oracle: fronts, lifts and map
+    counts of the first run come back; results/2026-12-04_e1d-refinement-sensitivity-pilot_reread.json
+ B2 timing-noise study (every median time x independent log-uniform factor in [1/f, f], seed 20261204, 2000
+    draws per f in 1.1, 1.25, 1.5, 2, 4; lift recomputed exactly):
+      lattice        no lift up to f   first lift at f   draws lifted at f=2 / f=4   front pattern kept at f=1.1 / 1.25
+      triangle 16         1.5               2                 17 / 397                    2000 / 1952
+      triangle 32         1.5               2                 20 / 325                    2000 / 1931
+      triangle 64         2                 4                  0 / 186                    2000 / 1907
+      triangle 128        2                 4                  0 /  86                    2000 / 1676
+      torus 16            2                 4                  0 /  84                    2000 / 1897
+      torus 32            2                 4                  0 / 144                    2000 / 1804
+      torus 64            2                 4                  0 /  54                    2000 / 1666
+      torus 128           2                 4                  0 / 106                    1812 / 1262
+ B3 repeat with dataset seed 1, N = 16, 32, 64, both domains (results/2026-12-04_e1d-pilot_seed1-rep2.json,
+    about 11 min): errors bitwise equal to the first run; median times 0.807-1.099 of the first run; no
+    lift; guards 0 removed / 0 added; same front patterns. Non-robust cells 21->25, 28->35, 38->48, 14->23,
+    25->26, 28->26; measured band area 0.238->0.243, 0.322->0.316, 0.368->0.374, 0.179->0.174, 0.235->0.243,
+    0.253->0.256 (at most 4 %); envelope area at most 11 % (0.0121->0.0108, torus 32).
+ B4 dataset seeds 2 and 3, same lattices (results/2026-12-04_e1d-pilot_seed2.json, ..._seed3.json): no lift;
+    guards 0 / 0; same front patterns. e0/e1 on the chord between the blocks, seed 1 / 2 / 3:
+      triangle 16  1.467 / 1.464 / 1.336     torus 16  1.075 / 1.069 / 1.004
+      triangle 32  1.425 / 1.424 / 1.302     torus 32  1.064 / 1.077 / 1.039
+      triangle 64  1.415 / 1.414 / 1.294     torus 64  1.058 / 1.072 / 1.034
+    With seed 2 the noise threshold on torus 16 and 32 is f = 1.5 (first lift at 2: 1 and 2 of 2000 draws).
+ B5 verdict: "no lift" held in 26 measured curves and under synthetic timing noise up to f = 1.5. Margin to
+    the measured noise is small: largest measured move of one median between two runs is a factor 1.24
+    (1 / 0.807); bootstrap interval of one median up to +-19 %. N = 128 measured once. 50 samples, not 500.
+    Pilot ids, this machine, hypothetical GINO side: not a Phase 1 result.
+
+C. Gates
+ at 5a12b2a (code identical to this commit), GitHub Actions: tests (cpu), stacked tests (cpu), gate, stacked
+   gate, real GINO forward smoke -> all success; 1547 tests.
+   One failure on the way, 7f6473a, job "stacked tests (cpu)": that job installs numpy unpinned (2.5.5), the
+   re-reading test compared floats bit for bit against a report measured under 2.5.3. Fixed in 5a12b2a (floats
+   to 1e-9 relative, the place of an exact tie skipped, discrete fields exact). The unpinned numpy in that job
+   is an observation, not changed here.
+ at the working tree of this commit (docs, spec, results, SOURCES only):
+   ruff check src scripts            -> All checks passed!
+   python -m compileall -q src       -> exit 0
+   python scripts/verify_sources.py  -> [VERIFY-SOURCES] 67 Toolkit-Eintraege + 21 Spec-Eintraege + 25 Script-Eintraege | Dateiliste: git (113 Dateien) | PASS
+   unittest test_hex_timestep_contract test_e1d_pilot_oracle -> Ran 67 tests in 20.208s, OK
+ mutants: the 17 new ones (1 tripwire order, 16 oracle) and the retargeted tripwire mutant were each KILLED by
+   their named test in single runs (cb3f347 / 7f6473a). One first attempt SURVIVED (it moved the tripwire by one
+   line only) and was replaced by a mutant that moves it behind the guarded readings.
+ pending at the time of this log: the full probe with 376 mutants (running at 5a12b2a) and a local full suite
+   after it; both follow in results/2026-12-04_full-probe-e1d-pilot.log. A full probe at 144823f was aborted at
+   215/359 (all KILLED) and does not count.
+
+D. Open, owner's decisions (nothing here decides them)
+ E1d: A / B1 / B2 / B3 / C (this measurement is neutral between A, B1, B2; B3 would turn outcomes on every
+   lattice, envelope area 0.0005-0.075 square decades); the 1-ulp clamp; E1b / E1c / E2; freeing the
+   preregistration (still DRAFT).

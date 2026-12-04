@@ -22,17 +22,49 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
-- [x] **ADR-003 E1d: Pilot auf allen registrierten Gittern (2026-12-04, Linux-Container, 4 Kerne, Python 3.12.3,
-  torch 2.6.0+cu124 auf der CPU, numpy 2.5.3, neuraloperator 2.0.0; PR #118).** Neues Orakel
+- [x] **ADR-003 E1d-Pilot: Selbstpruefung, unabhaengige Gegenpruefung, Falsifikationsversuche (2026-12-04,
+  gleiche Umgebung wie der Eintrag darunter; PR #118).** Der erste Stand (Eintrag darunter) hielt einer
+  getrennten, nicht am eigenen Ergebnis verankerten Pruefung nicht in allen Punkten stand. Behoben:
+  (1) **falscher Satz in ADR-003** ("ein `H0` in diesem Band stuetzt sich auf die Sehne zwischen den Gittern"):
+  nur 0-9 der 14-38 nicht robusten Zellen je Gitter liegen dort, die uebrigen auf Sehnen innerhalb eines Blocks;
+  das Orakel zaehlt jetzt getrennt, der ADR-Nachtrag traegt den Korrekturvermerk. (2) **Refactor nicht rein:** der
+  Stolperdraht von `refinement_sensitivity` lief nach dem Auszug erst hinter den weiteren Lesarten; er laeuft
+  wieder davor (`check`-Rueckruf), Test und Mutant halten die Reihenfolge. (3) **Zellzahlen sind
+  rasterabhaengig** (Rasterschritt 1.259 gegen ein Band von 1.05-1.08 auf dem Torus); neu ist die rasterfreie
+  Flaeche zwischen registrierter Front und Lesart in Quadratdekaden. (4) **"B1/B2 aendern keine Zelle" war als
+  eigener Befund berichtet**, ist aber die Folge von "keine Anhebung"; die Messung ist zwischen A, B1 und B2
+  neutral. (5) Orakel haerter: r2-Quervergleich fail-closed und mit Datensatz-Digest, unbekanntes Gebiet und
+  `N <= 0` abgelehnt, leerer Lauf nicht `passed`, `--reread` (liest gespeicherte Punkte neu, misst nichts),
+  `--dataset-seed`. **Falsifikationsversuche gegen "keine Anhebung"**, alle an 7f6473a gebunden, `exit 0`:
+  Stoerungsstudie (jede Zeit mal log-uniformem Faktor in `[1/f, f]`, 2000 Ziehungen je `f`): keine Anhebung bis
+  `f = 1.5` bzw. `2`, erste bei `f = 2` bzw. `4`; Wiederholung mit Seed 1 und zwei weitere Datensatz-Seeds
+  (je `N` = 16, 32, 64, beide Gebiete): keine Anhebung, Wachen 0 / 0, gleiches Frontmuster; Fehler der
+  Wiederholung bitgleich, Zeitmediane um Faktor 0.81-1.10 verschoben; Zellzahlen schwanken dabei (14 -> 23 auf
+  Torus 16), die gemessene Bandflaeche um hoechstens 4 %. Die Aussage hielt; ihr Abstand zum gemessenen
+  Zeitrauschen ist klein (groesste gemessene Abweichung Faktor 1.24, kleinstes `f` ohne Anhebung 1.5). 27 neue
+  Tests (`test_e1d_pilot_oracle.py`: Flaechen und Sehnentyp gegen geschlossene Formen, Stoerungsstudie,
+  Wiederlesen der committeten Messung), 17 neue Mutanten und ein neu gezielter (Katalog 376); alle 18 einzeln
+  `KILLED`. Ein CI-Fehlschlag unterwegs (Job "stacked tests" mit numpy 2.5.5 neben 2.5.3: Bitvergleich von
+  Gleitkommazahlen im Wiederlese-Test) ist in 5a12b2a behoben, diskrete Felder bleiben exakt.
+  _Evidenz:_ `results/2026-12-04_e1d-refinement-sensitivity-pilot_reread.json`,
+  `results/2026-12-04_e1d-pilot_seed1-rep2.json`, `results/2026-12-04_e1d-pilot_seed2.json`,
+  `results/2026-12-04_e1d-pilot_seed3.json` (je mit `.log`), `results/2026-12-04_e1d-pilot_local-gate.log`.
+  _Offen:_ volle Probe mit 376 Mutanten (laeuft; der Eintrag wird mit dem Log nachgetragen); `N = 128` nur einmal
+  gemessen; 50 statt 500 Proben; Primaerquellen (Fonseca/Fleming 1996, McGreivy/Hakim 2024) aus dem Container
+  nicht abrufbar und nur sekundaer belegt; der CI-Job "stacked tests" installiert numpy ungepinnt (Beobachtung,
+  nicht geaendert).
+- [x] **ADR-003 E1d: Pilot auf den registrierten Gittern und drei weiteren (2026-12-04, Linux-Container, 4 Kerne, Python 3.12.3,
+  torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; PR #118).** Neues Orakel
   `scripts/oracles/e1d_refinement_sensitivity_pilot.py` misst je Gebiet und `N` in 16, 32, 64, 128 die registrierte
   Baseline-Kurve auf 50 Pilot-Proben und liest sie gegen 2346 hypothetische GINO-Ergebnisse mit demselben Lese-Kern
   wie `refinement_sensitivity` (Refactor `_sensitivity_readings`, reiner Auszug; ein neuer Test bindet Kern und
-  Bericht, ein neuer Mutant prueft das). Ergebnis an 144823f, Quelle gebunden, `exit 0`, 72.6 min: keine Anhebung
+  Bericht, ein neuer Mutant prueft das). Registriert sind fuenf der acht (Gebiet, `N`)-Paare (Dreieck 16-128,
+  Torus 32). Ergebnis an 144823f, Quelle gebunden, `exit 0`, 72.7 min: keine Anhebung
   ueber einem Block auf keinem Gitter; B1/B2 aendern 0 von 8 x 2346 Zellen; `interpolation_robust` falsch in
-  14-38 Zellen je Gitter (0.6-1.6 %), stets ein registriertes `H0`, das eine Kontext-Lesart in `advantage` wendet;
+  14-38 Zellen je Gitter (0.6-1.6 % aller, 1.1-2.1 % der auswertbaren), stets ein registriertes `H0`, das eine Kontext-Lesart in `advantage` wendet;
   Fehler bei `N = 32` bitgleich mit Pilot r2. Tabelle und Grenzen in ADR-003 E1d (Nachtrag 2026-12-04) und
-  `spec/PHASE1_PROTOCOL_v1.md` §5b. Volle Suite und volle Probe (359 Mutanten) an
-  diesem Stand laufen; Nachtrag mit Log folgt.
+  `spec/PHASE1_PROTOCOL_v1.md` §5b. Korrekturen und Einordnung dieses Stands stehen im Eintrag darueber; die an
+  144823f begonnene volle Probe (359 Mutanten) wurde bei 215, alle `KILLED`, abgebrochen und zaehlt nicht.
   _Evidenz:_ `results/2026-12-04_e1d-refinement-sensitivity-pilot.json`,
   `results/2026-12-04_e1d-refinement-sensitivity-pilot.log`. Ein erster Lauf wurde bei Torus `N = 128` vom Zeitlimit der
   Sitzung abgebrochen und hat kein JSON geschrieben; er zaehlt nicht.
@@ -850,7 +882,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Nachtrag 2026-12-03: E1d (Sehnen-Effekt, beide Richtungen) ist als Diagnose messbar
   (`refinement_sensitivity`, oben unter Erledigt); die Entscheidung A / B1 / B2 / C ist Owner-Sache und offen.
   Nachtrag 2026-12-04: auf allen acht Pilot-Gittern gemessen (oben unter Erledigt): keine Anhebung, B1/B2 aendern
-  keine Zelle, die Kontext-Lesarten wenden 0.6-1.6 % der Zellen von `H0` zu `advantage`. Die Entscheidung
+  keine Zelle (Folge von "keine Anhebung", kein eigener Befund), die Kontext-Lesarten wenden 0.6-1.6 % der
+  Zellen von `H0` zu `advantage` (rasterabhaengig; rasterfrei als Flaeche in ADR-003). Die Entscheidung
   A / B1 / B2 / B3 / C bleibt Owner-Sache und offen, ebenso das 1-ulp-Klemmen (ADR-003 E1d).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,

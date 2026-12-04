@@ -847,24 +847,48 @@ the decision by `decision_record_sha256`) holds:
   to 1.36 (triangle) and 1.06 (torus) times stricter than the block envelope
   (largest of 2000 log-spaced abscissae on the chord, not an exact maximum)
   (`results/2026-12-03_e1d-sensitivity-r2_local-gate.log`).
-- Pilot on every registered lattice (2026-12-04,
-  `scripts/oracles/e1d_refinement_sensitivity_pilot.py` at 144823f, source
-  bound, `results/2026-12-04_e1d-refinement-sensitivity-pilot.json`): per
-  domain and `N` in 16, 32, 64, 128, 50 pilot samples (10 timed) through
-  `registered_baseline_curve`, read against a grid of 2346 hypothetical GINO
-  outcomes (51 latencies 1e-4..10 s x 46 bounds 1e-5..10^-0.5) by the same
-  reading core as this report (`_sensitivity_readings`). No lift over either
-  block on any lattice. The guarded readings change no cell (0 claims removed,
-  0 added, 8 x 2346 cells). The front is always one `k = 1` block followed by
-  one `k = 2` block; the chord between them spans 33.7-57.1 % of the front's
-  log-time range, and the registered value there is up to 1.34-1.39
-  (triangle) and 1.05-1.07 (torus) times stricter than the block envelope.
-  `interpolation_robust` is false in 14-38 cells per lattice (0.6-1.6 %),
-  each time because a context reading turns a registered `H0` into
-  `advantage` (`block_envelope` in 0-9 of them). The `N = 32` errors equal the
-  committed pilot r2 bitwise; wall times are re-measured, so chord shares
-  differ from the r2 reading above (triangle 45.0 %, torus 52.6 %). Pilot ids,
-  this machine's times, hypothetical GINO side: not a Phase 1 result.
+- Pilot on the registered lattices (2026-12-04,
+  `scripts/oracles/e1d_refinement_sensitivity_pilot.py`, every run source
+  bound): per domain and `N` in 16, 32, 64, 128, 50 pilot samples (10 timed)
+  through `registered_baseline_curve`. Five of these eight (domain, `N`) pairs
+  are registered (triangle 16, 32, 64, 128, torus 32). Dataset seed 1 on all
+  eight (`results/2026-12-04_e1d-refinement-sensitivity-pilot.json`, re-read
+  with the corrected oracle in `..._reread.json`), a repeat of seed 1 and
+  seeds 2 and 3 for `N` = 16, 32, 64 (`results/2026-12-04_e1d-pilot_*.json`).
+  Each curve is read by the reading core of this report
+  (`_sensitivity_readings`), also over a grid of 2346 hypothetical GINO
+  outcomes (51 latencies 1e-4..10 s x 46 bounds 1e-5..10^-0.5).
+  - No lift over either block in any of the 26 curves. Errors are
+    deterministic, times are not (a repeat moves a median by a factor
+    0.81-1.10). With every time multiplied by an independent log-uniform
+    factor in `[1/f, f]` (seeded, 2000 draws) there is no lift up to
+    `f = 1.5` or `2` and a first lift at `f = 2` or `4`, depending on the
+    lattice. The largest measured move of one point (factor 1.24) is below
+    the smallest `f` without a lift (1.5); the margin is small and rests on
+    one repeat.
+  - The guarded readings change no cell. That follows from "no lift" and is no
+    second finding: on these data the registered rule and both guards cannot
+    be told apart.
+  - The front is always one `k = 1` block followed by one `k = 2` block. The
+    chord between them spans 31.7-57.1 % of the front's log-time range; the
+    measured points lie up to `e0 / e1` = 1.29-1.47 (triangle) and
+    1.004-1.08 (torus) above the registered value there, depending on the
+    seed.
+  - `interpolation_robust` is false in 14-38 cells of the eight seed-1 maps
+    (1.1-2.1 % of the cells where the registered rule is evaluable), each
+    time because a context reading turns a registered `H0` into `advantage`.
+    Only 0-9 of them sit on the chord between the blocks; the others sit on a
+    chord inside one block, where only `"attained_points"` disagrees.
+  - Cell counts depend on the grid (step 1.259 against a band 1.00-1.08 thick
+    on the torus: a grid row hits it or misses it) and move with the timing
+    (repeat of seed 1: 14 -> 23 cells on torus 16 at bitwise equal errors).
+    The grid-free form is the log-log area between the registered front and a
+    reading, in square decades: 0.17-0.40 for the measured points, 0.0005-0.075
+    for the block envelope; the repeat moves the first by at most 4 % and
+    the second by at most 11 %.
+  - The `N = 32` errors and the dataset digest equal the committed pilot r2
+    bitwise. Pilot ids, 50 samples, this machine's times, hypothetical GINO
+    side: not a Phase 1 result.
 
 **Limits.** The report shows whether a verdict depends on the reading between
 measured points; it does not say which reading is right. The registered rule

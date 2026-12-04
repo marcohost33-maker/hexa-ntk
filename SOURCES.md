@@ -1151,3 +1151,4 @@
 | 31AAB05CA91D0ECE | 2026-12-04 20:12 | src/toolkit | band areas and chord type against closed forms, registered pairs, stored fields come back (26 tests); 1546 tests: test_e1d_pilot_oracle.py |
 | F54AB2B416DAF4DB | 2026-12-04 20:12 | scripts | tripwire mutant retargeted to the closure, 1 mutant for its order, 5 more for the pilot oracle; catalogue 376: mutation_probe.py |
 | 3746CE02F84EE84E | 2026-12-04 20:20 | src/toolkit | CI (numpy 2.5.5 beside 2.5.3): the re-reading test compared floats and the place of an exact tie bit for bit; floats now to 1e-9 relative, tie places skipped, discrete fields exact, first difference named (27 tests); 1547 tests: test_e1d_pilot_oracle.py |
+| 28AC14A1F5E27F5E | 2026-12-04 21:00 | spec | section 5b: pilot corrected after review (five registered pairs, guards follow from no lift, cells by chord type, grid-free band areas, timing-noise study, repeat and seeds 2, 3); DIAGNOSTIC, no rule changed: PHASE1_PROTOCOL_v1.md |
