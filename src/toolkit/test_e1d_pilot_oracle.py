@@ -55,6 +55,15 @@ def _f3():
     return _rows([(t, 0.4 / t) for t in _T1], k2)
 
 
+def _holds(read, stored):
+    """Everything a stored reading holds comes back unchanged; the reading of today may hold more."""
+    if isinstance(stored, dict):
+        return isinstance(read, dict) and all(k in read and _holds(read[k], v) for k, v in stored.items())
+    if isinstance(stored, list):
+        return isinstance(read, list) and len(read) == len(stored) and all(map(_holds, read, stored))
+    return read == stored
+
+
 def _cross_block():
     """k = 1 saturates at (4 s, 0.1); k = 2 is dominated up to 5 s and reaches 0.05 at 9 s."""
     return _rows([(t, max(0.4 / t, 0.1)) for t in _T1],
@@ -97,6 +106,34 @@ class TestFront(unittest.TestCase):
         self.assertAlmostEqual(chord["block_envelope_over_registered_max"], closed, delta=2e-3)
         self.assertAlmostEqual(chord["block_envelope_over_registered_at_s"], crossing, delta=5e-3)
         self.assertEqual([front["chord_lifts"][k]["lifted"] for k in ("k=1", "k=2")], [False, False])
+        self.assertEqual(chord["attained_over_registered_sup"], 2.0)       # e0 / e1, exact
+        # Grid-free: the outcomes a context reading turns, as log-log area in square decades.
+        d2 = math.log(10.0) ** 2
+        # Block envelope: the triangle (4, 0.1), (crossing, 0.1), (9, 0.05).
+        self.assertAlmostEqual(chord["block_envelope_band_area_decades2"],
+                               math.log(crossing / 4.0) * math.log(2.0) / 2.0 / d2, delta=2e-5)
+        # Measured points: one triangle ln(t1 / t0) ln(e0 / e1) / 2 per chord of the front.
+        inside = (4 * math.log(2.0) ** 2 + math.log(17 / 9) * math.log(0.05 / 0.02)
+                  + math.log(33 / 17) * math.log(0.02 / 0.015)) / 2.0 / d2
+        between = math.log(9 / 4) * math.log(2.0) / 2.0 / d2
+        area = front["attained_band_area_decades2"]
+        self.assertAlmostEqual(area["inside_one_block"], inside, places=12)
+        self.assertAlmostEqual(area["between_blocks"], between, places=12)
+        self.assertAlmostEqual(area["total"], inside + between, places=12)
+
+    def test_a_front_of_one_block_has_no_area_between_blocks(self):
+        area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
+        self.assertEqual(area["between_blocks"], 0.0)
+        self.assertAlmostEqual(area["total"], 6 * math.log(2.0) ** 2 / 2.0 / math.log(10.0) ** 2, places=12)
+
+    def test_only_the_five_preregistered_pairs_are_registered(self):
+        pairs = {(d, n): oracle._registered_pair(d, n) for d in ("triangle_dirichlet", "torus_periodic")
+                 for n in (16, 32, 64, 128)}
+        self.assertEqual(pairs, {("triangle_dirichlet", 16): "resolution_ood", ("triangle_dirichlet", 32): "id",
+                                 ("triangle_dirichlet", 64): "resolution_ood",
+                                 ("triangle_dirichlet", 128): "resolution_ood",
+                                 ("torus_periodic", 16): None, ("torus_periodic", 32): "composite_ood",
+                                 ("torus_periodic", 64): None, ("torus_periodic", 128): None})
 
 
 class TestDecisionMap(unittest.TestCase):
@@ -114,7 +151,8 @@ class TestDecisionMap(unittest.TestCase):
     def test_a_guard_that_strikes_the_f3_claim_is_counted_as_removing(self):
         cell = self.one_cell(_f3(), 3.92, 0.153)        # registered advantage on the lifted front, H0 on k = 1
         self.assertEqual(cell["counts"], {"cells": 1, "registered_advantage": 1, "registered_evaluable_any_rule": 1,
-                                          "not_interpolation_robust": 1, "registered_lifted_at_gino_latency": 1})
+                                          "not_interpolation_robust": 1, "registered_lifted_at_gino_latency": 1,
+                                          "not_robust_on_chord_between_blocks": 1, "not_robust_inside_one_block": 0})
         for guard in ("reference_or_all", "every_front"):
             self.assertEqual(cell["per_reading"][guard], {"removes_claim": 1, "adds_claim": 0})
         self.assertEqual(cell["first_disagreement"]["every_front"],
@@ -124,11 +162,21 @@ class TestDecisionMap(unittest.TestCase):
         # At 7.7 s the registered chord reads about 0.057, the block envelope and the measured points 0.1.
         cell = self.one_cell(_cross_block(), 7.7, 0.08)
         self.assertEqual(cell["counts"], {"cells": 1, "registered_advantage": 0, "registered_evaluable_any_rule": 1,
-                                          "not_interpolation_robust": 1, "registered_lifted_at_gino_latency": 0})
+                                          "not_interpolation_robust": 1, "registered_lifted_at_gino_latency": 0,
+                                          "not_robust_on_chord_between_blocks": 1, "not_robust_inside_one_block": 0})
         self.assertEqual(cell["per_reading"], {"reference_or_all": {"removes_claim": 0, "adds_claim": 0},
                                                "every_front": {"removes_claim": 0, "adds_claim": 0},
                                                "block_envelope": {"removes_claim": 0, "adds_claim": 1},
                                                "attained_points": {"removes_claim": 0, "adds_claim": 1}})
+
+    def test_a_step_inside_one_block_is_counted_there(self):
+        # One block on the front. At 3 s the chord (2 s, 0.2) -- (4 s, 0.1) reads 0.133, the measured points 0.2:
+        # a bound of 0.17 is H0 on the registered front and on the block envelope, advantage on the points.
+        cell = self.one_cell(_dominated(), 3.0, 0.17)
+        self.assertEqual((cell["counts"]["not_interpolation_robust"], cell["counts"]["not_robust_inside_one_block"],
+                          cell["counts"]["not_robust_on_chord_between_blocks"]), (1, 1, 0))
+        self.assertEqual((cell["per_reading"]["block_envelope"]["adds_claim"],
+                          cell["per_reading"]["attained_points"]["adds_claim"]), (0, 1))
 
     def test_a_cell_every_reading_agrees_on_is_robust(self):
         cell = self.one_cell(_dominated(), 3.0, 0.5)     # the baseline reads 0.133 at 3 s on every reading
@@ -146,7 +194,7 @@ class TestTimePerturbation(unittest.TestCase):
     def test_a_lift_that_is_measured_stays_under_negligible_noise(self):
         study = oracle._time_perturbation(_f3(), 8, "triangle_dirichlet", factors=(1.000001,), draws=25)
         self.assertEqual(study["factors"], [{"factor": 1.000001, "draws_lifted_over": {"k=1": 25, "k=2": 0},
-                                             "draws_lifted_over_any": 25}])
+                                             "draws_lifted_over_any": 25, "draws_front_blocks_unchanged": 25}])
         self.assertEqual((study["largest_factor_without_lift"], study["smallest_factor_with_lift"]), (None, 1.000001))
 
     def test_a_dominated_block_needs_a_factor_above_root_two(self):
@@ -157,6 +205,9 @@ class TestTimePerturbation(unittest.TestCase):
         self.assertEqual((by_factor[1.1], by_factor[1.25]), (0, 0))
         self.assertGreater(by_factor[4.0], 0)             # the noise does reach the measurement: a positive control
         self.assertGreaterEqual(study["largest_factor_without_lift"], 1.25)
+        unchanged = {r["factor"]: r["draws_front_blocks_unchanged"] for r in study["factors"]}
+        self.assertEqual((unchanged[1.1], unchanged[1.25]), (300, 300))     # no k = 2 point can enter the front
+        self.assertLess(unchanged[4.0], 300)
         self.assertLess(study["largest_factor_without_lift"], study["smallest_factor_with_lift"])
 
     def test_the_errors_and_the_stored_points_are_not_touched(self):
@@ -228,8 +279,13 @@ class TestReread(unittest.TestCase):
                 read = oracle._reread_case(stored, self.report["dataset_seed"])
                 self.assertEqual(stored["n"], 16)
                 self.assertTrue(all(read["checks"].values()), read["checks"])
-                self.assertEqual(read["front"], stored["front"])
-                self.assertEqual(read["decision_map"], stored["decision_map"])
+                # v1 stored fewer fields; everything it stored must come back bit for bit.
+                self.assertTrue(_holds(read["front"], stored["front"]))
+                self.assertTrue(_holds(read["decision_map"], stored["decision_map"]))
+                self.assertFalse(_holds(read["front"], {**stored["front"], "front_blocks": [2] * 7}))
+                counts = read["decision_map"]["counts"]
+                self.assertEqual(counts["not_robust_on_chord_between_blocks"] + counts["not_robust_inside_one_block"],
+                                 counts["not_interpolation_robust"])
                 self.assertEqual(read["checks"]["registered_curve"], True)
 
     def test_a_stored_reading_that_differs_is_not_reproduced(self):
@@ -293,6 +349,9 @@ class TestRun(unittest.TestCase):
             self.assertEqual(case["checks"], {"registered_curve": True, "no_guarded_reading_adds_a_claim": True})
             self.assertEqual(case["pilot_r2_cross_check"]["applicable"], False)
             self.assertEqual(case["decision_map"]["counts"]["cells"], 4)
+            self.assertEqual(case["registered_test_set"], None)            # N = 8 is no registered lattice
+            low, high = case["points"][0]["wall_time_ci_s"]       # the timing uncertainty stays in the evidence
+            self.assertLessEqual(low, high)
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "report.json"
                 text = json.dumps(report, allow_nan=False, sort_keys=True, indent=2) + "\n"
@@ -301,7 +360,8 @@ class TestRun(unittest.TestCase):
             self.assertEqual(again["reread_of"]["sha256"], hashlib.sha256(text.encode("utf-8")).hexdigest())
             (reread,) = again["cases"]
             self.assertEqual(reread["checks"], {**case["checks"], "reread_reproduces_stored_readings": True})
-            for key in ("points", "front", "decision_map", "time_perturbation", "dataset_sha256", "curve_wall_time_s"):
+            for key in ("points", "front", "decision_map", "time_perturbation", "dataset_sha256", "curve_wall_time_s",
+                        "registered_test_set"):
                 self.assertEqual(reread[key], case[key], key)
             self.assertTrue(again["passed"])
 

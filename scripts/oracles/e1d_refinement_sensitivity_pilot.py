@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""ADR-003 E1d on pilot ids: the refinement sensitivity of the registered curve on every registered lattice.
+"""ADR-003 E1d on pilot ids: the refinement sensitivity of the registered curve on the registered lattices.
 
 ``spec/PHASE1_PROTOCOL_v1.md`` section 5b (DIAGNOSTIC). ADR-003 E1d measured the effect of the
 ``k = 2`` block on the committed pilot points of ``N = 32`` only ("N = 16, 64, 128 sind nicht
-gemessen"). This script closes that gap for the owner's choice A / B1 / B2 / B3 / C. On the
+gemessen"). This script closes that gap for the owner's choice A / B1 / B2 / B3 / C. Registered are
+five (domain, N) pairs (``PREREGISTERED_TEST_SETS``: triangle 16, 32, 64, 128 and torus 32); the
+default also measures torus 16, 64, 128, and every case says whether it is a registered pair. On the
 preregistered domains it builds, for every evaluation lattice ``N`` in ``--eval-n`` (default the
 registered ``16, 32, 64, 128``), the curve ``registered_baseline_curve`` produces (the call the
 Phase 1 run will make: ``k = 1`` "none" and ``k = 2`` "linear", steps ``1 .. 64``, registered
@@ -12,18 +14,25 @@ timing protocol), on pilot ids outside every registered id range, and reports:
 1. the front of all blocks and the block of each of its points;
 2. every chord of that front between two blocks, its share of the front's log-time range, and how
    far the registered value lies below the block envelope (``_block_envelope_values``: in-block
-   chords, floors held) and the measured points (attainment surface), maximum over 2000
-   log-spaced abscissae inside the chord (a sampled maximum, as in the N = 32 log of 2026-12-03);
+   chords, floors held) and the measured points (attainment surface), maximum over the 1999
+   interior abscissae of 2000 log-spaced intervals on the chord (a sampled maximum, as in the
+   N = 32 log of 2026-12-03; for the measured points the supremum ``e0 / e1`` is given exactly),
+   and, free of any grid, the log-log area between the registered front and each context reading
+   in square decades (the set of outcomes that reading turns), split by chord type;
 3. the exact chord lift of the front of all blocks over each block's front (``chord_lift``);
 4. a map of hypothetical GINO outcomes (no model: median latencies ``1e-4 .. 10 s`` and upper IQM
    bounds ``1e-5 .. 10^-0.5`` on a log grid, step 0.1 decade), each read with
    ``phase1_protocol._sensitivity_readings`` -- the code ``refinement_sensitivity`` runs after the
    decision, not a copy -- and counted: registered ``advantage``, and per guarded and context
    reading how many registered claims it removes and adds, and how many cells are not
-   ``interpolation_robust``;
+   ``interpolation_robust``, split by whether a turned rule sits on the chord between two blocks
+   or on a chord inside one block. Cell counts depend on the resolution and the alignment of this
+   grid (a band thinner than one grid step is hit or missed) and a share of cells is no
+   probability; the areas of item 2 are the grid-free form;
 5. (v2) how robust item 3 is against timing noise: the errors are deterministic, the median wall
    times are not, so every time is multiplied by an independent log-uniform factor in ``[1/f, f]``
-   (seeded, ``f`` in 1.1, 1.25, 1.5, 2, 4; 2000 draws each) and the exact chord lift is recomputed.
+   (seeded, ``f`` in 1.1, 1.25, 1.5, 2, 4; 2000 draws each) and the exact chord lift is recomputed;
+   the same draws count how often the block pattern of the front stays the measured one.
    A guarded reading differs from the registered one only where a block's front is the stricter
    baseline, so "the guards change no cell" follows from "no lift" and is no second finding.
 
@@ -103,7 +112,8 @@ FACTORIES = {"triangle_dirichlet": triangle_hex_lattice, "torus_periodic": torus
 _REGISTERED_RANGES = (range(0, 2000), range(100000, 100500), range(200000, 200500))
 MAP_LATENCIES = tuple(10.0 ** (-4.0 + 0.1 * i) for i in range(51))      # 0.1 ms .. 10 s
 MAP_UPPERS = tuple(10.0 ** (-5.0 + 0.1 * i) for i in range(46))         # 1e-5 .. 10^-0.5
-CHORD_ABSCISSAE = 2000
+CHORD_ABSCISSAE = 2000       # log-spaced intervals on a chord; the 1999 interior abscissae are sampled
+_LN10 = math.log(10.0)
 # Timing noise against "no lift": independent log-uniform factors in [1/f, f] on every median wall time.
 PERTURBATION_FACTORS = (1.1, 1.25, 1.5, 2.0, 4.0)
 PERTURBATION_DRAWS = 2000
@@ -115,8 +125,8 @@ R2_RTOL = 1e-12
 
 
 def _rows(points: list) -> list:
-    return [{"n_solve": p["n_solve"], "prolongation": p["prolongation"], "steps": p["steps"],
-             "median_wall_time_s": p["median_wall_time_s"], "mean_rel_l2": p["mean_rel_l2"]} for p in points]
+    keep = ("n_solve", "prolongation", "steps", "median_wall_time_s", "wall_time_ci_s", "mean_rel_l2")
+    return [{key: p[key] for key in keep if key in p} for p in points]
 
 
 def _front(points: list, n: int) -> dict:
@@ -134,6 +144,7 @@ def _front(points: list, n: int) -> dict:
             continue
         (t0, e0), (t1, e1) = (times[index[a]], errors[index[a]]), (times[index[a + 1]], errors[index[a + 1]])
         worst_env = worst_att = (1.0, None)
+        log_ratio = []
         for x in numpy.exp(numpy.linspace(math.log(t0), math.log(t1), CHORD_ABSCISSAE + 1))[1:-1]:
             x = float(x)
             registered = pp.error_at_time(times, errors, x)
@@ -144,24 +155,51 @@ def _front(points: list, n: int) -> dict:
                 worst_env = (envelope / registered, x)
             if attained / registered > worst_att[0]:
                 worst_att = (attained / registered, x)
+            log_ratio.append(math.log(envelope / registered))
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
                        "block_envelope_over_registered_max": worst_env[0],
                        "block_envelope_over_registered_at_s": worst_env[1],
+                       # trapezoid over the sampled abscissae; the ratio is 1 at both ends of the chord
+                       "block_envelope_band_area_decades2": (
+                           math.log(t1 / t0) / CHORD_ABSCISSAE * sum(log_ratio) / _LN10 ** 2),
                        "attained_over_registered_max": worst_att[0],
-                       "attained_over_registered_at_s": worst_att[1]})
+                       "attained_over_registered_at_s": worst_att[1],
+                       "attained_over_registered_sup": e0 / e1})       # exact, approached at t1, never attained
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
+    # Measured points against the registered front: on every chord the turned outcomes are the log-log
+    # triangle between the step and the chord, area ln(t1 / t0) ln(e0 / e1) / 2 (exact).
+    area = {"between_blocks": 0.0, "inside_one_block": 0.0}
+    for a in range(len(index) - 1):
+        kind = "inside_one_block" if owner[a] == owner[a + 1] else "between_blocks"
+        area[kind] += (math.log(times[index[a + 1]] / times[index[a]])
+                       * math.log(errors[index[a]] / errors[index[a + 1]]) / 2.0 / _LN10 ** 2)
     return {"front_blocks": owner, "front_time_range_s": [times[index[0]], times[index[-1]]],
-            "chords_between_blocks": chords, "chord_lifts": lifts}
+            "chords_between_blocks": chords, "chord_lifts": lifts,
+            "attained_band_area_decades2": {**area, "total": area["between_blocks"] + area["inside_one_block"]}}
 
 
 def _decision_map(points: list, n: int) -> dict:
     """Every hypothetical outcome read with the code refinement_sensitivity runs (no copy, no decision)."""
     names = ("reference_or_all", "every_front", "block_envelope", "attained_points")
     counts = {"cells": 0, "registered_advantage": 0, "registered_evaluable_any_rule": 0, "not_interpolation_robust": 0,
-              "registered_lifted_at_gino_latency": 0}
+              "registered_lifted_at_gino_latency": 0, "not_robust_on_chord_between_blocks": 0,
+              "not_robust_inside_one_block": 0}
+    times = [p["median_wall_time_s"] for p in points]
+    errors = [p["mean_rel_l2"] for p in points]
+    index = [int(i) for i in pp.pareto_frontier(times, errors)]
+    front_t, front_e = [times[i] for i in index], [errors[i] for i in index]
+    owner = [points[i]["n_solve"] // n for i in index]
+
+    def between_blocks(rule: int, latency: float, upper: float) -> bool:
+        """Whether the operating point of a rule (0: time = latency, 1: error = upper) sits on a cross-block chord."""
+        for a in range(len(index) - 1):
+            inside = (front_t[a] <= latency <= front_t[a + 1]) if rule == 0 else (front_e[a] >= upper >= front_e[a + 1])
+            if inside and owner[a] != owner[a + 1]:
+                return True
+        return False
     per_reading = {name: {"removes_claim": 0, "adds_claim": 0} for name in names}
     examples: dict = {name: None for name in names}
     for latency in MAP_LATENCIES:
@@ -173,17 +211,21 @@ def _decision_map(points: list, n: int) -> dict:
             counts["registered_lifted_at_gino_latency"] += any(
                 lift.error_ratio_at_gino_latency is not None and lift.error_ratio_at_gino_latency > 1.0 + 1e-12
                 for lift in lifts)
-            robust = True
+            robust, cross = True, False
             for reading in (*guarded, *context):
                 if reading.verdict == union.verdict:
                     continue
                 robust = False
+                cross = cross or any(reading.rules[i].claim != union.rules[i].claim
+                                     and between_blocks(i, latency, upper) for i in range(2))
                 key = "removes_claim" if union.verdict == "advantage" else "adds_claim"
                 per_reading[reading.name][key] += 1
                 if examples[reading.name] is None:
                     examples[reading.name] = {"latency_s": latency, "upper_rel_l2": upper,
                                               "registered": union.verdict, "reading": reading.verdict}
             counts["not_interpolation_robust"] += not robust
+            counts["not_robust_on_chord_between_blocks"] += (not robust) and cross
+            counts["not_robust_inside_one_block"] += (not robust) and not cross
     return {"counts": counts, "per_reading": per_reading, "first_disagreement": examples}
 
 
@@ -199,12 +241,17 @@ def _time_perturbation(points: list, n: int, domain: str, *, factors: tuple = PE
     times = numpy.array([p["median_wall_time_s"] for p in points], dtype=float)
     errors = [p["mean_rel_l2"] for p in points]
     owner = [p["n_solve"] // n for p in points]
+
+    def pattern(ts: list) -> list:
+        return [owner[int(i)] for i in pp.pareto_frontier(ts, errors)]
+
+    measured = pattern(times.tolist())
     rows = []
     for factor in factors:
         rng = numpy.random.default_rng([PERTURBATION_SEED, n, sorted(FACTORIES).index(domain),
                                         int(round(1000 * factor))])
         hits = {k: 0 for k in pp._REGISTERED_REFINEMENTS}
-        either = 0
+        either = same_front = 0
         for _ in range(draws):
             noisy = (times * numpy.exp(rng.uniform(-math.log(factor), math.log(factor), size=times.size))).tolist()
             lifted = [pp.chord_lift([t for t, o in zip(noisy, owner) if o == k],
@@ -213,8 +260,9 @@ def _time_perturbation(points: list, n: int, domain: str, *, factors: tuple = PE
             for k, flag in zip(hits, lifted):
                 hits[k] += flag
             either += any(lifted)
+            same_front += pattern(noisy) == measured
         rows.append({"factor": factor, "draws_lifted_over": {f"k={k}": v for k, v in hits.items()},
-                     "draws_lifted_over_any": either})
+                     "draws_lifted_over_any": either, "draws_front_blocks_unchanged": same_front})
     clean = [r["factor"] for r in rows if r["draws_lifted_over_any"] == 0]
     first = [r["factor"] for r in rows if r["draws_lifted_over_any"] > 0]
     return {"distribution": "independent log-uniform factor in [1/f, f] on every median wall time; errors unchanged",
@@ -249,6 +297,14 @@ def _r2_check(domain: str, n: int, points: list, *, dataset_seed: int, sample_id
             "same_dataset_sha256": same_data, "within_rtol": same_data and deviation <= R2_RTOL}
 
 
+def _registered_pair(domain: str, n: int) -> str | None:
+    """The preregistered test set of this (domain, N), or None: the default also measures unregistered pairs."""
+    for name, (short, lattices, _ids) in pp.PREREGISTERED_TEST_SETS.items():
+        if pp._LATTICE_DOMAIN[short] == domain and n in lattices:
+            return name
+    return None
+
+
 def _registered_rows(rows: list, n: int) -> bool:
     steps = list(pp._DEFAULT_STEPS_GRID)
     return (len(rows) == 2 * len(steps)
@@ -267,7 +323,8 @@ def _read_case(domain: str, n: int, rows: list, *, dataset_seed: int, sample_ids
                                                      for g in ("reference_or_all", "every_front"))}
     if r2["applicable"]:
         checks["errors_equal_committed_pilot_r2"] = r2["within_rtol"]
-    return {"points": rows, "front": front, "decision_map": decision_map,
+    return {"registered_test_set": _registered_pair(domain, n),
+            "points": rows, "front": front, "decision_map": decision_map,
             "time_perturbation": _time_perturbation(rows, n, domain, factors=PERTURBATION_FACTORS,
                                                     draws=PERTURBATION_DRAWS),
             "pilot_r2_cross_check": r2, "checks": checks}
@@ -301,7 +358,7 @@ def _reproduces(read: dict, stored: dict) -> bool:
             and {k: v["lifted"] for k, v in read["front"]["chord_lifts"].items()}
             == {k: v["lifted"] for k, v in old_front["chord_lifts"].items()}
             and len(read["front"]["chords_between_blocks"]) == len(old_front["chords_between_blocks"])
-            and read["decision_map"]["counts"] == old_map["counts"]
+            and all(read["decision_map"]["counts"][k] == v for k, v in old_map["counts"].items())
             and read["decision_map"]["per_reading"] == old_map["per_reading"])
 
 

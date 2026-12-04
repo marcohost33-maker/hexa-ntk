@@ -106,6 +106,13 @@ CO = "test_other_optimizer_or_scheduler_at_construction_fails_both"
 RW = "test_resume_with_other_weights_on_one_rank_fails_both"
 DV = "test_ranks_applying_other_gradients_stop_before_any_checkpoint"
 
+_TRIPWIRE_CALL = "    if check is not None:\n        check(union)\n"
+_READINGS_AFTER_THE_UNION = (
+    "    fronts = tuple(f for f, _, _ in per_block) + (union,)\n"
+    "    reference = per_block[0][0]\n"
+    '    guarded = (_guarded_reading("reference_or_all", (reference, union), reference.name, union),\n'
+    '               _guarded_reading("every_front", fronts, reference.name, union))\n')
+
 MUTANTS = (
     # #40 P3-2: non-main ranks store the raw metric object.
     Mutant(CK, "            self.best_metric_value = metric\n            self.best_metric_name = metric_name\n"
@@ -631,8 +638,9 @@ MUTANTS = (
     Mutant(P1, '        block = [p for p in points if p["n_solve"] in {k * n for k in ks}]\n',
            "        block = list(points)\n", RSE,
            expect=("test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported",)),
-    Mutant(P1, "    if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (\n"
-           "            decision.verdict, tuple(r.to_dict() for r in decision.rules)):\n", "    if False:\n", RSE,
+    Mutant(P1, "        if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (\n"
+           "                decision.verdict, tuple(r.to_dict() for r in decision.rules)):\n",
+           "        if False:\n", RSE,
            expect=("test_a_front_of_all_blocks_that_differs_from_the_record_is_refused",)),
     Mutant(P1, '               _guarded_reading("every_front", fronts, reference.name, union))\n',
            '               _guarded_reading("every_front", (reference, union), reference.name, union))\n', RSE,
@@ -663,6 +671,9 @@ MUTANTS = (
     Mutant(P1, "        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context,\n",
            "        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context[::-1],\n",
            RSE, expect=("test_the_reading_core_is_the_report_without_the_decision",)),
+    # Independent review of #118 (finding 9): the tripwire fires before the further readings, as before the split.
+    Mutant(P1, _TRIPWIRE_CALL + _READINGS_AFTER_THE_UNION, _READINGS_AFTER_THE_UNION + _TRIPWIRE_CALL, RSE,
+           expect=("test_a_front_of_all_blocks_that_differs_from_the_record_is_refused",)),
     # 2026-12-04 (self-review of #118): the pilot oracle's own arithmetic, one guard or formula each.
     Mutant(E1DP, '"share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,\n',
            '"share_of_front_log_time_range": (t1 - t0) / log_range if log_range else None,\n',
@@ -683,7 +694,8 @@ MUTANTS = (
            expect=("test_a_missing_reference_fails_instead_of_skipping",)),
     Mutant(E1DP, '"within_rtol": same_data and deviation <= R2_RTOL}\n', '"within_rtol": deviation <= R2_RTOL}\n',
            "test_e1d_pilot_oracle.TestPilotR2CrossCheck", expect=("test_another_dataset_or_another_error_fails",)),
-    Mutant(E1DP, '            and read["decision_map"]["counts"] == old_map["counts"]\n', "",
+    Mutant(E1DP, '            and all(read["decision_map"]["counts"][k] == v for k, v in old_map["counts"].items())\n',
+           "",
            "test_e1d_pilot_oracle.TestReread", expect=("test_a_stored_reading_that_differs_is_not_reproduced",)),
     Mutant(E1DP, "        if any(i in r for i in ids for r in _REGISTERED_RANGES):\n",
            "        if any(i in r for i in ids for r in _REGISTERED_RANGES[:1]):\n",
@@ -694,6 +706,25 @@ MUTANTS = (
            "test_e1d_pilot_oracle.TestRun", expect=("test_another_seed_is_another_dataset",)),
     Mutant(E1DP, '    ok = report["passed"] and bound\n', '    ok = report["passed"]\n',
            "test_e1d_pilot_oracle.TestRun", expect=("test_exit_zero_needs_the_checks_and_a_bound_source",)),
+    # Independent review of #118 (findings 1, 2, 5, 8): chord type, grid-free areas, registered pairs, exact supremum.
+    Mutant(E1DP, 'kind = "inside_one_block" if owner[a] == owner[a + 1] else "between_blocks"\n',
+           'kind = "between_blocks" if owner[a] == owner[a + 1] else "inside_one_block"\n',
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_chord_between_two_blocks_against_its_closed_form",
+                                                      "test_a_front_of_one_block_has_no_area_between_blocks")),
+    Mutant(E1DP, "            if inside and owner[a] != owner[a + 1]:\n",
+           "            if inside and owner[a] == owner[a + 1]:\n",
+           "test_e1d_pilot_oracle.TestDecisionMap",
+           expect=("test_a_step_inside_one_block_is_counted_there",
+                   "test_a_context_reading_that_turns_h0_is_counted_as_adding")),
+    Mutant(E1DP, '"attained_over_registered_sup": e0 / e1})', '"attained_over_registered_sup": e1 / e0})',
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_chord_between_two_blocks_against_its_closed_form",)),
+    Mutant(E1DP, "            same_front += pattern(noisy) == measured\n",
+           "            same_front += pattern(noisy) != measured\n", "test_e1d_pilot_oracle.TestTimePerturbation",
+           expect=("test_a_lift_that_is_measured_stays_under_negligible_noise",
+                   "test_a_dominated_block_needs_a_factor_above_root_two")),
+    Mutant(E1DP, "        if pp._LATTICE_DOMAIN[short] == domain and n in lattices:\n",
+           "        if pp._LATTICE_DOMAIN[short] == domain:\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_only_the_five_preregistered_pairs_are_registered",)),
     # Review round 2 (F2): exact ties; each of these survived the class before the tie test existed.
     Mutant(P1, "    in_time = [e for t, e in zip(times, errors) if t <= latency]\n",
            "    in_time = [e for t, e in zip(times, errors) if t < latency]\n", RSE,

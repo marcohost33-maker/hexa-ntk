@@ -2242,7 +2242,10 @@ class TestRefinementSensitivity(unittest.TestCase):
             calls.append(len(times))
             return real(upper, latency * (2.0 if len(times) == 14 and len(calls) > 1 else 1.0), times, errors)
 
-        with mock.patch.object(pp, "_rules", side_effect=other_on_the_union):
+        # The tripwire fires before any guarded or context reading or lift is computed (as before the
+        # reading core was split out): a later reading that raised on the inconsistent state would hide it.
+        with mock.patch.object(pp, "_rules", side_effect=other_on_the_union), \
+                mock.patch.object(pp, "_guarded_reading", side_effect=AssertionError("read after the tripwire")):
             with self.assertRaisesRegex(pp.DecisionProvenanceError, "does not reproduce the decision record"):
                 pp.refinement_sensitivity(**self.kwargs(self.planted()))
         self.assertEqual(calls, [14, 7, 7, 14])     # the decision, k = 1, k = 2, all blocks

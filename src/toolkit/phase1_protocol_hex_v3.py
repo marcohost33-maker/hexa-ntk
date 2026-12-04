@@ -2546,13 +2546,16 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
     everywhere grants ``advantage`` on its own while the front of all blocks ignores it.
     """
     decision = decide_preregistered(**raw)
+
+    def tripwire(union: FrontReading) -> None:
+        if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (
+                decision.verdict, tuple(r.to_dict() for r in decision.rules)):
+            raise DecisionProvenanceError(
+                "the front of all registered blocks does not reproduce the decision record (internal inconsistency)")
+
     union, fronts, guarded, context, lifts = _sensitivity_readings(
         decision.provenance["baseline_points"], decision.n, decision.rules[0].gino_upper_rel_l2,
-        decision.gino_latency_s)
-    if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (
-            decision.verdict, tuple(r.to_dict() for r in decision.rules)):
-        raise DecisionProvenanceError(
-            "the front of all registered blocks does not reproduce the decision record (internal inconsistency)")
+        decision.gino_latency_s, check=tripwire)
     agree = all(g.verdict == decision.verdict for g in guarded)
     robust = agree and all(c.verdict == decision.verdict for c in context)
     return RefinementSensitivity(
@@ -2563,6 +2566,7 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
 
 def _sensitivity_readings(
     points: Sequence[Mapping[str, Any]], n: int, upper: float, latency: float,
+    *, check: Optional[Callable[[FrontReading], None]] = None,
 ) -> Tuple[FrontReading, Tuple[FrontReading, ...], Tuple[GuardedReading, ...], Tuple[GuardedReading, ...],
            Tuple[ChordLift, ...]]:
     """The readings of ``refinement_sensitivity`` for one GINO outcome ``(upper, latency)``.
@@ -2573,6 +2577,9 @@ def _sensitivity_readings(
     one), every front, the guarded and the context readings and the chord lifts. Split out
     (2026-12-04) so that the pilot oracle reads its points over a grid of hypothetical outcomes with
     this code instead of a copy; it checks nothing a decision checks and decides nothing.
+    ``check`` is called with the front of all blocks before any guarded or context reading or lift
+    is computed: ``refinement_sensitivity`` passes its tripwire, so an inconsistent state stops
+    where it stopped before the split.
     """
 
     def reading(name: str, ks: Tuple[int, ...]) -> Tuple[FrontReading, List[float], List[float]]:
@@ -2584,6 +2591,8 @@ def _sensitivity_readings(
 
     per_block = [reading(f"k={k}", (k,)) for k in _REGISTERED_REFINEMENTS]
     union, all_times, all_errors = reading("all", tuple(_REGISTERED_REFINEMENTS))
+    if check is not None:
+        check(union)
     fronts = tuple(f for f, _, _ in per_block) + (union,)
     reference = per_block[0][0]
     guarded = (_guarded_reading("reference_or_all", (reference, union), reference.name, union),
