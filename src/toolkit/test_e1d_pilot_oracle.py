@@ -55,13 +55,40 @@ def _f3():
     return _rows([(t, 0.4 / t) for t in _T1], k2)
 
 
-def _holds(read, stored):
-    """Everything a stored reading holds comes back unchanged; the reading of today may hold more."""
+# Where a chord lift is exactly 1 the maximum is a tie between knots, and which knot is named can move with
+# the last bit of exp/log (seen between numpy 2.5.3 and 2.5.5 in CI): the place of a tie is no evidence.
+_TIE_PLACES = frozenset({"error_ratio_at_time_s", "time_ratio_at_rel_l2"})
+
+
+def _differs(read, stored, path="", rtol=1e-9):
+    """First place where a stored reading does not come back, or None; the reading of today may hold more.
+
+    Discrete fields (blocks, flags, counts, verdicts, None) must be equal; a float must agree to ``rtol``,
+    because the last bit of a ratio depends on the numpy build. Stored inputs (times, errors) pass either way.
+    """
     if isinstance(stored, dict):
-        return isinstance(read, dict) and all(k in read and _holds(read[k], v) for k, v in stored.items())
+        if not isinstance(read, dict):
+            return path or "/"
+        for key, value in stored.items():
+            if key in _TIE_PLACES:
+                continue
+            if key not in read:
+                return f"{path}/{key} (missing)"
+            found = _differs(read[key], value, f"{path}/{key}", rtol)
+            if found is not None:
+                return found
+        return None
     if isinstance(stored, list):
-        return isinstance(read, list) and len(read) == len(stored) and all(map(_holds, read, stored))
-    return read == stored
+        if not isinstance(read, list) or len(read) != len(stored):
+            return f"{path} (length)"
+        for i, (a, b) in enumerate(zip(read, stored)):
+            found = _differs(a, b, f"{path}[{i}]", rtol)
+            if found is not None:
+                return found
+        return None
+    if isinstance(stored, float) and not isinstance(stored, bool) and isinstance(read, float):
+        return None if math.isclose(read, stored, rel_tol=rtol, abs_tol=0.0) else f"{path}: {read!r} != {stored!r}"
+    return None if read == stored and type(read) is type(stored) else f"{path}: {read!r} != {stored!r}"
 
 
 def _cross_block():
@@ -279,14 +306,26 @@ class TestReread(unittest.TestCase):
                 read = oracle._reread_case(stored, self.report["dataset_seed"])
                 self.assertEqual(stored["n"], 16)
                 self.assertTrue(all(read["checks"].values()), read["checks"])
-                # v1 stored fewer fields; everything it stored must come back bit for bit.
-                self.assertTrue(_holds(read["front"], stored["front"]))
-                self.assertTrue(_holds(read["decision_map"], stored["decision_map"]))
-                self.assertFalse(_holds(read["front"], {**stored["front"], "front_blocks": [2] * 7}))
+                # v1 stored fewer fields; everything it stored must come back (floats to 1e-9 relative).
+                self.assertIsNone(_differs(read["front"], stored["front"]))
+                self.assertIsNone(_differs(read["decision_map"], stored["decision_map"]))
                 counts = read["decision_map"]["counts"]
                 self.assertEqual(counts["not_robust_on_chord_between_blocks"] + counts["not_robust_inside_one_block"],
                                  counts["not_interpolation_robust"])
                 self.assertEqual(read["checks"]["registered_curve"], True)
+
+    def test_the_comparison_of_stored_readings_sees_a_difference(self):
+        stored = {"front_blocks": [1, 1, 2], "lifted": False, "ratio": 1.37, "at": None, "inner": {"count": 4},
+                  "error_ratio_at_time_s": 0.5}
+        self.assertIsNone(_differs({**stored, "more": 1, "ratio": 1.37 * (1 + 1e-12), "error_ratio_at_time_s": 9.0},
+                                   stored))
+        for change, place in (({"front_blocks": [1, 2, 2]}, "/front_blocks[1]"), ({"lifted": True}, "/lifted"),
+                              ({"ratio": 1.37 * (1 + 1e-6)}, "/ratio"), ({"at": 0.0}, "/at"),
+                              ({"inner": {"count": 5}}, "/inner/count"), ({"front_blocks": [1, 1]}, "/front_blocks"),
+                              ({"lifted": 0}, "/lifted")):
+            with self.subTest(change):
+                self.assertTrue(_differs({**stored, **change}, stored).startswith(place))
+        self.assertEqual(_differs({k: v for k, v in stored.items() if k != "ratio"}, stored), "/ratio (missing)")
 
     def test_a_stored_reading_that_differs_is_not_reproduced(self):
         stored = self.report["cases"][0]
