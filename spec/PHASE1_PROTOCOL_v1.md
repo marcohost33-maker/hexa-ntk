@@ -151,17 +151,18 @@ numbers.
 **Decision.** `decide_preregistered` accepts only the registered refinements
 `_REGISTERED_REFINEMENTS`, scheme `"cn"` (`_REGISTERED_SCHEME`) and, for a
 refined point, the prolongation `_REGISTERED_PROLONGATION = "linear"`; the
-`k = 1` block carries `"none"`. The DRAFT preregistration runs the curve on
-the evaluation lattice (:134-137), so today `_REGISTERED_REFINEMENTS = (1,)`:
-a point with `n_solve != n`, with scheme `"cn_richardson_h"` or with
-prolongation `"exact"` raises `DecisionInputError` (section 5a).
-`PROPOSED_REFINEMENTS = (1, 2, 4)` is the D-T1-2 proposal for the owner
-(`docs/ADR/ADR-003-Phase1-baseline-refinement-and-linear-comparator.md`);
-registering it changes the preregistration text and these constants together,
-and the decision then requires one block of the seven `steps` per `k`, in that
-order, each refined point `"linear"`. Which refinements and which prolongation
-form the curve is registered, never chosen per run (a free choice would be a
-forking path).
+`k = 1` block carries `"none"`. Owner decision 2026-11-08 (ADR-003 E1 = A,
+`docs/ADR/ADR-003-Phase1-baseline-refinement-and-linear-comparator.md`): the
+DRAFT preregistration runs the curve for `k` in `1, 2` (:134-137), so
+`_REGISTERED_REFINEMENTS = (1, 2)` and the decision requires 14 points, one
+block of the seven `steps` per `k` in that order, the `k = 2` block with
+`n_solve = 2 n` and prolongation `"linear"`. A point on another `n_solve`
+(the former 7-point curve on `n` alone, `k = 4`, swapped blocks), with scheme
+`"cn_richardson_h"` or with prolongation `"exact"` raises `DecisionInputError`
+(section 5a). `PROPOSED_REFINEMENTS = (1, 2, 4)` stays the set the pilot
+measures; `k = 4` gains nothing on the fair path and is not registered.
+Which refinements and which prolongation form the curve is registered, never
+chosen per run (a free choice would be a forking path).
 
 **Cost.** The solve on `k N` has about `k^2` times the nodes and more CG
 iterations per step; a Richardson pair costs the sum of its two solves. For
@@ -567,9 +568,8 @@ recomputed (claim boundary).
   genuine `n = 64` curve under `n = 32` reached `advantage`); its `n_solve` is
   `k n` for the registered refinements `_REGISTERED_REFINEMENTS`, one block of
   the seven `steps` per `k` in that order (amendment 2026-11-05, D-T1-2,
-  section 2a; the DRAFT preregistration solves on the evaluation lattice, so
-  today `k = 1` and `n_solve = n`: a refined point is refused until the owner
-  registers the refinements); its `scheme` is `"cn"` (a Richardson point is
+  section 2a; owner decision 2026-11-08, ADR-003 E1 = A: `k` in `1, 2`, so 14
+  points, `n_solve = n` then `n_solve = 2 n`); its `scheme` is `"cn"` (a Richardson point is
   reported, never decided) and its `prolongation` is `"none"` for `k = 1`, else
   the registered `"linear"` (an `"exact"` oracle initial condition is refused:
   the model never sees it); its `domain` is

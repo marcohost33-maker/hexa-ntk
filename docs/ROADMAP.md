@@ -262,8 +262,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Koordinaten, geprueft), Injektion im getimten Aufruf, Fehler auf `N`; die feine Anfangsbedingung
   kommt aus den Modenkoeffizienten und muss `u0` auf den Auswertungsknoten reproduzieren
   (Negativkontrolle: fremde Koeffizienten, eine Aenderung um 1e-9). `CostAccuracyPoint.n_solve`
-  neu (Formatbruch, §5a). `decide_preregistered` akzeptiert nur `_REGISTERED_REFINEMENTS = (1,)`,
-  bis der Owner registriert (`PROPOSED_REFINEMENTS = (1, 2, 4)`). §2b: `exact_linear_map` (T1-Orakel
+  neu (Formatbruch, §5a). `decide_preregistered` akzeptierte nur `_REGISTERED_REFINEMENTS = (1,)`,
+  bis der Owner registriert (`PROPOSED_REFINEMENTS = (1, 2, 4)`; seit 437f627 `(1, 2)`, ADR-003 E1 = A). §2b: `exact_linear_map` (T1-Orakel
   aus der Basis, kein Fit), `PODRidgeBaseline.factors()`, `linear_comparator_point` (gleiches
   Timing, Leakage-Guard vor jeder Messung, von keiner Regel gelesen). Pilot auf IDs
   `900100..900149` ohne Modell (erste Runde, Orakel-Anfangsbedingung): Boden der Kurve auf
@@ -783,6 +783,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Stand 2026-11-27: E1 ist entschieden (Owner 2026-11-08, Option A, ADR-003-Statuszeile seit b5aa428), aber
   nicht umgesetzt (`_REGISTERED_REFINEMENTS` unveraendert, Vorregistrierung DRAFT; Umsetzung laut ADR in einem
   PR mit Abweichungsvermerk, nachdem #91 und diese Linie auf `main` sind); E1b, E1c und E2 offen.
+  Nachtrag 2026-11-30: E1 umgesetzt in 437f627 (`_REGISTERED_REFINEMENTS = (1, 2)`, 14 registrierte
+  Punkte, Textbaustein Abschnitt 4 + Abweichungsvermerk Abschnitt 8; Vorregistrierung weiter DRAFT), vor #91.
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik

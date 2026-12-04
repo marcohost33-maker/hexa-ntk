@@ -1,18 +1,23 @@
 # ADR-003 — Phase-1-Baseline: Raumverfeinerung (D-T1-2) und linearer Vergleichsmassstab (D-T1-1) (E1 entschieden, Rest offen)
 
-**Status: E1 ACCEPTED (Option A), E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
+**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
 (ENTSCHEIDE_LOG E1108-01, Wortlaut: "#98 ADR-003 E1 Option A (faire lineare Prolongation k in (1,2))
--> PENDING-ACTION Welle 2 (Statuszeile spec, Survey-Rerun D5 vor erstem Fit)"). Der Entscheid ist
-**noch nicht umgesetzt**: `spec/PREREGISTRATION_PHASE1_v1.md` bleibt DRAFT, der Textbaustein unten
-ist nicht eingetragen und `_REGISTERED_REFINEMENTS` ist unveraendert (beides gehoert laut
-Code-Folge in einen PR mit Abweichungsvermerk, nach #91 und dieser Linie auf `main`); kein Fit auf
-T1-Daten. Erste Fassung 2026-11-05 (zweite Fassung nach Selbstpruefung), Status damals PROPOSED / NOT APPROVED · betrifft
+-> PENDING-ACTION Welle 2 (Statuszeile spec, Survey-Rerun D5 vor erstem Fit)"). Umsetzung
+2026-11-30 (437f627): `_REGISTERED_REFINEMENTS = (1, 2)`, `decide_preregistered` verlangt 14 Punkte
+(`k = 1` "none", `k = 2` "linear"); der E1-Teil des Textbausteins unten steht in
+`spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 4 (Zeilen 134-137 unveraendert gezaehlt), der
+Abweichungsvermerk in Abschnitt 8. Die Vorregistrierung bleibt **DRAFT — NOT binding** (Freigabe ist
+der Owner-Akt); der Survey-Rerun auf D5 vor dem ersten Fit steht aus; kein Fit auf T1-Daten. Gebaut vor #91,
+zusammengefuehrt nach #91 (main f221d26, 2026-12-01; §8 traegt beide Absaetze, zuerst #91, dann E1). Erste Fassung 2026-11-05 (zweite Fassung nach Selbstpruefung), Status damals PROPOSED / NOT APPROVED · betrifft
 `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitte 4-6 und 8 (DRAFT) sowie den Freigabekandidaten
 Draft-PR #91. Entscheider: Owner `[M]`.
 
-Dieses ADR ist eine **Entscheidungsvorlage**. Es aendert die Vorregistrierung nicht, und nichts
-hier erlaubt einen Fit auf T1-Daten. Die Instrumente sind gebaut und getestet; ob und wie sie
-in den registrierten Vertrag kommen, entscheidet der Owner.
+Dieses ADR war bis zum Owner-Entscheid eine **Entscheidungsvorlage** und aenderte die Vorregistrierung
+nicht. Seit der Umsetzung von E1 (437f627, PR #116) aendert es sie: Abschnitt 4 (Kurve, Verfahren) und der
+Vermerk in Abschnitt 8. Fuer E1b, E1c und E2 bleibt es Vorlage: ob und wie diese Instrumente in den
+registrierten Vertrag kommen, entscheidet der Owner. Nichts hier erlaubt einen Fit auf T1-Daten. Die
+Abschnitte "Selbstpruefung", "Messung r2" und "Entscheidungsvorschlag" stehen auf dem Stand vor dem
+Entscheid; "registriert" heisst dort `k = 1`. (Text berichtigt 2026-12-02.)
 
 ## Kontext
 
@@ -46,7 +51,7 @@ Stufe), nicht einer Kurve aus `u0` auf `N`.
 | `nested_node_index(coarse, fine)` | `src/toolkit/hex_fv_solver_hex_v3.py` | `spec/HEX_FV_SOLVER_v1.md` §2, Nesting: Knoten `(i, j)` von `N` ist `(k i, k j)` von `k N`, `k` Zweierpotenz, Koordinaten **bitgleich** (geprueft) |
 | `prolongate_linear(u, coarse, fine)` | `hex_fv_solver_hex_v3.py` | §2, Prolongation: P1-Interpolant auf der groben Triangulation (Rand 0), bitgleich mit einem unabhaengigen Paritaets-Orakel, zweite Ordnung; kennt keine Basis der Aufgabe |
 | `baseline_cost_accuracy_curve(..., refinements, prolongation, coefficients, richardson)` | `src/toolkit/phase1_protocol_hex_v3.py` | `spec/PHASE1_PROTOCOL_v1.md` §2a: Loesung auf `k N`; `prolongation="linear"` (fair, **im getimten Aufruf**) oder `"exact"` (Orakel, ungetimt, Identitaet geprueft); Injektion auf die Auswertungsknoten; `richardson=True` fuegt `(4 u_2k - u_k)/3` als `scheme="cn_richardson_h"` hinzu (beide Loesungen in einem getimten Aufruf); Felder `n_solve`, `prolongation`, `scheme` |
-| Bindung in der Entscheidung | `decide_preregistered` | §5a: nur `_REGISTERED_REFINEMENTS = (1,)`, `scheme = "cn"`, Prolongation `none` fuer `k = 1`, registriert `"linear"` darueber; `"exact"` und Richardson werden abgelehnt |
+| Bindung in der Entscheidung | `decide_preregistered` | §5a: nur `_REGISTERED_REFINEMENTS = (1, 2)` (seit 437f627, E1 = A; davor `(1,)`), also 14 Punkte, erst der Block `k = 1`, dann `k = 2`; `scheme = "cn"`, Prolongation `none` fuer `k = 1`, `"linear"` fuer `k = 2`; `k = 4`, `"exact"` und Richardson werden abgelehnt |
 | `exact_linear_map(config, lattice)` | `phase1_protocol_hex_v3.py` | §2b: die T1-Wahrheit als Faktoren `L (R u0)`; Orakel aus der Basis, kein Fit |
 | `PODRidgeBaseline.factors()` | `src/toolkit/linear_baseline_hex_v3.py` | `G = L @ R` bitgleich `matrix()` |
 | `linear_comparator_point(...)` | `phase1_protocol_hex_v3.py` | §2b: Latenz und Fehler einer linearen Abbildung mit demselben Timing-Protokoll; Leakage-Guard vor jeder Zeitmessung; von keiner Regel gelesen |
@@ -145,6 +150,21 @@ auf dem Dreieck eine Lame-Moden-Sinustransformation) wuerde den Abstand zum Orak
 bandbegrenzte Eingaben schliessen. Ob ein solcher Loeser als "Praktiker-Methode" gilt, ist ein
 Fairness-Entscheid; das Instrument ist nicht gebaut.
 
+**E1d (Owner-Notiz 2026-12-02, PROPOSED, keine Regel geaendert): ein `k = 2`-Punkt kann die Baseline schwaechen.**
+- **Mechanismus.** Zwischen zwei gemessenen Punkten gilt die gerade log-log-Linie (Sehne). Ein `k = 2`-Punkt,
+  der nicht dominiert ist, aber ueber der Sehne der `k = 1`-Punkte liegt, kommt auf die Front und hebt sie an.
+- **Nachgestellt** mit `decide_preregistered` (`results/2026-12-02_e1-chord-lift.log`): `k = 1`-Fehler `0.4 / t`,
+  GINO bei 3.92 s mit oberer Schranke 0.153, `k = 2`-Punkt (3.92 s, 0.156). Die Baseline bei 3.92 s steigt von
+  0.102 auf 0.156, das Urteil kippt von H0 auf advantage (beide Regeln). Drei Kontrollen (dominiert; Punkt
+  unter der Sehne; gleicher Punkt, aber dominiert) bleiben H0.
+- **Echte Pilotdaten r2, `N = 32`:** Anhebung 0 auf Dreieck und Torus. `N = 16, 64, 128` sind nicht gemessen.
+- **Optionen.** A: Regel lassen und im Bericht jede Anhebung innerhalb des `k = 1`-Bereichs mit beiden Urteilen
+  nennen. B: die staerkere der beiden Kurven nehmen (bei gleicher Zeit der kleinere Fehler, bei gleichem Fehler
+  die kuerzere Zeit, `k = 1`-Front gegen gemeinsame Front). C: nichts tun.
+- **Empfehlung: B vor der Freigabe**, weil der `k = 2`-Block dann innerhalb des `k = 1`-Bereichs kein Urteil
+  zugunsten von GINO drehen kann (ausserhalb macht er weiterhin Faelle entscheidbar, wie E1 es will).
+  B ist eine Regelaenderung und braucht den Owner-Entscheid. Ohne Entscheid mindestens A.
+
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem
   Train-Split von [D3] gefittet, nach Freigabe) wird als `LinearComparatorPoint` neben jeder
@@ -179,8 +199,9 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
 - Der faire Gewinn der Verfeinerung ist klein; der grosse Gewinn der ersten Fassung war ein
   Orakel-Artefakt. Das ist ein Negativbefund erster Klasse, nicht ein Rueckschlag.
 - Die Baseline-Kurve wird mit `k = 2` etwa 4-5x teurer je Punkt (Messung oben).
-- PR #91 und dieses ADR beruehren die Vorregistrierung erst bei der Freigabe; dieser PR aendert
-  sie nicht, damit es keinen Konflikt mit #91 gibt.
+- Der PR der ersten Fassung (#98) aenderte die Vorregistrierung nicht, um keinen Konflikt mit #91 zu
+  erzeugen. #91 ist seit f221d26 auf `main`; die E1-Umsetzung (PR #116) aendert Abschnitt 4 und 8 der
+  weiterhin als DRAFT gefuehrten Vorregistrierung. (Text berichtigt 2026-12-02.)
 - Format: `CostAccuracyPoint` und der Entscheidungs-Record haben die neuen Felder `n_solve`,
   `prolongation`, `scheme` (Bruch, `spec/PHASE1_PROTOCOL_v1.md` §5a); es gibt noch keinen
   Phase-1-Record.

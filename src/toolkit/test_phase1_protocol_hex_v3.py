@@ -581,6 +581,22 @@ def _curve_points(times, errors, *, steps=_REGISTERED_STEPS, n=32, domain="trian
         for s, t, e in zip(steps, times, errors))
 
 
+# The k = 2 block of _registered_curve: each point slower and less accurate than its k = 1 partner,
+# so it is dominated and the Pareto front (hence every verdict) is the one of the given k = 1 values.
+# The factors keep every time and error distinct from the k = 1 block (the repeat check).
+_ECHO_TIME, _ECHO_ERROR = 1.37, 1.13
+
+
+def _registered_curve(times, errors, *, n=32, k2_times=None, k2_errors=None, **coords):
+    """The registered curve (ADR-003 E1 = A, ``_REGISTERED_REFINEMENTS = (1, 2)``): the steps grid at
+    ``n_solve = n`` ("none"), then at ``n_solve = 2 n`` ("linear"). The k = 2 values default to a
+    dominated echo of the k = 1 values; pass ``k2_times`` / ``k2_errors`` to let the block reach the front."""
+    k2_times = [_ECHO_TIME * t for t in times] if k2_times is None else k2_times
+    k2_errors = [_ECHO_ERROR * e for e in errors] if k2_errors is None else k2_errors
+    return (_curve_points(times, errors, n=n, n_solve=n, **coords)
+            + _curve_points(k2_times, k2_errors, n=n, n_solve=2 * n, **coords))
+
+
 # Equalita R4 (probes/f1_real_grid.json, real_curve_n64_S50.json, 2026-10-21, torch 2.6.0+cpu,
 # numpy 2.5.3): genuine baseline_cost_accuracy_curve output on the same 50 ID inputs (ids
 # 100000..100049, dataset_seed 1, timed_samples 5). Errors are deterministic; times are one laptop
@@ -632,7 +648,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         full.update(change)
         if "baseline_curve" not in change:
             domain = pp._LATTICE_DOMAIN[pp.PREREGISTERED_TEST_SETS.get(full["test_set"], ("triangle",))[0]]
-            full["baseline_curve"] = _curve_points(self.times if times is None else times,
+            full["baseline_curve"] = _registered_curve(self.times if times is None else times,
                                                    self.curve if curve is None else curve,
                                                    n=full["n"], domain=domain)
         return full
@@ -915,9 +931,9 @@ class TestPreregisteredDecision(unittest.TestCase):
         # steps [1..64] and n 32. Each point now carries its coordinates and they are checked.
         errors, latency = self._r4_case()
         summary = pp.paired_bootstrap_iqm(errors, sample_ids=_IDS)[""]
-        registered = _curve_points(*_R4_N32_REGISTERED)
+        registered = _registered_curve(*_R4_N32_REGISTERED)
         foreign_grid = _curve_points(*_R4_N32_FOREIGN, steps=_R4_N32_FOREIGN_STEPS)
-        foreign_lattice = _curve_points(*_R4_N64_REGISTERED, n=64)
+        foreign_lattice = _registered_curve(*_R4_N64_REGISTERED, n=64)
         # Positive control of the attack (diagnostic helper, values only): both foreign curves flip H0.
         for points, verdict in ((registered, "H0"), (foreign_grid, "advantage"), (foreign_lattice, "advantage")):
             with self.subTest(diagnostic=points[0].n, steps=[p.steps for p in points]):
@@ -930,7 +946,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                                                        baseline_curve=registered))
         self.assertEqual(honest.verdict, "H0")
         prov = honest.to_dict()["provenance"]
-        self.assertEqual(prov["baseline_steps"], list(_REGISTERED_STEPS))
+        self.assertEqual(prov["baseline_steps"], list(_REGISTERED_STEPS) * 2)   # k = 1, then k = 2
         self.assertEqual(prov["baseline_n"], [32])
         for points, reason in ((foreign_grid, r"steps \[1, 8, 16, 24, 32, 48, 64\] are not the registered steps"),
                                (foreign_lattice, "measured on lattice n = 64, the decision is for n = 32")):
@@ -977,7 +993,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         )
         for coords, reason in cases:
             with self.subTest(coords=coords):
-                points = _curve_points(self.times, self.curve, **coords)
+                points = _registered_curve(self.times, self.curve, **coords)
                 with self.assertRaisesRegex(pp.DecisionInputError, reason):
                     pp.decide_preregistered(**self.kwargs(baseline_curve=points))
         # One deviating point among seven is enough.
@@ -991,7 +1007,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                                      ("dt", 1.0 / 16, r"dt = 0\.0625, not t_final / steps"),
                                      ("warmup", 2, "warmup = 2")):
             with self.subTest(single=field):
-                points = list(_curve_points(self.times, self.curve))
+                points = list(_registered_curve(self.times, self.curve))
                 points[4] = dataclasses.replace(points[4], **{field: value})
                 with self.assertRaisesRegex(pp.DecisionInputError, reason):
                     pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
@@ -1005,7 +1021,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                              ("kappa", "1.0"), ("t_final", True), ("rtol", float("nan")), ("warmup", 3.0),
                              ("repeats", True), ("task_config_sha256", None), ("timing_protocol_sha256", b"x")):
             with self.subTest(field=field, value=value):
-                points = list(_curve_points(self.times, self.curve))
+                points = list(_registered_curve(self.times, self.curve))
                 points[0] = dataclasses.replace(points[0], **{field: value})
                 with self.assertRaises(pp.DecisionInputError):
                     pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
@@ -1020,7 +1036,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                                      ("mean_rel_max", -1.0, r"mean_rel_max must be .* >= 0"),
                                      ("cg_iterations_mean", -5.0, r"cg_iterations_mean must be .* >= 0")):
             with self.subTest(field=field, value=value):
-                points = list(_curve_points(self.times, self.curve))
+                points = list(_registered_curve(self.times, self.curve))
                 points[3] = dataclasses.replace(points[3], **{field: value})
                 with self.assertRaisesRegex(pp.DecisionInputError, reason):
                     pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
@@ -1031,7 +1047,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                              ("cg_iterations_mean", 0.0), ("wall_time_ci_s", (0.0, 0.0)),
                              ("wall_time_ci_s", (1.0, 1e9)), ("wall_time_ci_s", [2.0, 3.0])):
             with self.subTest(accepted=field, value=value):
-                points = list(_curve_points(self.times, self.curve))
+                points = list(_registered_curve(self.times, self.curve))
                 points[3] = dataclasses.replace(points[3], **{field: value})
                 record = pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points))).to_dict()
                 expected = list(value) if field == "wall_time_ci_s" else value
@@ -1079,7 +1095,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         for field, make in (("n", lambda: FlipInt(32, 64)), ("steps", None), ("sample_count", lambda: FlipInt(500, 50)),
                             ("repeats", lambda: FlipInt(10, 1))):
             with self.subTest(field=field):
-                points = list(_curve_points(self.times, self.curve))
+                points = list(_registered_curve(self.times, self.curve))
                 if field == "steps":
                     points = [dataclasses.replace(p, steps=FlipInt(p.steps, 3)) for p in points]
                 else:
@@ -1088,11 +1104,11 @@ class TestPreregisteredDecision(unittest.TestCase):
                                  honest)
         # A str subclass that equals everything is checked and recorded by its characters.
         points = [dataclasses.replace(p, domain=SameStr("torus_periodic"))
-                  for p in _curve_points(self.times, self.curve)]
+                  for p in _registered_curve(self.times, self.curve)]
         with self.assertRaisesRegex(pp.DecisionInputError, "measured on domain 'torus_periodic'"):
             pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
         points = [dataclasses.replace(p, domain=SameStr("triangle_dirichlet"))
-                  for p in _curve_points(self.times, self.curve)]
+                  for p in _registered_curve(self.times, self.curve)]
         record = pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points))).to_dict()
         self.assertEqual(record, honest)
         self.assertIs(type(pp._point_copy(points[0])["domain"]), str)
@@ -1110,9 +1126,11 @@ class TestPreregisteredDecision(unittest.TestCase):
                 config = HeatOperatorTaskConfig(domain=domain)
                 data = generate_dataset(config, n=32, sample_ids=ids, dataset_seed=1)
                 points = pp.baseline_cost_accuracy_curve(config, data["u0"], data["uT"], data["lattice"],
-                                                         protocol=protocol, timed_samples=1)
-                self.assertEqual([(p.n, p.domain, p.steps) for p in points],
-                                 [(32, domain, s) for s in _REGISTERED_STEPS])
+                                                         protocol=protocol, timed_samples=1,
+                                                         refinements=pp._REGISTERED_REFINEMENTS)
+                self.assertEqual([(p.n, p.domain, p.steps, p.n_solve, p.prolongation) for p in points],
+                                 [(32, domain, s, 32 * k, "none" if k == 1 else "linear")
+                                  for k in (1, 2) for s in _REGISTERED_STEPS])
                 change = {"test_set": test_set, "sample_ids": list(range(ids[0], ids[0] + 500)),
                           "baseline_curve": points}
                 with self.assertRaisesRegex(pp.DecisionInputError, r"steps=1 has sample_count 2;"):
@@ -1139,6 +1157,12 @@ class TestPreregisteredDecision(unittest.TestCase):
             (registered, {"clock": _fake_clock(10.0)}, r"steps=1 was timed with clock 'custom:"),
             (registered, {}, r"steps=1 has sample_count 1;"),                       # positive control
         )
+        # The registered k = 2 block (genuine, registered settings) measured once: every refusal here is at
+        # steps=1 of the k = 1 block, the gate reads the points in order (the solve on 2N per case would
+        # cost ~100 s; test_genuine_curve_output_passes_steps_lattice_and_domain runs both blocks per case).
+        k2_block = pp.baseline_cost_accuracy_curve(registered, data["u0"], data["uT"], data["lattice"],
+                                                   timed_samples=1, refinements=(2,))
+        self.assertEqual({(p.n_solve, p.prolongation) for p in k2_block}, {(64, "linear")})
         for config, extra, reason in cases:
             with self.subTest(config=config.canonical(), extra=sorted(extra)):
                 points = pp.baseline_cost_accuracy_curve(config, data["u0"], data["uT"], data["lattice"],
@@ -1152,7 +1176,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                                  {(protocol.warmup, protocol.repeats, protocol.digest())})
                 self.assertEqual([p.dt for p in points], [config.t_final / s for s in _REGISTERED_STEPS])
                 with self.assertRaisesRegex(pp.DecisionInputError, reason):
-                    pp.decide_preregistered(**self.kwargs(baseline_curve=points))
+                    pp.decide_preregistered(**self.kwargs(baseline_curve=points + k2_block))
 
     def test_the_former_float_list_form_is_refused(self):
         # API change 2026-10-21 (Equalita R4-F1): two bare float lists carry no coordinates.
@@ -1184,8 +1208,8 @@ class TestPreregisteredDecision(unittest.TestCase):
         import collections.abc
 
         errors, latency = self._r4_case()
-        registered = _curve_points(*_R4_N32_REGISTERED)
-        foreign = _curve_points(*_R4_N64_REGISTERED, n=64)
+        registered = _registered_curve(*_R4_N32_REGISTERED)
+        foreign = _registered_curve(*_R4_N64_REGISTERED, n=64)
 
         class Switching(collections.abc.Sequence):
             def __init__(self, switch_after):
@@ -1216,7 +1240,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         # registered coordinates on values measured elsewhere. The point cannot show where it was
         # measured; only a recomputation of the errors or an attestation of the timing run can.
         errors, latency = self._r4_case()
-        relabelled = _curve_points(*_R4_N32_FOREIGN)              # foreign-grid values, registered steps
+        relabelled = _registered_curve(*_R4_N32_FOREIGN)            # foreign-grid values, registered steps
         d = pp.decide_preregistered(**self.kwargs(errors=errors, gino_latency_times_s=latency,
                                                   baseline_curve=relabelled))
         self.assertEqual(d.verdict, "advantage")
@@ -1235,7 +1259,7 @@ class TestPreregisteredDecision(unittest.TestCase):
             with self.subTest(test_set=test_set, n=n):
                 change = self.kwargs(test_set=test_set, n=n)
                 prov = pp.decide_preregistered(**change).to_dict()["provenance"]
-                self.assertEqual(prov.get("baseline_steps"), list(_REGISTERED_STEPS))
+                self.assertEqual(prov.get("baseline_steps"), list(_REGISTERED_STEPS) * 2)
                 self.assertEqual(prov.get("baseline_n"), [n])
                 expected = [{**p.to_dict(), "wall_time_ci_s": list(p.wall_time_ci_s)}
                             for p in change["baseline_curve"]]
@@ -1329,8 +1353,10 @@ class TestPreregisteredDecision(unittest.TestCase):
         # section 5a: the baseline curve values are bound in the record. A changed time far from
         # GINO's latency leaves both rules unchanged, so only the record can notice it.
         base = pp.decide_preregistered(**self.kwargs()).to_dict()
-        self.assertEqual(base["provenance"].get("baseline_times_s"), self.times)
-        self.assertEqual(base["provenance"].get("baseline_errors"), self.curve)
+        self.assertEqual(base["provenance"].get("baseline_times_s"),
+                         self.times + [_ECHO_TIME * t for t in self.times])            # k = 1, then k = 2
+        self.assertEqual(base["provenance"].get("baseline_errors"),
+                         self.curve + [_ECHO_ERROR * e for e in self.curve])
         moved = self.kwargs(times=[*self.times[:6], 65.0])
         self.assertEqual(pp.decide_preregistered(**moved).to_dict()["rules"], base["rules"])
         with self.assertRaisesRegex(pp.DecisionProvenanceError, "provenance"):
@@ -1648,22 +1674,39 @@ class TestRefinedBaselineCurve(unittest.TestCase):
         self.assertGreater(points[0].mean_rel_l2 / points[1].mean_rel_l2, 3.0)
 
     def test_the_clock_reads_only_the_timed_calls(self):
+        from unittest import mock
+
         readings = []
+        prolongations = [0]         # prolongation calls before the first reading, after the first, ...
+        original = pp.prolongate_linear
 
         def clock():
             readings.append(None)
+            prolongations.append(0)
             return float(len(readings))
+
+        def prolongate(*args):
+            prolongations[-1] += 1
+            return original(*args)
 
         for mode in ("exact", "linear"):
             readings.clear()
-            pp.baseline_cost_accuracy_curve(self.config, self.data["u0"], self.data["uT"], self.lattice,
-                                            steps_grid=(1,), protocol=self.protocol, timed_samples=2, clock=clock,
-                                            refinements=(1, 2), prolongation=mode,
-                                            coefficients=self.data["coefficients"])
+            prolongations[:] = [0]
+            with mock.patch.object(pp, "prolongate_linear", prolongate):
+                pp.baseline_cost_accuracy_curve(self.config, self.data["u0"], self.data["uT"], self.lattice,
+                                                steps_grid=(1,), protocol=self.protocol, timed_samples=2, clock=clock,
+                                                refinements=(1, 2), prolongation=mode,
+                                                coefficients=self.data["coefficients"])
             # refinements x steps x timed samples x repeats x 2 readings; the exact fine inputs are built
             # untimed, the linear prolongation runs inside the timed call (no extra readings either way).
+            calls = 2 * self.protocol.repeats       # timed calls per refinement block
             with self.subTest(mode=mode):
-                self.assertEqual(len(readings), 2 * 1 * 2 * self.protocol.repeats * 2)
+                self.assertEqual(len(readings), 2 * 1 * calls * 2)
+            # Between a start and its stop reading (preregistration :135 "inside the timed call"): the k = 1
+            # block prolongates nothing, every k = 2 call prolongates once, the oracle field never. Counting
+            # readings alone missed a prolongation moved in front of the clock (mutant M11, 2026-12-02).
+            with self.subTest(mode=mode, inside="timed call"):
+                self.assertEqual(prolongations[1::2], [0] * calls + [1 if mode == "linear" else 0] * calls)
 
     def test_coefficients_must_reproduce_u0(self):
         kwargs = dict(steps_grid=(1,), protocol=self.protocol, clock=_fake_clock(), refinements=(1, 2),
@@ -1720,9 +1763,9 @@ class TestRefinedBaselineCurve(unittest.TestCase):
                                             refinements=(1, 3), coefficients=self.data["coefficients"])
         self.assertEqual(readings, [])
 
-    def test_proposed_refinements_are_powers_of_two_and_not_registered(self):
+    def test_proposed_refinements_are_powers_of_two_and_k4_is_not_registered(self):
         self.assertEqual(pp.PROPOSED_REFINEMENTS, (1, 2, 4))
-        self.assertEqual(pp._REGISTERED_REFINEMENTS, (1,))
+        self.assertEqual(pp._REGISTERED_REFINEMENTS, (1, 2))                 # ADR-003 E1 = A
         self.assertEqual((pp._REGISTERED_PROLONGATION, pp._REGISTERED_SCHEME), ("linear", "cn"))
 
 
@@ -1839,25 +1882,50 @@ class TestFairRefinementAndRichardson(unittest.TestCase):
 
 
 class TestRefinedCurveInTheDecision(unittest.TestCase):
-    """The DRAFT preregistration solves on the evaluation lattice: a refined point is not registered."""
+    """ADR-003 E1 = A (owner 2026-11-08, E1108-01): the registered curve solves for k in (1, 2), the
+    k = 2 block from the timed linear prolongation of u0; k = 4, the oracle field and Richardson are not
+    registered. Which refinements form the curve is registered, never chosen per run (forking paths)."""
 
     def setUp(self):
         self.errors = _raw_errors()
         self.times = [float(s) for s in _REGISTERED_STEPS]
         self.curve = [0.4 / t for t in self.times]
 
-    def kwargs(self, curve):
+    def kwargs(self, curve, latency=4.0):
         return {"test_set": "id", "n": 32, "errors": self.errors, "sample_ids": _IDS,
                 "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS),
                 "run_manifest": pp.build_run_manifest(_manifest_fields()),
-                "gino_latency_times_s": [4.0] * 10, "baseline_curve": curve}
+                "gino_latency_times_s": [latency] * 10, "baseline_curve": curve}
 
-    def test_a_refined_curve_is_refused_until_the_owner_registers_it(self):
-        refined = _curve_points(self.times, self.curve, n=32, n_solve=64)
+    def test_the_registered_refinements_are_one_and_two(self):
+        # The owner's E1 = A, word for word "k in (1,2)"; k = 4 was measured (pilot) and not registered.
+        self.assertEqual(pp._REGISTERED_REFINEMENTS, (1, 2))
+        self.assertEqual((pp._REGISTERED_PROLONGATION, pp._REGISTERED_SCHEME), ("linear", "cn"))
+        self.assertEqual(pp.PROPOSED_REFINEMENTS, (1, 2, 4))
+        self.assertNotIn(4, pp._REGISTERED_REFINEMENTS)
+
+    def test_the_former_evaluation_lattice_curve_alone_is_refused(self):
+        # The seven k = 1 points that were the registered curve until E1 are now a subset of it.
+        with self.assertRaisesRegex(pp.DecisionInputError, "are not the registered steps"):
+            pp.decide_preregistered(**self.kwargs(_curve_points(self.times, self.curve, n=32)))
+
+    def test_each_block_solves_on_its_registered_lattice_in_order(self):
+        unrefined = _curve_points(self.times, self.curve, n=32) + _curve_points(
+            [_ECHO_TIME * t for t in self.times], [_ECHO_ERROR * e for e in self.curve], n=32)
         with self.assertRaisesRegex(pp.DecisionInputError,
-                                    r"n_solve = 64; the registered curve solves on n_solve = 32"):
-            pp.decide_preregistered(**self.kwargs(refined))
-        mixed = list(_curve_points(self.times, self.curve, n=32))
+                                    r"steps=1 was solved on lattice n_solve = 32; the registered curve solves on "
+                                    r"n_solve = 64 \(refinements \[1, 2\]"):
+            pp.decide_preregistered(**self.kwargs(unrefined))
+        registered = _registered_curve(self.times, self.curve, n=32)
+        swapped = registered[7:] + registered[:7]
+        with self.assertRaisesRegex(pp.DecisionInputError,
+                                    "steps=1 was solved on lattice n_solve = 64; the registered curve solves on "
+                                    "n_solve = 32"):
+            pp.decide_preregistered(**self.kwargs(swapped))
+        k4 = registered[:7] + tuple(dataclasses.replace(p, n_solve=128) for p in registered[7:])
+        with self.assertRaisesRegex(pp.DecisionInputError, "steps=1 was solved on lattice n_solve = 128"):
+            pp.decide_preregistered(**self.kwargs(k4))
+        mixed = list(registered)
         mixed[3] = dataclasses.replace(mixed[3], n_solve=128)
         with self.assertRaisesRegex(pp.DecisionInputError, "steps=8 was solved on lattice n_solve = 128"):
             pp.decide_preregistered(**self.kwargs(mixed))
@@ -1872,38 +1940,82 @@ class TestRefinedCurveInTheDecision(unittest.TestCase):
             pp.decide_preregistered(**self.kwargs(curve))
 
     def test_scheme_and_prolongation_are_bound(self):
-        forged = [dataclasses.replace(p, scheme="cn_richardson_h") for p in _curve_points(self.times, self.curve, n=32)]
+        registered = _registered_curve(self.times, self.curve, n=32)
+        forged = [dataclasses.replace(p, scheme="cn_richardson_h") for p in registered]
         with self.assertRaisesRegex(pp.DecisionInputError, "carries scheme 'cn_richardson_h'; the registered baseline"):
             pp.decide_preregistered(**self.kwargs(forged))
+        # Richardson in the refined block alone (the pilot's cn_richardson_h points sit at n_solve = 2N).
+        richardson = registered[:7] + tuple(dataclasses.replace(p, scheme="cn_richardson_h") for p in registered[7:])
+        with self.assertRaisesRegex(pp.DecisionInputError, "steps=1 carries scheme 'cn_richardson_h'"):
+            pp.decide_preregistered(**self.kwargs(richardson))
         for label in ("linear", "exact"):
-            mislabelled = [dataclasses.replace(p, prolongation=label)
-                           for p in _curve_points(self.times, self.curve, n=32)]
-            with self.subTest(label=label), self.assertRaisesRegex(
+            mislabelled = [dataclasses.replace(p, prolongation=label) for p in registered]
+            with self.subTest(k=1, label=label), self.assertRaisesRegex(
                     pp.DecisionInputError,
                     f"carries prolongation '{label}'; a registered point on n_solve = 32 carries 'none'"):
                 pp.decide_preregistered(**self.kwargs(mislabelled))
+        for label in ("exact", "none"):
+            # The oracle field is information the model never sees; "none" on k = 2 is not the fair start.
+            mislabelled = registered[:7] + tuple(dataclasses.replace(p, prolongation=label) for p in registered[7:])
+            with self.subTest(k=2, label=label), self.assertRaisesRegex(
+                    pp.DecisionInputError,
+                    f"steps=1 carries prolongation '{label}'; a registered point on n_solve = 64 carries 'linear'"):
+                pp.decide_preregistered(**self.kwargs(mislabelled))
         for field in ("scheme", "prolongation"):
-            bad = [dataclasses.replace(p, **{field: 7}) for p in _curve_points(self.times, self.curve, n=32)]
+            bad = [dataclasses.replace(p, **{field: 7}) for p in registered]
             with self.subTest(field=field), self.assertRaisesRegex(pp.DecisionInputError, f"{field} must be a str"):
                 pp.decide_preregistered(**self.kwargs(bad))
 
     def test_n_solve_is_read_as_a_plain_int(self):
         for value in (32.0, True, "32", None):
-            curve = [dataclasses.replace(p, n_solve=value) for p in _curve_points(self.times, self.curve, n=32)]
+            curve = [dataclasses.replace(p, n_solve=value) for p in _registered_curve(self.times, self.curve, n=32)]
             with self.subTest(value=value), self.assertRaisesRegex(pp.DecisionInputError, "n_solve must be an int"):
                 pp.decide_preregistered(**self.kwargs(curve))
 
     def test_the_record_names_the_solve_lattices(self):
-        d = pp.decide_preregistered(**self.kwargs(_curve_points(self.times, self.curve, n=32)))
+        d = pp.decide_preregistered(**self.kwargs(_registered_curve(self.times, self.curve, n=32)))
         provenance = d.provenance
-        self.assertEqual(provenance["baseline_n_solve"], [32] * 7)
-        self.assertEqual(provenance["baseline_prolongation"], ["none"] * 7)
-        self.assertEqual(provenance["baseline_scheme"], ["cn"] * 7)
+        self.assertEqual(provenance["baseline_n_solve"], [32] * 7 + [64] * 7)
+        self.assertEqual(provenance["baseline_prolongation"], ["none"] * 7 + ["linear"] * 7)
+        self.assertEqual(provenance["baseline_scheme"], ["cn"] * 14)
         self.assertEqual([(p["n_solve"], p["prolongation"], p["scheme"]) for p in provenance["baseline_points"]],
-                         [(32, "none", "cn")] * 7)
+                         [(32, "none", "cn")] * 7 + [(64, "linear", "cn")] * 7)
         record = d.to_dict()
-        again = pp.verify_preregistered_decision(record, **self.kwargs(_curve_points(self.times, self.curve, n=32)))
+        again = pp.verify_preregistered_decision(record, **self.kwargs(_registered_curve(self.times, self.curve, n=32)))
         self.assertEqual(again.record_sha256, record["record_sha256"])
+
+    def test_a_dominated_k2_block_leaves_the_k1_decision_unchanged(self):
+        # Negative control: with the k = 2 block behind the k = 1 front, every rule reads exactly what the
+        # k = 1 curve alone gave under the former registration (1,): E1 adds points, it changes no rule.
+        curve = _registered_curve(self.times, self.curve, n=32)
+        for latency in (4.0, 100.0, 0.5):
+            with self.subTest(latency=latency):
+                now = pp.decide_preregistered(**self.kwargs(curve, latency))
+                from unittest import mock
+                with mock.patch.object(pp, "_REGISTERED_REFINEMENTS", (1,)):
+                    before = pp.decide_preregistered(**self.kwargs(curve[:7], latency))
+                self.assertEqual(now.verdict, before.verdict)
+                # The reason also names the range of all measured points (E3, 2026-10-20), which the
+                # dominated block widens; everything the rule decides and the frontier range are equal.
+                for a, b in zip(now.rules, before.rules):
+                    self.assertEqual({**a.to_dict(), "reason": None}, {**b.to_dict(), "reason": None})
+                    self.assertEqual(a.reason.split(" (all measured points")[0],
+                                     b.reason.split(" (all measured points")[0])
+
+    def test_a_k2_block_on_the_front_extends_the_decidable_range(self):
+        # Positive control (ADR-003 E1: "Entscheidbarkeit, nicht der Boden"): GINO at 100 s lies beyond the
+        # k = 1 front (1..64 s), so registered k = 1 alone gave no equal-runtime statement; the k = 2 block
+        # (2.1..134.4 s, below the k = 1 floor at its slow end) makes it evaluable.
+        k2_times = [2.1 * t for t in self.times]
+        k2_errors = [0.9 * 0.4 / t for t in k2_times]
+        curve = _registered_curve(self.times, self.curve, n=32, k2_times=k2_times, k2_errors=k2_errors)
+        now = pp.decide_preregistered(**self.kwargs(curve, 100.0))
+        from unittest import mock
+        with mock.patch.object(pp, "_REGISTERED_REFINEMENTS", (1,)):
+            before = pp.decide_preregistered(**self.kwargs(curve[:7], 100.0))
+        self.assertFalse(before.rules[0].evaluable)
+        self.assertTrue(now.rules[0].evaluable)
+        self.assertLess(now.rules[0].baseline_value, min(self.curve))   # e_base(100 s) from the k = 2 block
 
 
 class TestExactLinearMap(unittest.TestCase):

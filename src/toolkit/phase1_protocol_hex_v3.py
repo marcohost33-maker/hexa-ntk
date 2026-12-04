@@ -120,13 +120,14 @@ from linear_baseline_hex_v3 import LeakageError, LinearBaselineConfig, PODRidgeB
 PROTOCOL_ID = "PHASE1_PROTOCOL_v1"
 _MANIFEST_SCHEMA = "hexantk_phase1_run_manifest_v1"
 _DEFAULT_STEPS_GRID = (1, 2, 4, 8, 16, 32, 64)
-# Spatial refinement of the baseline solve, N_solve = k * N_eval (spec section 2a, D-T1-2). The
-# DRAFT preregistration (:134-137) runs the curve on the evaluation lattice only, so a
-# decision accepts k = 1 alone. D-T1-2 (Gesamtbericht 2026-10-28 / 2026-11-05) proposes
-# k in (1, 2, 4); registering it is the owner's amendment of the preregistration text, and
-# this tuple changes with that text, never on its own.
-_REGISTERED_REFINEMENTS = (1,)
-#: The refinement set D-T1-2 proposes for the owner's decision (not registered, see above).
+# Spatial refinement of the baseline solve, N_solve = k * N_eval (spec section 2a, D-T1-2).
+# Owner decision 2026-11-08 (ADR-003 E1 = A, ENTSCHEIDE_LOG E1108-01: "faire lineare
+# Prolongation k in (1,2)"): the DRAFT preregistration (:134-137) runs the curve for k in
+# (1, 2), the k = 2 block from the timed linear prolongation of u0. k = 4 brings nothing on the
+# fair path (pilot r2) and is not registered. This tuple changes with that text, never on its own.
+_REGISTERED_REFINEMENTS = (1, 2)
+#: The refinement set the D-T1-2 pilot measures (scripts/oracles/t1_baseline_refinement_pilot.py
+#: default); k = 4 was measured and not registered (ADR-003 E1 = A, see above).
 PROPOSED_REFINEMENTS = (1, 2, 4)
 # How a refined solve gets its initial condition on k N (spec section 2a): "linear" is the
 # piecewise-linear prolongation of u0 from N, inside the timed call (what a practitioner with u0
@@ -1890,7 +1891,9 @@ def _registered_baseline_points(curve: Any, *, test_set: str, n: int) -> List[Di
     protocol digest, clock, sample count, timed samples), so each refusal names the first one
     that differs. ``n_solve`` (D-T1-2, spec section 2a) must be ``k * n`` for the registered
     refinements ``_REGISTERED_REFINEMENTS``, one block of the steps grid per ``k`` in that order;
-    the DRAFT preregistration registers ``k = 1`` only.
+    the DRAFT preregistration registers ``k`` in ``(1, 2)`` (owner decision 2026-11-08, ADR-003
+    E1 = A), so the registered curve has 14 points: the steps grid at ``n_solve = n``, then at
+    ``n_solve = 2 n`` with the timed linear prolongation.
     """
     if isinstance(curve, (str, bytes, Mapping, np.ndarray)) or not isinstance(curve, Sequence):
         curve = None
@@ -1932,8 +1935,8 @@ def _registered_baseline_points(curve: Any, *, test_set: str, n: int) -> List[Di
             # refinements form the curve is registered, not chosen per run (forking paths).
             raise DecisionInputError(
                 f"{at} was solved on lattice n_solve = {p['n_solve']}; the registered curve solves on "
-                f"n_solve = {k * n} (refinements {list(_REGISTERED_REFINEMENTS)}; preregistration :134-135 "
-                "solves on the evaluation lattice, the D-T1-2 refinement is an owner amendment)")
+                f"n_solve = {k * n} (refinements {list(_REGISTERED_REFINEMENTS)}, one block of the steps grid "
+                "per k in that order; preregistration :134-137, ADR-003 E1 = A)")
         if p["scheme"] != _REGISTERED_SCHEME:
             # Richardson extrapolation (section 2a) is reported beside the curve; the registered
             # baseline is plain Crank-Nicolson (preregistration :128-133, mechanistic_baseline).
