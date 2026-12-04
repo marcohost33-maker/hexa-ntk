@@ -2546,9 +2546,34 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
     everywhere grants ``advantage`` on its own while the front of all blocks ignores it.
     """
     decision = decide_preregistered(**raw)
-    points = decision.provenance["baseline_points"]
-    n = decision.n
-    upper, latency = decision.rules[0].gino_upper_rel_l2, decision.gino_latency_s
+    union, fronts, guarded, context, lifts = _sensitivity_readings(
+        decision.provenance["baseline_points"], decision.n, decision.rules[0].gino_upper_rel_l2,
+        decision.gino_latency_s)
+    if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (
+            decision.verdict, tuple(r.to_dict() for r in decision.rules)):
+        raise DecisionProvenanceError(
+            "the front of all registered blocks does not reproduce the decision record (internal inconsistency)")
+    agree = all(g.verdict == decision.verdict for g in guarded)
+    robust = agree and all(c.verdict == decision.verdict for c in context)
+    return RefinementSensitivity(
+        test_set=decision.test_set, n=decision.n, decision_record_sha256=decision.record_sha256,
+        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context,
+        chord_lifts=lifts, guards_agree=agree, interpolation_robust=robust)
+
+
+def _sensitivity_readings(
+    points: Sequence[Mapping[str, Any]], n: int, upper: float, latency: float,
+) -> Tuple[FrontReading, Tuple[FrontReading, ...], Tuple[GuardedReading, ...], Tuple[GuardedReading, ...],
+           Tuple[ChordLift, ...]]:
+    """The readings of ``refinement_sensitivity`` for one GINO outcome ``(upper, latency)``.
+
+    ``points`` are the checked baseline points of a decision record (``n_solve``,
+    ``median_wall_time_s``, ``mean_rel_l2``), ``n`` its lattice, ``upper`` the upper IQM bound and
+    ``latency`` the median latency. Returns the front of all blocks (whose verdict is the registered
+    one), every front, the guarded and the context readings and the chord lifts. Split out
+    (2026-12-04) so that the pilot oracle reads its points over a grid of hypothetical outcomes with
+    this code instead of a copy; it checks nothing a decision checks and decides nothing.
+    """
 
     def reading(name: str, ks: Tuple[int, ...]) -> Tuple[FrontReading, List[float], List[float]]:
         block = [p for p in points if p["n_solve"] in {k * n for k in ks}]
@@ -2559,10 +2584,6 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
 
     per_block = [reading(f"k={k}", (k,)) for k in _REGISTERED_REFINEMENTS]
     union, all_times, all_errors = reading("all", tuple(_REGISTERED_REFINEMENTS))
-    if (union.verdict, tuple(r.to_dict() for r in union.rules)) != (
-            decision.verdict, tuple(r.to_dict() for r in decision.rules)):
-        raise DecisionProvenanceError(
-            "the front of all registered blocks does not reproduce the decision record (internal inconsistency)")
     fronts = tuple(f for f, _, _ in per_block) + (union,)
     reference = per_block[0][0]
     guarded = (_guarded_reading("reference_or_all", (reference, union), reference.name, union),
@@ -2575,12 +2596,7 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
         _context_reading("attained_points", [(("points", attained[i]),) for i in range(2)], union))
     lifts = tuple(chord_lift(t, e, all_times, all_errors, reference=f.name, gino_latency_s=latency,
                              gino_upper_rel_l2=upper) for f, t, e in per_block)
-    agree = all(g.verdict == decision.verdict for g in guarded)
-    robust = agree and all(c.verdict == decision.verdict for c in context)
-    return RefinementSensitivity(
-        test_set=decision.test_set, n=n, decision_record_sha256=decision.record_sha256,
-        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context,
-        chord_lifts=lifts, guards_agree=agree, interpolation_robust=robust)
+    return union, fronts, guarded, context, lifts
 
 
 # ------------------------------------------------------------------

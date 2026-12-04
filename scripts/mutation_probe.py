@@ -658,6 +658,10 @@ MUTANTS = (
     Mutant(P1, "gino_upper_rel_l2=upper) for f, t, e in per_block)\n",
            "gino_upper_rel_l2=upper) for f, t, e in per_block[:1])\n", RSE,
            expect=("test_the_mirror_case_needs_the_guard_over_every_front",)),
+    # 2026-12-04: the reading core split out for the pilot oracle must stay the report's content.
+    Mutant(P1, "        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context,\n",
+           "        registered_verdict=decision.verdict, fronts=fronts, guarded=guarded, context=context[::-1],\n",
+           RSE, expect=("test_the_reading_core_is_the_report_without_the_decision",)),
     # Review round 2 (F2): exact ties; each of these survived the class before the tie test existed.
     Mutant(P1, "    in_time = [e for t, e in zip(times, errors) if t <= latency]\n",
            "    in_time = [e for t, e in zip(times, errors) if t < latency]\n", RSE,
