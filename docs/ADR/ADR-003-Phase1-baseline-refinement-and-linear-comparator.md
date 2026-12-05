@@ -356,22 +356,29 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   einem Standardverfahren behaupten, eine schwache Baseline; der Volltext ist hier nicht gelesen.
 - **Nachtrag 2026-12-05: Orakel v3, drei weitere Lesungen derselben Messpunkte (nichts neu gemessen, keine Regel
   geaendert).** Die vier Messdateien vom 2026-12-04 (Laeufe (a), (c), (d); 26 Kurven) sind mit dem erweiterten
-  Orakel neu gelesen, gebunden an 1b54f9e, alle `exit 0`; Fronten, Anhebungen und Kartenzahlen kommen unveraendert
+  Orakel neu gelesen, gebunden an 69f392a, alle `exit 0`; Fronten, Anhebungen und Kartenzahlen kommen unveraendert
   zurueck (`results/2026-12-05_e1d-pilot-v3_run-a.json`, `..._seed1-rep2.json`, `..._seed2.json`, `..._seed3.json`;
-  Auswertung im Gate-Log `results/2026-12-05_e1d-pilot-v3_local-gate.log`).
+  Auswertung im Gate-Log `results/2026-12-05_e1d-pilot-v3_local-gate.log`). Eine unabhaengige Gegenpruefung
+  (eigene Nachimplementierung aus den gespeicherten Punkten, ohne Orakel und Toolkit) hat alle gespeicherten Zahlen
+  und alle Bereiche unten reproduziert und an der ersten Fassung dieses Nachtrags (7b399bb) eine falsche Aussage,
+  eine falsch gerundete Tabellenzelle und mehrere zu starke Saetze gefunden; die Stellen tragen unten einen
+  Korrekturvermerk.
 
   | Gitter (Lauf (a)) | Kosten `k = 2` / `k = 1` bei gleicher Schrittzahl | Anhebung erst ab (Block / je Punkt) | Sehne zw. Bloecken, groesstes Verhaeltnis zum registrierten Wert: Mischungslinie / Huelle | Huellband zw. Bloecken / davon ueber der Mischungslinie | gemessenes Band / davon unter der Mischungslinie | Huelle mit eigenem Bereich, weitere Zellen: hinter dem langsamsten Punkt / ueber dem groebsten Fehler |
   |---|---|---|---|---|---|---|
   | Dreieck 16 | 1.94-3.47 | 3.41 / 1.85 | 1.102 / 1.337 | 0.0478 / 0.0268 (56 %) | 0.238 / 0.102 (43 %) | 870 / 0 |
   | Dreieck 32 | 3.17-5.43 | 3.00 / 1.73 | 1.101 / 1.370 | 0.0583 / 0.0348 (60 %) | 0.322 / 0.126 (39 %) | 576 / 0 |
-  | Dreieck 64 | 6.01-7.66 | 4.60 / 2.15 | 1.109 / 1.386 | 0.0681 / 0.0398 (58 %) | 0.368 / 0.139 (38 %) | 306 / 0 |
+  | Dreieck 64 | 6.01-7.66 | 4.60 / 2.14 | 1.109 / 1.386 | 0.0681 / 0.0398 (58 %) | 0.368 / 0.139 (38 %) | 306 / 0 |
   | Dreieck 128 | 8.06-10.10 | 5.51 / 2.35 | 1.118 / 1.380 | 0.0751 / 0.0411 (55 %) | 0.396 / 0.149 (38 %) | 96 / 0 |
   | Torus 16 (+) | 2.39-4.41 | 4.02 / 2.01 | 1.013 / 1.072 | 0.0094 / 0.0071 (75 %) | 0.179 / 0.084 (47 %) | 783 / 24 |
   | Torus 32 | 4.62-7.02 | 4.25 / 2.06 | 1.017 / 1.057 | 0.0121 / 0.0072 (60 %) | 0.235 / 0.094 (40 %) | 483 / 33 |
   | Torus 64 (+) | 6.93-10.07 | 6.62 / 2.57 | 1.017 / 1.055 | 0.0125 / 0.0075 (60 %) | 0.253 / 0.093 (37 %) | 221 / 57 |
   | Torus 128 (+) | 7.02-9.15 | 5.32 / 2.31 | 1.015 / 1.054 | 0.0113 / 0.0071 (63 %) | 0.276 / 0.102 (37 %) | 55 / 84 |
 
-  Flaechen in Quadratdekaden wie oben; die Verhaeltnisse sind Maxima ueber dieselben 1999 Stellen.
+  Flaechen in Quadratdekaden wie oben; die Verhaeltnisse sind Maxima ueber dieselben 1999 Stellen. Ein
+  Flaechenanteil ist ein Mass im log-log-Raum, kein Anteil an Ergebnissen. "Mischungslinie" heisst hier immer:
+  die Gerade zwischen zwei **benachbarten** Frontpunkten, gelesen bei mittlerer Zeit = gespeicherter Median-Zeit
+  (Korrektur der Tabelle: Dreieck 64 je Punkt 2.14, nicht 2.15).
   1. **Abstand zur Anhebung, jetzt im Orakel.** Die Rechnung aus Gate-Log Abschnitt E vom 2026-12-04 (Punkt 1 oben)
      war ein Einmal-Skript; sie steht jetzt im Orakel (`lift_margin`: Leiter in 0.5-%-Schritten bis Faktor 40, exakte
      Anhebung je Stufe) und ist gegen eine geschlossene Form getestet. Die Zahlen sind dieselben: ueber alle 26
@@ -385,40 +392,72 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
      also ein Potenzgesetz, und liegt als konvexe Kurve **unter** dieser Geraden; die gemessenen Punkte (Treppe)
      liegen darueber. Damit teilt die Mischungslinie das "gemessene Band" (was `attained_points` wendet) in zwei
      Teile: **unter** ihr (37-47 % der Flaeche, alle 26 Kurven) stuetzt sich ein registriertes `H0` auf einen
-     Baseline-Wert, den weder ein Messpunkt noch eine Mischung erreicht; **ueber** ihr (53-63 %) haette eine
-     Mischung zweier gemessener Konfigurationen den kleineren mittleren Fehler bei gleicher mittlerer Zeit, auch
-     wenn kein einzelner Messpunkt das leistet. Auf der Sehne zwischen den Bloecken liegt die Mischungslinie
-     hoechstens 7-12 % (Dreieck) bzw. 0.1-2 % (Torus) ueber dem registrierten Wert.
+     Baseline-Wert, den weder ein Messpunkt noch eine Mischung der zwei Nachbarpunkte erreicht; **ueber** ihr
+     (53-63 %) haette eine Mischung der zwei Nachbarpunkte den kleineren mittleren Fehler bei gleicher mittlerer
+     Zeit, auch wenn kein einzelner Messpunkt das leistet. Auf der Sehne zwischen den Bloecken liegt die
+     Mischungslinie hoechstens 7-12 % (Dreieck) bzw. 0.1-2 % (Torus) ueber dem registrierten Wert.
+     **Korrektur (Gegenpruefung, P1; eigener Fehler der Fassung 7b399bb):** dort stand "weder ein Messpunkt noch
+     eine Mischung". Das gilt nur fuer Nachbarpunkte. In 3 der 26 Kurven (Torus 16 in Lauf (a), in der Wiederholung
+     und mit Seed 3) ist die Front in linearen Koordinaten nicht konvex: ein Frontpunkt liegt 0.5 %, 0.5 % und
+     2.9 % ueber der Mischung seiner beiden Nachbarn, und eine Mischung nicht benachbarter Punkte liegt dort
+     **unter** der registrierten Front (Flaeche 0.0003, 0.0003 und 0.0039 Quadratdekaden; bei Seed 3 das Achtfache
+     des ganzen Huellbands dieser Kurve, 0.0005). Die konvexe Huelle aller Punkte rechnet das Orakel nicht; diese
+     drei Zahlen kommen aus einem Einmal-Skript auf den gespeicherten Punkten (Gate-Log Abschnitt E).
   3. **B3 gegen die Mischungslinie (neu).** Auf der Sehne zwischen den Bloecken liegt die Blockhuellkurve in allen
      26 Kurven durchgehend ueber der Mischungslinie (bis 23-39 % ueber dem registrierten Wert auf dem Dreieck,
      0.4-7 % auf dem Torus). Vom Band, das B3 = `block_envelope` dort wendet, liegen 55-62 % (Dreieck) und 59-78 %
-     (Torus) ueber der Mischungslinie: das sind Ergebnisse, die B3 als `advantage` lesen wuerde, obwohl eine
-     Mischung der beiden benachbarten Frontpunkte im Mittel genauer und gleich schnell ist.
+     (Torus) ueber der Mischungslinie: Ergebnisse, die B3 als `advantage` lesen wuerde, obwohl eine Mischung der
+     beiden benachbarten Frontpunkte im Mittel genauer und gleich schnell waere, **sofern die mittlere Zeit der
+     gespeicherten Median-Zeit gleicht**. Das ist nicht gemessen, und der Anteil haengt daran. Laege jede mittlere
+     Zeit um den Faktor `f` ueber ihrem Median (schiefe Zeitverteilung; die Linie rueckt dann nach rechts), waeren es
+
+     | mittlere Zeit / Median | Dreieck (13 Kurven) | unter der Haelfte | Torus (13 Kurven) | unter der Haelfte |
+     |---|---|---|---|---|
+     | 1 (oben) | 55-62 % | 0 | 59-78 % | 0 |
+     | 1.05 | 49-56 % | 3 | 55-71 % | 0 |
+     | 1.10 | 43-51 % | 9 | 51-65 % | 0 |
+     | 1.25 | 30-41 % | 13 | 42-49.7 % | 13 |
+
+     (im Orakel gerechnet, `block_envelope_above_mixture_if_mean_over_median`; links von `f * t0` hat die
+     verschobene Linie keinen Wert, dort wird nichts gezaehlt). "Mehr als die Haelfte" haelt auf dem Dreieck also
+     nur ohne Schiefe der Zeiten. **Korrektur (Gegenpruefung, P2):** die Fassung 7b399bb nannte nur die erste Zeile
+     und schloss daraus zu fest.
   4. **Huellkurve mit eigenem Bereich (gemessen statt geschaetzt).** Die Ueberschlagsrechnung der Gegenpruefung
      ("rund 100-900 weitere Zellen") ist jetzt im Orakel und bestaetigt: liest man die Huellkurve auch dort, wo die
      registrierte Regel nicht auswertet (keine Extrapolation), kommen je Karte 96-873 Zellen mit `advantage`
      hinzu, gegenueber 0-9 im registrierten Bereich; gestrichen wird keine. Sie liegen in zwei Gebieten: hinter dem
      langsamsten Frontpunkt (Boden gehalten, 55-870 Zellen) und ueber dem groebsten Frontfehler (schnellster Punkt
      genuegt, 0-84 Zellen). Beide Gebiete sind unbeschraenkt, die Zahl misst also das Fenster der Karte (bis 10 s,
-     bis 1e-5), nicht die Kurve: sie faellt mit `N`, weil der langsamste Frontpunkt nach rechts und der Boden nach
-     unten wandert, waehrend das Fenster fest bleibt. Eine
+     bis 1e-5), nicht die Kurve: die Summe und das erste Gebiet fallen mit `N` (870 -> 96, 783 -> 55), weil der
+     langsamste Frontpunkt nach rechts und der Boden nach unten wandert, waehrend das Fenster fest bleibt; das
+     zweite Gebiet waechst auf dem Torus mit `N` (24 -> 84), weil der schnellste Punkt langsamer wird. Eine
      Pruefung im Orakel stellt sicher, dass jeder hinzugefuegte Anspruch in genau eine der drei Klassen faellt.
 
-  **Grenzen.** Die Gerade gilt fuer **Mittelwerte**; die registrierte Zeitstatistik ist ein Median, und die
-  Messpunkte tragen Median-Zeiten (10 getimte Proben). Fuer den Median gilt die Gerade nicht: bei getrennten
-  Zeitverteilungen liegt der Median einer Mischung in der Verteilung der haeufiger gewaehlten Konfiguration. Die registrierte Familie enthaelt
-  einzelne Konfigurationen, keine Mischungen. Innerhalb eines Blocks hat die log-log-Sehne eine eigene Begruendung
-  (Konvergenzordnung: ein nicht gemessener Schritt liegt dort naeherungsweise auf ihr); zwischen zwei Bloecken gibt
-  es dieses Modell nicht. Sonst wie oben: Pilot-Ids, 50 Proben, Zeiten dieser Maschine, Raster statt GINO-Modell,
-  kein Phase-1-Ergebnis. **Fuer den Owner:** (iv) Punkt 3 spricht auf diesen Daten gegen B3 in der Form
-  "Huellkurve als Regel": mehr als die Haelfte dessen, was sie zwischen den Bloecken wendet, wird von einer
-  Baseline geschlagen, die sich aus zwei Messpunkten ohne weitere Rechnung bilden laesst. Entschieden ist damit
-  nichts, weil die Mischung nicht zur registrierten Familie gehoert und die Zeiten Mediane sind. (v) Falls B3:
-  der Auswertbarkeitsbereich muss ausdruecklich mitentschieden werden; er bewegt 96-873 Zellen, das Band selbst
-  0-9. (vi) Eine Lesart zwischen A und B3 waere die Mischungslinie zwischen den Bloecken (log-log-Sehne innerhalb
-  eines Blocks): sie ist im Mittel erreichbar und wendet auf der Sehne zwischen den Bloecken 0.0001-0.034
-  Quadratdekaden statt 0.0005-0.075. Sie ist hier nur gemessen, im Toolkit nicht gebaut und kein Vorschlag;
-  ob sie eine Option wird, ist eine Owner-Frage. (vii) Zwischen A, B1 und B2 entscheidet auch diese Lesung nichts.
+  **Grenzen.** Die Gerade gilt fuer **Mittelwerte** von Fehler und Zeit. Die registrierte Zeitstatistik ist ein
+  Median, die Messpunkte tragen Median-Zeiten (10 getimte Proben), mittlere Zeiten sind nicht gespeichert.
+  **Unter der registrierten Statistik selbst ist eine Mischung kein sinnvoller Vergleich:** mit knapp ueber der
+  Haelfte der Proben auf der schnelleren Konfiguration haette sie (bei getrennten Zeitverteilungen) deren
+  Median-Zeit und etwa den mittleren Fehler beider, laege also weit unter jeder Sehne. Der Median taugt nicht als
+  Kostenmass fuer Mischungen; das Mischungsargument lebt deshalb ganz in der mittleren Zeit und sagt ueber die
+  registrierte Regel nur etwas, wenn man die mittlere Zeit als Kosten gelten laesst (**Korrektur, Gegenpruefung
+  P2:** die Fassung 7b399bb nannte den Median nur als Einschraenkung, ohne diese Richtung). Eine Mischung haelt
+  eine Latenz ausserdem nur im Mittel ein, nicht je Probe. Die registrierte Familie enthaelt einzelne
+  Konfigurationen, keine Mischungen. Innerhalb eines Blocks ist die log-log-Sehne die registrierte Annahme ueber
+  nicht gemessene Schrittzahlen; gemessen ist sie nicht, und die Pilotfehler sind in der Schrittzahl nicht
+  log-linear (siehe `_block_envelope_values`). Zwischen zwei Bloecken gibt es auch diese Annahme nicht. Gemischt
+  werden nur Nachbarpunkte (Punkt 2). Sonst wie oben: Pilot-Ids, 50 Proben, Zeiten dieser Maschine, Raster statt
+  GINO-Modell, kein Phase-1-Ergebnis. **Fuer den Owner:** (iv) Punkt 3 ist ein Einwand gegen B3 in der Form
+  "Huellkurve als Regel", kein Beleg: zwischen den Bloecken liegt rund die Haelfte ihres Bands (je nach Schiefe
+  der Zeiten 30-62 % auf dem Dreieck, 42-78 % auf dem Torus) ueber einer Baseline, die sich aus zwei Messpunkten
+  bilden laesst, sofern man mittlere Zeit als Kosten gelten laesst. Unter der registrierten Median-Statistik ist
+  dieser Vergleich nicht definiert. (v) Falls B3: der Auswertbarkeitsbereich muss ausdruecklich mitentschieden
+  werden; er bewegt 96-873 Zellen, das Band selbst 0-9. (vi) Die Mischungslinie ist keine Option dieses ADR und
+  hier kein Vorschlag. Wer sie als Lesart erwaegt: dafuer spricht, dass sie im Mittel erreichbar ist und zwischen
+  den Bloecken weniger wendet als die Huellkurve (0.0001-0.034 gegen 0.0005-0.075 Quadratdekaden); dagegen, dass
+  sie nach Ansicht dieser Daten entstand, dass sie wie B3 nur `advantage` hinzufuegen kann, dass das
+  Erreichbarkeitsargument genauso innerhalb eines Blocks gilt und dann auch dort angewandt werden muesste, und
+  dass es unter der registrierten Median-Zeit nicht gilt. (vii) Zwischen A, B1 und B2 entscheidet auch diese
+  Lesung nichts.
 
   **Quellen (beide nur ueber Suchergebnis und Abstract belegt, Volltexte aus dem Container nicht abrufbar).**
   Scott, Niranjan und Prager, "Realisable Classifiers: Improving Operating Performance on Variable Cost

@@ -26,20 +26,29 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   (2026-12-05, Linux-Container, Python 3.12.3, torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; PR #118).** Fast alle
   offenen Punkte dieser Roadmap sind Owner-Entscheide; dieser Schritt schaerft die Grundlage fuer den naechsten
   (E1d = A / B1 / B2 / B3 / C), ohne ihn vorwegzunehmen. Nichts neu gemessen, keine Regel geaendert: die vier
-  Messdateien vom 2026-12-04 (26 Kurven) sind mit dem erweiterten Orakel neu gelesen, gebunden an 1b54f9e, alle
+  Messdateien vom 2026-12-04 (26 Kurven) sind mit dem erweiterten Orakel neu gelesen, gebunden an 69f392a, alle
   `exit 0`, Fronten und Kartenzahlen unveraendert (`results/2026-12-05_e1d-pilot-v3_*.json`).
   (1) **Abstand zur Anhebung im Orakel statt im Einmal-Skript** (`lift_margin`), gleiche Zahlen: Anhebung erst bei
   um Faktor 2.57-6.62 billigerem `k = 2`; dazu das Kostenverhaeltnis der Maschine (1.9-10.6). (2) **Mischungslinie**
   (Websuche: Erreichbarkeit der ROC-Konvexhuelle durch zufaellige Kombination, Scott/Niranjan/Prager 1998, Provost/
   Fawcett 2001; auf Zeit-Fehler-Kurven uebertragen): eine Mischung zweier gemessener Konfigurationen erreicht im
   Mittel die Gerade zwischen ihren Punkten, die registrierte log-log-Sehne liegt darunter. 37-47 % des gemessenen
-  Bands liegen auch unter der Mischungslinie, 53-63 % darueber. (3) **B3 gegen die Mischungslinie:** 55-62 %
-  (Dreieck) bzw. 59-78 % (Torus) des Bands, das die Blockhuellkurve zwischen den Bloecken wendet, liegen ueber der
-  Mischungslinie; dort wuerde B3 `advantage` lesen, obwohl eine Mischung der zwei Nachbarpunkte im Mittel genauer
-  und gleich schnell ist. (4) **Huellkurve mit eigenem Bereich gemessen statt geschaetzt:** 96-873 weitere Zellen je
+  Bands liegen auch unter der Mischungslinie der zwei Nachbarpunkte, 53-63 % darueber. (3) **B3 gegen die
+  Mischungslinie:** 55-62 % (Dreieck) bzw. 59-78 % (Torus) des Bands, das die Blockhuellkurve zwischen den Bloecken
+  wendet, liegen ueber der Mischungslinie, wenn mittlere Zeit = gespeicherter Median; dort wuerde B3 `advantage`
+  lesen, obwohl eine Mischung der zwei Nachbarpunkte im Mittel genauer und gleich schnell waere. Laege jede
+  mittlere Zeit 5 / 10 / 25 % ueber dem Median, waeren es auf dem Dreieck 49-56 / 43-51 / 30-41 %: "mehr als die
+  Haelfte" haelt dort nur ohne Schiefe der Zeiten. (4) **Huellkurve mit eigenem Bereich gemessen statt geschaetzt:** 96-873 weitere Zellen je
   Karte gegen 0-9 im registrierten Bereich; die Zahl misst das Kartenfenster. Grenzen: die Gerade gilt fuer
-  Mittelwerte, registriert ist ein Median; Mischungen gehoeren nicht zur registrierten Familie; Pilotdaten.
-  10 neue Tests (geschlossene Formen, eigene Quadratur), 19 neue Mutanten und ein neu gezielter (Katalog 395).
+  Mittelwerte, registriert ist ein Median, unter dem eine Mischung gar kein sinnvoller Vergleich ist; Mischungen
+  gehoeren nicht zur registrierten Familie; Pilotdaten. **Unabhaengige Gegenpruefung** (eigene Nachimplementierung
+  aus den gespeicherten Punkten, alle gespeicherten Zahlen und Bereiche reproduziert) fand an der ersten Fassung
+  (7b399bb): eine falsche Aussage ("weder ein Messpunkt noch eine Mischung" gilt nur fuer Nachbarpunkte; in 3 von
+  26 Kurven liegt eine Mischung entfernterer Punkte unter der registrierten Front), eine falsch gerundete
+  Tabellenzelle, die fehlende Empfindlichkeit von (3) gegen die Zeitstatistik, drei ueberlebende Mutanten im Test
+  des Abstands (keine Positivkontrolle fuer "teurer" und fuer die `k = 2`-Front) und einen Rundungsfehler am
+  Leiterende. Alles behoben und offen vermerkt (ADR-Nachtrag, Gate-Log Abschnitt E).
+  13 neue Tests (geschlossene Formen, eigene Quadratur), 25 neue Mutanten und drei neu gezielte (Katalog 401).
   Evidenz: ADR-003 Nachtrag 2026-12-05, `spec/PHASE1_PROTOCOL_v1.md` 5b,
   `results/2026-12-05_e1d-pilot-v3_local-gate.log`.
 - [x] **ADR-003 E1d-Pilot: Selbstpruefung, zwei unabhaengige Gegenpruefungen, Falsifikationsversuche (2026-12-04,

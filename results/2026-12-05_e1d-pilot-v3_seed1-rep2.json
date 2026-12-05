@@ -97,6 +97,11 @@
             "attained_over_registered_max": 1.4668048765977124,
             "attained_over_registered_sup": 1.4670860006424564,
             "block_envelope_above_mixture_area_decades2": 0.025897374467535372,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.022674348434319463,
+              "1.1": 0.020042524346025485,
+              "1.25": 0.014299088934290754
+            },
             "block_envelope_band_area_decades2": 0.046273048862516146,
             "block_envelope_over_registered_at_s": 0.002309496140246519,
             "block_envelope_over_registered_max": 1.331758694455822,
@@ -470,6 +475,11 @@
             "attained_over_registered_max": 1.4249537794808667,
             "attained_over_registered_sup": 1.425206244186872,
             "block_envelope_above_mixture_area_decades2": 0.03320885477623783,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.030106249914959568,
+              "1.1": 0.027415979037015856,
+              "1.25": 0.021132990225372704
+            },
             "block_envelope_band_area_decades2": 0.054740384296027206,
             "block_envelope_over_registered_at_s": 0.01475718040328549,
             "block_envelope_over_registered_max": 1.3653956432220482,
@@ -846,6 +856,11 @@
             "attained_over_registered_max": 1.4150592801987238,
             "attained_over_registered_sup": 1.415305058491977,
             "block_envelope_above_mixture_area_decades2": 0.038457873377838576,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.03539336878815409,
+              "1.1": 0.03269937503007991,
+              "1.25": 0.02627173100304464
+            },
             "block_envelope_band_area_decades2": 0.06695226947493432,
             "block_envelope_over_registered_at_s": 0.13966613055951138,
             "block_envelope_over_registered_max": 1.3765185051668414,
@@ -1213,6 +1228,11 @@
             "attained_over_registered_max": 1.0747236950586576,
             "attained_over_registered_sup": 1.074762439358423,
             "block_envelope_above_mixture_area_decades2": 0.006602047631941209,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.005962570329304693,
+              "1.1": 0.005395818572413866,
+              "1.25": 0.004035973270244757
+            },
             "block_envelope_band_area_decades2": 0.008567104951253103,
             "block_envelope_over_registered_at_s": 0.0038813168782902752,
             "block_envelope_over_registered_max": 1.072324274230054,
@@ -1587,6 +1607,11 @@
             "attained_over_registered_max": 1.0635516965621339,
             "attained_over_registered_sup": 1.0635844782760802,
             "block_envelope_above_mixture_area_decades2": 0.006969567885919018,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.006422162907754157,
+              "1.1": 0.005935408693362322,
+              "1.25": 0.004755629796466676
+            },
             "block_envelope_band_area_decades2": 0.01075283199282832,
             "block_envelope_over_registered_at_s": 0.03207732790702038,
             "block_envelope_over_registered_max": 1.0583196149891803,
@@ -1963,6 +1988,11 @@
             "attained_over_registered_max": 1.0584059514345747,
             "attained_over_registered_sup": 1.0584360065435188,
             "block_envelope_above_mixture_area_decades2": 0.0073596433545507645,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.006853906610844893,
+              "1.1": 0.0064016705787937975,
+              "1.25": 0.005294077849952617
+            },
             "block_envelope_band_area_decades2": 0.012479211471439228,
             "block_envelope_over_registered_at_s": 0.3376020506970945,
             "block_envelope_over_registered_max": 1.05468572437687,
@@ -2269,6 +2299,11 @@
       46
     ]
   },
+  "mixture_mean_over_median": [
+    1.05,
+    1.1,
+    1.25
+  ],
   "passed": true,
   "registered": {
     "prolongation": "linear",
@@ -2323,7 +2358,7 @@
   "schema": "hexantk_e1d_refinement_sensitivity_pilot_v3",
   "source": {
     "bound": true,
-    "git_sha": "1b54f9e30646898f14d068618a24d2b1afea84a2",
+    "git_sha": "69f392ab3292a5b9e92adf0fd363ca9e79d4b7a3",
     "github_sha": null,
     "worktree_dirty": false
   },

@@ -97,6 +97,11 @@
             "attained_over_registered_max": 1.4668048765977124,
             "attained_over_registered_sup": 1.4670860006424564,
             "block_envelope_above_mixture_area_decades2": 0.026766646841571127,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.023529394101919027,
+              "1.1": 0.020870608442540232,
+              "1.25": 0.015033699251455895
+            },
             "block_envelope_band_area_decades2": 0.047764748491224106,
             "block_envelope_over_registered_at_s": 0.002467873049495235,
             "block_envelope_over_registered_max": 1.3372947136532993,
@@ -414,6 +419,11 @@
             "attained_over_registered_max": 1.4249537794808678,
             "attained_over_registered_sup": 1.425206244186872,
             "block_envelope_above_mixture_area_decades2": 0.03475805920849275,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.03164950458614951,
+              "1.1": 0.028944521381407805,
+              "1.25": 0.022591550449766833
+            },
             "block_envelope_band_area_decades2": 0.05828798128769866,
             "block_envelope_over_registered_at_s": 0.016234575960724484,
             "block_envelope_over_registered_max": 1.3702420465019087,
@@ -734,6 +744,11 @@
             "attained_over_registered_max": 1.4150592801987238,
             "attained_over_registered_sup": 1.415305058491977,
             "block_envelope_above_mixture_area_decades2": 0.03980215652300271,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.03672900272230336,
+              "1.1": 0.03401373456898184,
+              "1.25": 0.027488253128739978
+            },
             "block_envelope_band_area_decades2": 0.06809885894944728,
             "block_envelope_over_registered_at_s": 0.1447622482084273,
             "block_envelope_over_registered_max": 1.3858736271898977,
@@ -1050,6 +1065,11 @@
             "attained_over_registered_max": 1.4126158126585069,
             "attained_over_registered_sup": 1.4128599450510928,
             "block_envelope_above_mixture_area_decades2": 0.041084497899503164,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.038028917647819356,
+              "1.1": 0.035332063488540094,
+              "1.25": 0.028854680983505285
+            },
             "block_envelope_band_area_decades2": 0.07508297162383948,
             "block_envelope_over_registered_at_s": 1.5879778969692915,
             "block_envelope_over_registered_max": 1.3800422205392189,
@@ -1361,6 +1381,11 @@
             "attained_over_registered_max": 1.0747236950586576,
             "attained_over_registered_sup": 1.074762439358423,
             "block_envelope_above_mixture_area_decades2": 0.0070881532473474115,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.006447609016291202,
+              "1.1": 0.005877986437250292,
+              "1.25": 0.004501643121196913
+            },
             "block_envelope_band_area_decades2": 0.009441876103762604,
             "block_envelope_over_registered_at_s": 0.004019391233138036,
             "block_envelope_over_registered_max": 1.0724623998441256,
@@ -1679,6 +1704,11 @@
             "attained_over_registered_max": 1.0635516965621339,
             "attained_over_registered_sup": 1.0635844782760802,
             "block_envelope_above_mixture_area_decades2": 0.0072418416022295715,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.00669519898203641,
+              "1.1": 0.006210229652525882,
+              "1.25": 0.005037563353798112
+            },
             "block_envelope_band_area_decades2": 0.012085251995727924,
             "block_envelope_over_registered_at_s": 0.037412333372275675,
             "block_envelope_over_registered_max": 1.057276291406488,
@@ -1999,6 +2029,11 @@
             "attained_over_registered_max": 1.0584059514345747,
             "attained_over_registered_sup": 1.0584360065435188,
             "block_envelope_above_mixture_area_decades2": 0.0074521454944473774,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.0069459054033054295,
+              "1.1": 0.006492352500542717,
+              "1.25": 0.00537828316599132
+            },
             "block_envelope_band_area_decades2": 0.012455395999233376,
             "block_envelope_over_registered_at_s": 0.3495267415987653,
             "block_envelope_over_registered_max": 1.0553148418177098,
@@ -2315,6 +2350,11 @@
             "attained_over_registered_max": 1.0571372984251275,
             "attained_over_registered_sup": 1.0571666832275255,
             "block_envelope_above_mixture_area_decades2": 0.0070808037348125364,
+            "block_envelope_above_mixture_if_mean_over_median": {
+              "1.05": 0.0065851792317573165,
+              "1.1": 0.006141056534883986,
+              "1.25": 0.005050330648348295
+            },
             "block_envelope_band_area_decades2": 0.011308587175627154,
             "block_envelope_over_registered_at_s": 3.249437910152924,
             "block_envelope_over_registered_max": 1.054408078881433,
@@ -2565,6 +2605,11 @@
       46
     ]
   },
+  "mixture_mean_over_median": [
+    1.05,
+    1.1,
+    1.25
+  ],
   "passed": true,
   "registered": {
     "prolongation": "linear",
@@ -2619,7 +2664,7 @@
   "schema": "hexantk_e1d_refinement_sensitivity_pilot_v3",
   "source": {
     "bound": true,
-    "git_sha": "1b54f9e30646898f14d068618a24d2b1afea84a2",
+    "git_sha": "69f392ab3292a5b9e92adf0fd363ca9e79d4b7a3",
     "github_sha": null,
     "worktree_dirty": false
   },

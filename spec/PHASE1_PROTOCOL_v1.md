@@ -901,23 +901,32 @@ the decision by `decision_record_sha256`) holds:
     bitwise. Pilot ids, 50 samples, this machine's times, hypothetical GINO
     side: not a Phase 1 result.
   - Three more readings of the same stored points (oracle v3, 2026-12-05,
-    `results/2026-12-05_e1d-pilot-v3_*.json`, nothing measured anew):
+    `results/2026-12-05_e1d-pilot-v3_*.json`, source bound to 69f392a,
+    nothing measured anew; an independent review reproduced every stored
+    number from the points and corrected the first wording):
     (1) the margin of "no lift" is computed by the oracle itself (`lift_margin`)
     and tested against a closed form, with this machine's cost ratio beside it
     (`k = 2` costs 1.9-10.6 times `k = 1` at equal step count);
     (2) the mixture line: using one of two measured configurations on a part of
     the samples and the other on the rest attains, in mean error and mean time,
     the straight line between their points. The registered log-log chord lies
-    below it. 37-47 % of the area between the registered front and the measured
-    points lies below the mixture line too (a registered `H0` there rests on a
-    value neither a point nor a mixture attains), 53-63 % above it. On the
-    chord between the blocks the mixture line is at most 7-12 % (triangle) and
-    0.1-2 % (torus) above the registered value, and 55-78 % of the band a block
-    envelope would turn lies above the line: outcomes read as `advantage`
-    although a mixture of the two neighbouring front points is more accurate
-    on average at the same mean time. The line holds for means; the registered
-    time statistic is a median and the registered family holds single
-    configurations, so this is context, not a rule;
+    below it. Computed between neighbouring front points, 37-47 % of the area
+    between the registered front and the measured points lies below the
+    mixture line too (a registered `H0` there rests on a value neither a point
+    nor a mixture of the two neighbours attains), 53-63 % above it. In 3 of
+    the 26 curves the front is not convex in linear coordinates and a mixture
+    of two points further apart reaches below the registered front (one-off
+    computation in the gate log, not in the oracle). On the chord between the
+    blocks the mixture line is at most 7-12 % (triangle) and 0.1-2 % (torus)
+    above the registered value, and 55-78 % of the band a block envelope would
+    turn lies above the line if mean times equal the stored medians; with
+    every mean time 5 % above its median that share is 49-71 %, with 10 %
+    43-65 %, with 25 % 30-50 % (on the triangle below one half in 3, 9 and 13
+    of 13 curves). The line holds for means. Under the registered statistic
+    (median time, mean error) a mixture is no meaningful comparison at all: a
+    little more than half of the samples on the faster configuration gives
+    its median time and about the mean error of both. The registered family
+    holds single configurations. This is context, not a rule;
     (3) a block envelope read with its own domain (floor held behind the
     slowest front point, fastest point above the coarsest error) adds 96-873
     cells per map outside the registered domain against 0-9 inside and removes
