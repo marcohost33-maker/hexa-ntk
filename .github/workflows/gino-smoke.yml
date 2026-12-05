@@ -55,7 +55,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-          pip install numpy
+          # gepinnt wie "tests (cpu)" in ci.yml (#119): beide Jobs messen
+          # dieselbe Numerik; ein ungepinntes numpy aenderte die CI ohne Commit.
+          pip install "numpy==2.5.3"
           pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
       - name: engine doctests + selftests
         run: python scripts/engine_gate.py
