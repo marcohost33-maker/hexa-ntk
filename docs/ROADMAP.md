@@ -22,6 +22,26 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d-Pilot, Orakel v3: Abstand zur Anhebung, Mischungslinie, Huellkurve mit eigenem Bereich
+  (2026-12-05, Linux-Container, Python 3.12.3, torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; PR #118).** Fast alle
+  offenen Punkte dieser Roadmap sind Owner-Entscheide; dieser Schritt schaerft die Grundlage fuer den naechsten
+  (E1d = A / B1 / B2 / B3 / C), ohne ihn vorwegzunehmen. Nichts neu gemessen, keine Regel geaendert: die vier
+  Messdateien vom 2026-12-04 (26 Kurven) sind mit dem erweiterten Orakel neu gelesen, gebunden an 1b54f9e, alle
+  `exit 0`, Fronten und Kartenzahlen unveraendert (`results/2026-12-05_e1d-pilot-v3_*.json`).
+  (1) **Abstand zur Anhebung im Orakel statt im Einmal-Skript** (`lift_margin`), gleiche Zahlen: Anhebung erst bei
+  um Faktor 2.57-6.62 billigerem `k = 2`; dazu das Kostenverhaeltnis der Maschine (1.9-10.6). (2) **Mischungslinie**
+  (Websuche: Erreichbarkeit der ROC-Konvexhuelle durch zufaellige Kombination, Scott/Niranjan/Prager 1998, Provost/
+  Fawcett 2001; auf Zeit-Fehler-Kurven uebertragen): eine Mischung zweier gemessener Konfigurationen erreicht im
+  Mittel die Gerade zwischen ihren Punkten, die registrierte log-log-Sehne liegt darunter. 37-47 % des gemessenen
+  Bands liegen auch unter der Mischungslinie, 53-63 % darueber. (3) **B3 gegen die Mischungslinie:** 55-62 %
+  (Dreieck) bzw. 59-78 % (Torus) des Bands, das die Blockhuellkurve zwischen den Bloecken wendet, liegen ueber der
+  Mischungslinie; dort wuerde B3 `advantage` lesen, obwohl eine Mischung der zwei Nachbarpunkte im Mittel genauer
+  und gleich schnell ist. (4) **Huellkurve mit eigenem Bereich gemessen statt geschaetzt:** 96-873 weitere Zellen je
+  Karte gegen 0-9 im registrierten Bereich; die Zahl misst das Kartenfenster. Grenzen: die Gerade gilt fuer
+  Mittelwerte, registriert ist ein Median; Mischungen gehoeren nicht zur registrierten Familie; Pilotdaten.
+  10 neue Tests (geschlossene Formen, eigene Quadratur), 19 neue Mutanten und ein neu gezielter (Katalog 395).
+  Evidenz: ADR-003 Nachtrag 2026-12-05, `spec/PHASE1_PROTOCOL_v1.md` 5b,
+  `results/2026-12-05_e1d-pilot-v3_local-gate.log`.
 - [x] **ADR-003 E1d-Pilot: Selbstpruefung, zwei unabhaengige Gegenpruefungen, Falsifikationsversuche (2026-12-04,
   gleiche Umgebung wie der Eintrag darunter; PR #118).** Der erste Stand (Eintrag darunter) hielt einer
   getrennten, nicht am eigenen Ergebnis verankerten Pruefung nicht in allen Punkten stand. Behoben:
