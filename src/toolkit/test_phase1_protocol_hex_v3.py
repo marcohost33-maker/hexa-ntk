@@ -1262,9 +1262,13 @@ class TestPreregisteredDecision(unittest.TestCase):
                 prov = pp.decide_preregistered(**change).to_dict()["provenance"]
                 self.assertEqual(prov.get("baseline_steps"), list(_REGISTERED_STEPS) * 2)
                 self.assertEqual(prov.get("baseline_n"), [n])
-                expected = [{**p.to_dict(), "wall_time_ci_s": list(p.wall_time_ci_s)}
+                # the record holds every point field except those the decision neither reads nor records
+                # (mean_wall_time_s since 2026-12-05): its format is the one before that field
+                expected = [{**{k: v for k, v in p.to_dict().items() if k not in pp._POINT_NOT_IN_RECORD},
+                             "wall_time_ci_s": list(p.wall_time_ci_s)}
                             for p in change["baseline_curve"]]
                 self.assertEqual(prov.get("baseline_points"), expected)
+                self.assertTrue(all("mean_wall_time_s" not in q for q in prov["baseline_points"]))
 
     def test_the_run_manifest_content_is_bound_to_the_preregistration(self):
         # Equalita R3 F2 (2026-10-21): form and self-digest were checked, the content not; a
