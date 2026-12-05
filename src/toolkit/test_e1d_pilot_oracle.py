@@ -20,6 +20,7 @@ import json
 import math
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -572,7 +573,7 @@ class TestReread(unittest.TestCase):
         for index in (0, 4):
             stored = self.report["cases"][index]
             with self.subTest(stored["domain"]), mock.patch.object(oracle, "PERTURBATION_DRAWS", 2):
-                read = oracle._reread_case(stored, self.report["dataset_seed"])
+                read = oracle._reread_case(stored, self.report["dataset_seed"], means_required=False)
                 self.assertEqual(stored["n"], 16)
                 self.assertTrue(all(read["checks"].values()), read["checks"])
                 # v1 stored fewer fields; everything it stored must come back (floats to 1e-9 relative).
@@ -582,6 +583,9 @@ class TestReread(unittest.TestCase):
                 self.assertEqual(counts["not_robust_on_chord_between_blocks"] + counts["not_robust_inside_one_block"],
                                  counts["not_interpolation_robust"])
                 self.assertEqual(read["checks"]["registered_curve"], True)
+                # v1 stored medians only: no mean-time check, and the summary says so
+                self.assertNotIn("mean_wall_time_stored", read["checks"])
+                self.assertEqual(read["mean_wall_times"]["stored"], False)
 
     def test_the_comparison_of_stored_readings_sees_a_difference(self):
         stored = {"front_blocks": [1, 1, 2], "lifted": False, "ratio": 1.37, "at": None, "inner": {"count": 4},
@@ -655,7 +659,9 @@ class TestRun(unittest.TestCase):
             self.assertEqual((case["n"], len(case["points"]), case["sample_ids"], case["sample_count"]),
                              (8, 14, [900100, 900101], 2))
             self.assertEqual(case["checks"], {"registered_curve": True, "no_guarded_reading_adds_a_claim": True,
-                                              "own_domain_claims_are_classified": True})
+                                              "own_domain_claims_are_classified": True,
+                                              "mean_wall_time_stored": True})
+            self.assertTrue(all("mean_wall_time_s" in p for p in case["points"]))
             self.assertEqual(case["pilot_r2_cross_check"]["applicable"], False)
             self.assertEqual(case["decision_map"]["counts"]["cells"], 4)
             self.assertEqual(case["registered_test_set"], None)            # N = 8 is no registered lattice
@@ -670,9 +676,210 @@ class TestRun(unittest.TestCase):
             (reread,) = again["cases"]
             self.assertEqual(reread["checks"], {**case["checks"], "reread_reproduces_stored_readings": True})
             for key in ("points", "front", "decision_map", "time_perturbation", "lift_margin", "dataset_sha256",
-                        "curve_wall_time_s", "registered_test_set"):
+                        "curve_wall_time_s", "registered_test_set", "mean_wall_times"):
                 self.assertEqual(reread[key], case[key], key)
             self.assertTrue(again["passed"])
+
+    def test_a_measurement_stores_the_mean_of_the_raw_times(self):
+        # Item 9 (ADR-003 E1d decision A, follow-up). Registered protocol: 3 untimed warm-up calls (no clock
+        # reading), 10 timed calls per point, one timed sample. A cubic clock from 0 (reading j is j^3) makes
+        # timed call g last (2g+1)^3 - (2g)^3 = 12 g^2 + 6 g + 1. Point 0 (k = 1, steps 1) holds g = 0..9:
+        # 1, 19, 61, 127, 217, 331, 469, 631, 817, 1027 -> mean 3700/10 = 370, median (217+331)/2 = 274.
+        # Point 1 (k = 1, steps 2) holds g = 10..19: sum 12*2185 + 6*145 + 10 = 27100 -> mean 2710,
+        # median (12*14^2+6*14+1 + 12*15^2+6*15+1)/2 = (2437+2791)/2 = 2614.
+        readings = []
+
+        def clock():
+            j = len(readings)
+            readings.append(j)
+            return float(j) ** 3
+
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(mock.patch.object(oracle.pp, "time", types.SimpleNamespace(perf_counter=clock)))
+            report = oracle.build_report(self.args())
+        (case,) = report["cases"]
+        self.assertEqual(len(readings), 14 * 10 * 2)
+        points = case["points"]
+        self.assertEqual([p["mean_wall_time_s"] for p in points[:2]], [370.0, 2710.0])
+        self.assertEqual([p["median_wall_time_s"] for p in points[:2]], [274.0, 2614.0])
+        for i, p in enumerate(points):        # every point against the closed form of its ten durations
+            durations = [12 * g * g + 6 * g + 1 for g in range(10 * i, 10 * i + 10)]
+            self.assertEqual(p["mean_wall_time_s"], sum(durations) / 10)
+        self.assertEqual(case["mean_wall_times"]["stored"], True)
+        self.assertTrue(case["checks"]["mean_wall_time_stored"])
+        self.assertTrue(report["passed"])
+
+    def test_a_measurement_without_mean_times_fails_its_checks(self):
+        # Negative control of item 9: a producer whose points lack the mean (the state before 2026-12-05)
+        # must not give a passing v4 measurement.
+        real = oracle.pp.registered_baseline_curve
+
+        class WithoutMean:
+            def __init__(self, point):
+                self.point = point
+
+            def to_dict(self):
+                return {k: v for k, v in self.point.to_dict().items() if k != "mean_wall_time_s"}
+
+        def producer(*args, **kwargs):
+            return tuple(WithoutMean(p) for p in real(*args, **kwargs))
+
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(mock.patch.object(oracle.pp, "registered_baseline_curve", side_effect=producer))
+            report = oracle.build_report(self.args())
+        (case,) = report["cases"]
+        self.assertEqual(case["checks"]["mean_wall_time_stored"], False)
+        self.assertEqual(case["mean_wall_times"], {"stored": False, "mean_over_median_min": None,
+                                                   "mean_over_median_max": None})
+        self.assertFalse(report["passed"])
+
+    def test_the_mean_over_median_summary(self):
+        rows = _dominated()
+        with_means = [{**p, "mean_wall_time_s": p["median_wall_time_s"] * (1.25 if p["n_solve"] == 16 else 1.5)}
+                      for p in rows]
+        summary = oracle._mean_wall_times(with_means)
+        self.assertEqual(summary["stored"], True)
+        self.assertAlmostEqual(summary["mean_over_median_min"], 1.25, places=12)
+        self.assertAlmostEqual(summary["mean_over_median_max"], 1.5, places=12)
+        absent = {"stored": False, "mean_over_median_min": None, "mean_over_median_max": None}
+        self.assertEqual(oracle._mean_wall_times(rows), absent)                 # medians only (v1 to v3)
+        self.assertEqual(oracle._mean_wall_times([]), absent)
+        for bad in (float("nan"), float("inf"), 0.0, -1.0, 2, None):
+            broken = copy.deepcopy(with_means)
+            broken[5]["mean_wall_time_s"] = bad
+            with self.subTest(bad=bad):
+                self.assertEqual(oracle._mean_wall_times(broken), absent)
+        partial = copy.deepcopy(with_means)
+        del partial[13]["mean_wall_time_s"]
+        self.assertEqual(oracle._mean_wall_times(partial), absent)
+
+    def test_a_stored_v4_report_without_a_mean_fails_its_reread(self):
+        rows = [{**p, "wall_time_ci_s": [p["median_wall_time_s"]] * 2,
+                 "mean_wall_time_s": p["median_wall_time_s"]} for p in _dominated()]
+        stored = {"domain": "triangle_dirichlet", "n": 8, "num_nodes": 0, "sample_ids": [900100, 900101],
+                  "sample_count": 2, "timed_samples": 1, "dataset_sha256": "0" * 64, "curve_wall_time_s": 1.0,
+                  "points": rows}
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            first = oracle._read_case("triangle_dirichlet", 8, rows, dataset_seed=1, sample_ids=[900100, 900101],
+                                      dataset_sha256="0" * 64)
+            stored.update(front=first["front"], decision_map=first["decision_map"])
+            read = oracle._reread_case(stored, 1, means_required=True)
+            self.assertEqual(read["checks"]["mean_wall_time_stored"], True)
+            broken = copy.deepcopy(stored)
+            del broken["points"][3]["mean_wall_time_s"]
+            read = oracle._reread_case(broken, 1, means_required=True)
+            self.assertEqual(read["checks"]["mean_wall_time_stored"], False)
+            # every mean gone: the schema still asks for them, so the absence fails instead of passing
+            gone = copy.deepcopy(stored)
+            for p in gone["points"]:
+                del p["mean_wall_time_s"]
+            read = oracle._reread_case(gone, 1, means_required=True)
+            self.assertEqual(read["checks"]["mean_wall_time_stored"], False)
+            self.assertNotIn("mean_wall_time_stored", oracle._reread_case(gone, 1, means_required=False)["checks"])
+
+    def test_the_schema_decides_whether_a_reread_needs_the_means(self):
+        # Through the command path: a v4 report with every mean stripped fails its re-read; the same points
+        # under a v3 label (medians only) are re-read without the mean check.
+        self.assertEqual(oracle._MEDIANS_ONLY, ("hexantk_e1d_refinement_sensitivity_pilot_v1",
+                                                "hexantk_e1d_refinement_sensitivity_pilot_v2",
+                                                "hexantk_e1d_refinement_sensitivity_pilot_v3"))
+        self.assertNotIn(oracle.SCHEMA, oracle._MEDIANS_ONLY)
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            report = oracle.build_report(self.args())
+            stripped = copy.deepcopy(report)
+            for p in stripped["cases"][0]["points"]:
+                del p["mean_wall_time_s"]
+            results = {}
+            with tempfile.TemporaryDirectory() as tmp:
+                for label in (oracle.SCHEMA, "hexantk_e1d_refinement_sensitivity_pilot_v3"):
+                    path = Path(tmp) / "report.json"
+                    path.write_text(json.dumps({**stripped, "schema": label}), encoding="utf-8")
+                    results[label] = oracle.build_report(self.args(reread=path))
+        v4, v3 = results[oracle.SCHEMA], results["hexantk_e1d_refinement_sensitivity_pilot_v3"]
+        self.assertTrue(report["passed"])
+        self.assertEqual(v4["cases"][0]["checks"]["mean_wall_time_stored"], False)
+        self.assertFalse(v4["passed"])
+        self.assertNotIn("mean_wall_time_stored", v3["cases"][0]["checks"])
+        self.assertTrue(v3["passed"])
+
+    def test_the_mean_requirement_follows_the_measurement(self):
+        v3, v4 = "hexantk_e1d_refinement_sensitivity_pilot_v3", oracle.SCHEMA
+        table = (
+            ({"schema": v3}, False),                                                   # medians only
+            ({"schema": v3, "mean_wall_times_required": True}, False),
+            ({"schema": v4, "reread_of": None}, True),                                 # a measurement
+            ({"schema": v4, "reread_of": None, "mean_wall_times_required": False}, True),   # cannot opt out
+            ({"schema": v4}, True),
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": False}, False),
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": True}, True),
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": 0}, True),  # only False
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": None}, True),
+            ({"schema": v4, "reread_of": {"schema": v3}}, False),                      # output of 3f078c1
+            ({"schema": v4, "reread_of": {"schema": v4}}, True),
+            ({"schema": v4, "reread_of": "not a provenance"}, True),
+        )
+        for stored, expected in table:
+            with self.subTest(stored=stored):
+                self.assertIs(oracle._means_required(stored), expected)
+
+    def test_a_legacy_reread_stays_rereadable(self):
+        # Codex P2 on #122: the re-read of a v3 report is labelled v4 but holds no means; saved and re-read
+        # again it must still pass. A v4 measurement without means keeps failing, also when it claims the
+        # means are not required, and so does the re-read output of a real v4 measurement.
+        v3 = "hexantk_e1d_refinement_sensitivity_pilot_v3"
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+
+            def reread(body, name):
+                path = tmp / name
+                path.write_text(json.dumps(body), encoding="utf-8")
+                return oracle.build_report(self.args(reread=path))
+
+            def without_means(body):
+                out = copy.deepcopy(body)
+                for case in out["cases"]:
+                    for p in case["points"]:
+                        del p["mean_wall_time_s"]
+                return out
+
+            report = oracle.build_report(self.args())
+            stripped = without_means(report)
+            legacy = {k: v for k, v in stripped.items() if k != "mean_wall_times_required"}
+            first = reread({**legacy, "schema": v3}, "v3.json")
+            second = reread(first, "first.json")
+            third = reread(second, "second.json")
+            fallback = reread({k: v for k, v in first.items() if k != "mean_wall_times_required"}, "old.json")
+            forged = reread({**stripped, "mean_wall_times_required": False}, "forged.json")
+            real = reread(report, "real.json")
+            real_stripped = reread(without_means(real), "real-stripped.json")
+        self.assertIs(report["mean_wall_times_required"], True)
+        for name, out in (("first", first), ("second", second), ("third", third), ("fallback", fallback)):
+            with self.subTest(name):
+                self.assertTrue(out["passed"])                       # the Codex case: pass must stay pass
+                self.assertEqual(out["schema"], oracle.SCHEMA)
+                self.assertIs(out["mean_wall_times_required"], False)
+                self.assertNotIn("mean_wall_time_stored", out["cases"][0]["checks"])
+        self.assertIs(forged["mean_wall_times_required"], True)
+        self.assertEqual(forged["cases"][0]["checks"]["mean_wall_time_stored"], False)
+        self.assertFalse(forged["passed"])
+        self.assertTrue(real["passed"])
+        self.assertIs(real["mean_wall_times_required"], True)
+        self.assertEqual(real_stripped["cases"][0]["checks"]["mean_wall_time_stored"], False)
+        self.assertFalse(real_stripped["passed"])
 
     def test_another_seed_is_another_dataset(self):
         with contextlib.ExitStack() as stack:

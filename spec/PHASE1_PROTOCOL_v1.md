@@ -57,6 +57,7 @@ protocol, timed_samples, rtol)` runs `mechanistic_baseline`
 | `mean_rel_l2`, `median_rel_l2` | over the samples, `relative_l2` of the task spec |
 | `mean_rel_h1`, `mean_rel_max` | the secondary metrics, mean over the samples |
 | `median_wall_time_s` | median over ALL timed calls (`timed_samples` samples x `repeats`) |
+| `mean_wall_time_s` | arithmetic mean over the same timed calls; added 2026-12-05 (ADR-003 E1d decision A, follow-up: mean times beside the medians), no default; no decision rule reads it and the decision record does not carry it |
 | `wall_time_ci_s` | cluster bootstrap of that median: samples are resampled with replacement, each drawn sample contributes all its timed calls |
 | `cg_iterations_mean` | mean total CG iterations per sample |
 | `domain` | `lattice.domain` (`triangle_dirichlet`, `torus_periodic`); added 2026-10-21 (Equalita R4-F1), no default |
@@ -932,6 +933,14 @@ the decision by `decision_record_sha256`) holds:
     cells per map outside the registered domain against 0-9 inside and removes
     none. Both regions are unbounded: the count measures the window of the
     map, and the domain would have to be decided with the reading.
+    Amendment 2026-12-05 (ADR-003 E1d decided: A; oracle v4, nothing measured
+    anew, no rule changed): every baseline point now carries
+    `mean_wall_time_s` beside its median (section 2), the oracle stores it per
+    point and gives per case the range of mean over median, so the next run
+    measures the factor reading (2) had to assume. A v4 measurement without a
+    finite positive mean in every point fails its checks; reports of v1 to v3
+    are re-read without that check. B3 is re-assessed on such a run, by the
+    owner, not by the oracle.
 
 **Limits.** The report shows whether a verdict depends on the reading between
 measured points; it does not say which reading is right. The registered rule
