@@ -22,6 +22,91 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d-Pilot, Orakel v3: Abstand zur Anhebung, Mischungslinie, Huellkurve mit eigenem Bereich
+  (2026-12-05, Linux-Container, Python 3.12.3, torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; PR #118).** Fast alle
+  offenen Punkte dieser Roadmap sind Owner-Entscheide; dieser Schritt schaerft die Grundlage fuer den naechsten
+  (E1d = A / B1 / B2 / B3 / C), ohne ihn vorwegzunehmen. Nichts neu gemessen, keine Regel geaendert: die vier
+  Messdateien vom 2026-12-04 (26 Kurven) sind mit dem erweiterten Orakel neu gelesen, gebunden an 69f392a, alle
+  `exit 0`, Fronten und Kartenzahlen unveraendert (`results/2026-12-05_e1d-pilot-v3_*.json`).
+  (1) **Abstand zur Anhebung im Orakel statt im Einmal-Skript** (`lift_margin`), gleiche Zahlen: Anhebung erst bei
+  um Faktor 2.57-6.62 billigerem `k = 2`; dazu das Kostenverhaeltnis der Maschine (1.9-10.6). (2) **Mischungslinie**
+  (Websuche: Erreichbarkeit der ROC-Konvexhuelle durch zufaellige Kombination, Scott/Niranjan/Prager 1998, Provost/
+  Fawcett 2001; auf Zeit-Fehler-Kurven uebertragen): eine Mischung zweier gemessener Konfigurationen erreicht im
+  Mittel die Gerade zwischen ihren Punkten, die registrierte log-log-Sehne liegt darunter. 37-47 % des gemessenen
+  Bands liegen auch unter der Mischungslinie der zwei Nachbarpunkte, 53-63 % darueber. (3) **B3 gegen die
+  Mischungslinie:** 55-62 % (Dreieck) bzw. 59-78 % (Torus) des Bands, das die Blockhuellkurve zwischen den Bloecken
+  wendet, liegen ueber der Mischungslinie, wenn mittlere Zeit = gespeicherter Median; dort wuerde B3 `advantage`
+  lesen, obwohl eine Mischung der zwei Nachbarpunkte im Mittel genauer und gleich schnell waere. Laege jede
+  mittlere Zeit 5 / 10 / 25 % ueber dem Median, waeren es auf dem Dreieck 49-56 / 43-51 / 30-41 %: "mehr als die
+  Haelfte" haelt dort nur ohne Schiefe der Zeiten. (4) **Huellkurve mit eigenem Bereich gemessen statt geschaetzt:** 96-873 weitere Zellen je
+  Karte gegen 0-9 im registrierten Bereich; die Zahl misst das Kartenfenster. Grenzen: die Gerade gilt fuer
+  Mittelwerte, registriert ist ein Median, unter dem eine Mischung gar kein sinnvoller Vergleich ist; Mischungen
+  gehoeren nicht zur registrierten Familie; Pilotdaten. **Unabhaengige Gegenpruefung** (eigene Nachimplementierung
+  aus den gespeicherten Punkten, alle gespeicherten Zahlen und Bereiche reproduziert) fand an der ersten Fassung
+  (7b399bb): eine falsche Aussage ("weder ein Messpunkt noch eine Mischung" gilt nur fuer Nachbarpunkte; in 3 von
+  26 Kurven liegt eine Mischung entfernterer Punkte unter der registrierten Front), eine falsch gerundete
+  Tabellenzelle, die fehlende Empfindlichkeit von (3) gegen die Zeitstatistik, drei ueberlebende Mutanten im Test
+  des Abstands (keine Positivkontrolle fuer "teurer" und fuer die `k = 2`-Front) und einen Rundungsfehler am
+  Leiterende. Alles behoben und offen vermerkt (ADR-Nachtrag, Gate-Log Abschnitt E).
+  13 neue Tests (geschlossene Formen, eigene Quadratur), 25 neue Mutanten und drei neu gezielte (Katalog 401).
+  Evidenz: ADR-003 Nachtrag 2026-12-05, `spec/PHASE1_PROTOCOL_v1.md` 5b,
+  `results/2026-12-05_e1d-pilot-v3_local-gate.log`.
+- [x] **ADR-003 E1d-Pilot: Selbstpruefung, zwei unabhaengige Gegenpruefungen, Falsifikationsversuche (2026-12-04,
+  gleiche Umgebung wie der Eintrag darunter; PR #118).** Der erste Stand (Eintrag darunter) hielt einer
+  getrennten, nicht am eigenen Ergebnis verankerten Pruefung nicht in allen Punkten stand. Behoben:
+  (1) **falscher Satz in ADR-003** ("ein `H0` in diesem Band stuetzt sich auf die Sehne zwischen den Gittern"):
+  nur 0-9 der 14-38 nicht robusten Zellen je Gitter liegen dort, die uebrigen auf Sehnen innerhalb eines Blocks;
+  das Orakel zaehlt jetzt getrennt, der ADR-Nachtrag traegt den Korrekturvermerk. (2) **Refactor nicht rein:** der
+  Stolperdraht von `refinement_sensitivity` lief nach dem Auszug erst hinter den weiteren Lesarten; er laeuft
+  wieder davor (`check`-Rueckruf), Test und Mutant halten die Reihenfolge. (3) **Zellzahlen sind
+  rasterabhaengig** (Rasterschritt 1.259 gegen ein Band von 1.05-1.08 auf dem Torus); neu ist die rasterfreie
+  Flaeche zwischen registrierter Front und Lesart in Quadratdekaden. (4) **"B1/B2 aendern keine Zelle" war als
+  eigener Befund berichtet**, ist aber die Folge von "keine Anhebung"; die Messung ist zwischen A, B1 und B2
+  neutral. (5) Orakel haerter: r2-Quervergleich fail-closed und mit Datensatz-Digest, unbekanntes Gebiet und
+  `N <= 0` abgelehnt, leerer Lauf nicht `passed`, `--reread` (liest gespeicherte Punkte neu, misst nichts),
+  `--dataset-seed`. **Falsifikationsversuche gegen "keine Anhebung"**, alle an 7f6473a gebunden, `exit 0`:
+  Stoerungsstudie (jede Zeit mal log-uniformem Faktor in `[1/f, f]`, 2000 Ziehungen je `f`): keine Anhebung bis
+  `f = 1.5` bzw. `2`, erste bei `f = 2` bzw. `4`; Wiederholung mit Seed 1 und zwei weitere Datensatz-Seeds
+  (je `N` = 16, 32, 64, beide Gebiete): keine Anhebung, Wachen 0 / 0, gleiches Frontmuster; Fehler der
+  Wiederholung bitgleich, Zeitmediane um Faktor 0.81-1.10 verschoben; Zellzahlen schwanken dabei (14 -> 23 auf
+  Torus 16), die gemessene Bandflaeche um hoechstens 4 %. Die Aussage hielt. Abstand zum gemessenen
+  Zeitrauschen (ein Median zwischen zwei Laeufen bis Faktor 1.24, zwei Punkte eines Gitters gegeneinander bis
+  1.34, Bootstrap-Intervall eines Medians -29 % bis +36 %): gerechnet auf den gespeicherten Punkten braucht eine
+  Anhebung ein um Faktor 2.6-6.6 guenstigeres `k = 2` (je Punkt gegenlaeufig 1.60-2.57); keine Ecke des Wuerfels
+  `[1/1.5, 1.5]^14` hebt an. Das gilt fuer das Kostenverhaeltnis dieser Maschine. **Zweite Gegenpruefung** (nur
+  Doku gegen Messdateien, eigene Nachimplementierung, alle Kartenzahlen reproduziert): eine falsch gelesene
+  Rauschangabe ("+-19 %" war die Halbbreite eines schiefen Intervalls) und mehrere zu starke Schlusssaetze
+  (Abstand zum Rauschen, "erst bei Faktor 2", B3-Zellzahl als untere Schranke) berichtigt; Gate-Log Abschnitt E.
+  27 neue
+  Tests (`test_e1d_pilot_oracle.py`: Flaechen und Sehnentyp gegen geschlossene Formen, Stoerungsstudie,
+  Wiederlesen der committeten Messung), 17 neue Mutanten und ein neu gezielter (Katalog 376); alle 18 einzeln
+  `KILLED`. Ein CI-Fehlschlag unterwegs (Job "stacked tests" mit numpy 2.5.5 neben 2.5.3: Bitvergleich von
+  Gleitkommazahlen im Wiederlese-Test) ist in 5a12b2a behoben, diskrete Felder bleiben exakt.
+  _Evidenz:_ `results/2026-12-04_e1d-refinement-sensitivity-pilot_reread.json`,
+  `results/2026-12-04_e1d-pilot_seed1-rep2.json`, `results/2026-12-04_e1d-pilot_seed2.json`,
+  `results/2026-12-04_e1d-pilot_seed3.json` (je mit `.log`), `results/2026-12-04_e1d-pilot_local-gate.log`,
+  `results/2026-12-04_full-probe-e1d-pilot.log` (volle Probe an 5a12b2a: 376/376 `KILLED`, Baseline gruen, exit 0;
+  lokale Gates an 7241b48: 1545 Tests gelaufen von 1547 entdeckten, OK, Branch-Coverage ueber der Schwelle,
+  Engine-Gate, Provenance, Lint gruen).
+  _Offen:_ `N = 128` nur einmal
+  gemessen; 50 statt 500 Proben; Primaerquellen (Fonseca/Fleming 1996, McGreivy/Hakim 2024) aus dem Container
+  nicht abrufbar und nur sekundaer belegt; der CI-Job "stacked tests" installiert numpy ungepinnt (Beobachtung,
+  nicht geaendert).
+- [x] **ADR-003 E1d: Pilot auf den registrierten Gittern und drei weiteren (2026-12-04, Linux-Container, 4 Kerne, Python 3.12.3,
+  torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; PR #118).** Neues Orakel
+  `scripts/oracles/e1d_refinement_sensitivity_pilot.py` misst je Gebiet und `N` in 16, 32, 64, 128 die registrierte
+  Baseline-Kurve auf 50 Pilot-Proben und liest sie gegen 2346 hypothetische GINO-Ergebnisse mit demselben Lese-Kern
+  wie `refinement_sensitivity` (Refactor `_sensitivity_readings`, reiner Auszug; ein neuer Test bindet Kern und
+  Bericht, ein neuer Mutant prueft das). Registriert sind fuenf der acht (Gebiet, `N`)-Paare (Dreieck 16-128,
+  Torus 32). Ergebnis an 144823f, Quelle gebunden, `exit 0`, 72.7 min: keine Anhebung
+  ueber einem Block auf keinem Gitter; B1/B2 aendern 0 von 8 x 2346 Zellen; `interpolation_robust` falsch in
+  14-38 Zellen je Gitter (0.6-1.6 % aller, 1.1-2.1 % der auswertbaren), stets ein registriertes `H0`, das eine Kontext-Lesart in `advantage` wendet;
+  Fehler bei `N = 32` bitgleich mit Pilot r2. Tabelle und Grenzen in ADR-003 E1d (Nachtrag 2026-12-04) und
+  `spec/PHASE1_PROTOCOL_v1.md` §5b. Korrekturen und Einordnung dieses Stands stehen im Eintrag darueber; die an
+  144823f begonnene volle Probe (359 Mutanten) wurde bei 215, alle `KILLED`, abgebrochen und zaehlt nicht.
+  _Evidenz:_ `results/2026-12-04_e1d-refinement-sensitivity-pilot.json`,
+  `results/2026-12-04_e1d-refinement-sensitivity-pilot.log`. Ein erster Lauf wurde bei Torus `N = 128` vom Zeitlimit der
+  Sitzung abgebrochen und hat kein JSON geschrieben; er zaehlt nicht.
 - [x] **ADR-003 E1d, Nachbesserung nach unabhaengiger Gegenpruefung (2026-12-03, gleiche Umgebung wie der
   Eintrag darunter; PR #117).** Eine getrennte, nicht am eigenen Ergebnis verankerte Pruefung des Diffs
   6cca400..8daa84d fand einen echten Fehler der ersten Fassung: die geschuetzten Lesarten (B1/B2) werteten
@@ -835,6 +920,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Punkte, Textbaustein Abschnitt 4 + Abweichungsvermerk Abschnitt 8; Vorregistrierung weiter DRAFT), vor #91.
   Nachtrag 2026-12-03: E1d (Sehnen-Effekt, beide Richtungen) ist als Diagnose messbar
   (`refinement_sensitivity`, oben unter Erledigt); die Entscheidung A / B1 / B2 / C ist Owner-Sache und offen.
+  Nachtrag 2026-12-04: auf allen acht Pilot-Gittern gemessen (oben unter Erledigt): keine Anhebung, B1/B2 aendern
+  keine Zelle (Folge von "keine Anhebung", kein eigener Befund), die Kontext-Lesarten wenden 0.6-1.6 % der
+  Zellen von `H0` zu `advantage` (rasterabhaengig; rasterfrei als Flaeche in ADR-003). Die Entscheidung
+  A / B1 / B2 / B3 / C bleibt Owner-Sache und offen, ebenso das 1-ulp-Klemmen (ADR-003 E1d).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik

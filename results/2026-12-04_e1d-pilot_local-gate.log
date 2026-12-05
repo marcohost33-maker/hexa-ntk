@@ -1,0 +1,220 @@
+ADR-003 E1d pilot (PR #118) -- self-review, independent review, falsification runs; local gate, 2026-12-04
+environment: Linux container (4 cores, 4 threads pinned), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI
+  wheel on the CPU), ruff 0.17.6, coverage 7.17.4
+commits: 4dd5976 144823f 274e5a9 (first state) | cb3f347 (self-review) | 7f6473a (independent review)
+  | 5a12b2a (CI fix) | this commit (docs, results)
+
+A. What the first state (274e5a9) got wrong, and what was done
+ A1 P1 (independent reviewer; my error): ADR-003 said an H0 in the non-robust band "rests on the chord between
+    the lattices". Only 0-9 of the 14-38 non-robust cells per lattice sit on that chord (5, 8, 9, 9, 0, 2, 3, 4);
+    the others sit on a chord inside one block, where only attained_points disagrees. -> the oracle counts both
+    kinds (not_robust_on_chord_between_blocks / not_robust_inside_one_block); the ADR addendum carries the
+    correction in the open.
+ A2 P2 (reviewer): the split into _sensitivity_readings was called "pure", but the tripwire of
+    refinement_sensitivity then ran after the further readings. -> check callback, runs right after the union
+    front again; test and mutant pin the order.
+ A3 P2 (reviewer, confirmed by the repeat run): cell counts of the map depend on the grid alignment (grid step
+    1.259 against a band 1.05-1.08 thick on the torus; "0 cells" on torus 16 is a near miss: band
+    0.007968..0.008564, nearest grid row 0.007943). -> grid-free measure: log-log area between the registered
+    front and a reading, in square decades (closed form for the measured points, trapezoid for the envelope).
+ A4 P2 (self-review): "B1/B2 change no cell" was reported beside "no lift" as if independent. It is its
+    corollary. The measurement is neutral between A, B1 and B2. -> ADR, spec, ROADMAP say so.
+ A5 P2 (self-review): no statement on timing noise although the times decide the lift. -> seeded perturbation
+    study in the oracle, a repeat run, two more dataset seeds (section B).
+ A6 P3: "every registered lattice" overstated: five of the eight (domain, N) pairs are registered (triangle 16,
+    32, 64, 128; torus 32). -> wording, registered_test_set per case.
+ A7 P3: r2 cross-check passed silently where it did not apply or the reference was missing. -> applicable /
+    reason; a missing reference fails; dataset digest compared as well.
+ A8 P3: unknown domain, N <= 0 and an empty run were not refused. -> refused / not passed.
+ A9 P3: "72.6 min" -> 72.7 (72m39.5s); "1.36 / 1.06" are maxima over 1999 interior abscissae, said so; the
+    exact supremum e0/e1 of the measured points is reported beside it.
+ A10 not done: the test of the reading core pins the wrapper at one outcome only (reviewer finding 10). Covered
+    instead by the oracle tests (hand-derived cells, re-reading of 2 x 2346 stored cells of the committed run).
+ A11 not done: primary sources. Fonseca/Fleming 1996 (PPSN IV, LNCS 1141, pp. 584-593) and McGreivy/Hakim 2024
+    (Nat. Mach. Intell. 6, 1256-1269) are located but not readable from this container (hosts not allowed; the
+    approval prompt for two hosts could not be shown by the client). Both stay marked as secondary.
+
+B. Falsification runs against "no lift" (all source bound at 7f6473a, exit 0, passed=True)
+ B1 re-read of the committed measurement (sha256 29a1247174e6eec7...) with the v2 oracle: fronts, lifts and map
+    counts of the first run come back; results/2026-12-04_e1d-refinement-sensitivity-pilot_reread.json
+ B2 timing-noise study (every median time x independent log-uniform factor in [1/f, f], seed 20261204, 2000
+    draws per f in 1.1, 1.25, 1.5, 2, 4; lift recomputed exactly):
+      lattice        no lift up to f   first lift at f   draws lifted at f=2 / f=4   front pattern kept at f=1.1 / 1.25
+      triangle 16         1.5               2                 17 / 397                    2000 / 1952
+      triangle 32         1.5               2                 20 / 325                    2000 / 1931
+      triangle 64         2                 4                  0 / 186                    2000 / 1907
+      triangle 128        2                 4                  0 /  86                    2000 / 1676
+      torus 16            2                 4                  0 /  84                    2000 / 1897
+      torus 32            2                 4                  0 / 144                    2000 / 1804
+      torus 64            2                 4                  0 /  54                    2000 / 1666
+      torus 128           2                 4                  0 / 106                    1812 / 1262
+ B3 repeat with dataset seed 1, N = 16, 32, 64, both domains (results/2026-12-04_e1d-pilot_seed1-rep2.json,
+    about 11 min): errors bitwise equal to the first run; median times 0.807-1.099 of the first run; no
+    lift; guards 0 removed / 0 added; same front patterns. Non-robust cells 21->25, 28->35, 38->48, 14->23,
+    25->26, 28->26; measured band area 0.238->0.243, 0.322->0.316, 0.368->0.374, 0.179->0.174, 0.235->0.243,
+    0.253->0.256 (at most 4 %); envelope area at most 11 % (0.0121->0.0108, torus 32).
+ B4 dataset seeds 2 and 3, same lattices (results/2026-12-04_e1d-pilot_seed2.json, ..._seed3.json): no lift;
+    guards 0 / 0; same front patterns. e0/e1 on the chord between the blocks, seed 1 / 2 / 3:
+      triangle 16  1.467 / 1.464 / 1.336     torus 16  1.075 / 1.069 / 1.004
+      triangle 32  1.425 / 1.424 / 1.302     torus 32  1.064 / 1.077 / 1.039
+      triangle 64  1.415 / 1.414 / 1.294     torus 64  1.058 / 1.072 / 1.034
+    With seed 2 the noise threshold on torus 16 and 32 is f = 1.5 (first lift at 2: 1 and 2 of 2000 draws).
+ B5 verdict: "no lift" held in 26 measured curves and under synthetic timing noise up to f = 1.5. Margin to
+    the measured noise is small: largest measured move of one median between two runs is a factor 1.24
+    (1 / 0.807); bootstrap interval of one median up to +-19 %. N = 128 measured once. 50 samples, not 500.
+    Pilot ids, this machine, hypothetical GINO side: not a Phase 1 result.
+
+C. Gates
+ at 5a12b2a (code identical to this commit), GitHub Actions: tests (cpu), stacked tests (cpu), gate, stacked
+   gate, real GINO forward smoke -> all success; 1547 tests.
+   One failure on the way, 7f6473a, job "stacked tests (cpu)": that job installs numpy unpinned (2.5.5), the
+   re-reading test compared floats bit for bit against a report measured under 2.5.3. Fixed in 5a12b2a (floats
+   to 1e-9 relative, the place of an exact tie skipped, discrete fields exact). The unpinned numpy in that job
+   is an observation, not changed here.
+ at the working tree of this commit (docs, spec, results, SOURCES only):
+   ruff check src scripts            -> All checks passed!
+   python -m compileall -q src       -> exit 0
+   python scripts/verify_sources.py  -> [VERIFY-SOURCES] 67 Toolkit-Eintraege + 21 Spec-Eintraege + 25 Script-Eintraege | Dateiliste: git (113 Dateien) | PASS
+   unittest test_hex_timestep_contract test_e1d_pilot_oracle -> Ran 67 tests in 20.208s, OK
+ mutants: the 17 new ones (1 tripwire order, 16 oracle) and the retargeted tripwire mutant were each KILLED by
+   their named test in single runs (cb3f347 / 7f6473a). One first attempt SURVIVED (it moved the tripwire by one
+   line only) and was replaced by a mutant that moves it behind the guarded readings.
+ pending at the time of this log: the full probe with 376 mutants (running at 5a12b2a) and a local full suite
+   after it; both follow in results/2026-12-04_full-probe-e1d-pilot.log. A full probe at 144823f was aborted at
+   215/359 (all KILLED) and does not count.
+
+D. Open, owner's decisions (nothing here decides them)
+ E1d: A / B1 / B2 / B3 / C (this measurement is neutral between A, B1, B2; B3 would turn outcomes on every
+   lattice, envelope area 0.0005-0.075 square decades); the 1-ulp clamp; E1b / E1c / E2; freeing the
+   preregistration (still DRAFT).
+
+E. Second independent review (docs against the measurement files only), after 1dd1a3d
+ The reviewer rebuilt front, registered rule, guards, both context readings, chord lift and areas without the
+ toolkit and reproduced every stored map count on all 26 maps and all 40 perturbation counts of the re-read.
+ All 48 table cells, every count, range and "x -> y" pair of ADR-003, spec 5b, ROADMAP and section B above
+ came back. Findings and what was done:
+ E1 P1 (my error): "bootstrap interval of one median up to +-19 %" (B5, ADR). 18.7 % is the largest half-width
+    of a skewed interval; the ends reach 0.709 .. 1.359 of the median (-29 % .. +36 %), beyond the "largest
+    measured move 1.24" of the next sentence. Run (a) stores no interval. -> corrected in ADR, spec, ROADMAP;
+    B5 above stays as written and is corrected here.
+ E2 P2: "margin to the measured noise is small (1.24 against 1.5)" compared a measured move with a ladder step
+    (1.1, 1.25, 1.5, 2, 4), not with a threshold. -> deterministic margins computed on the stored points with
+    the toolkit's chord_lift (script and output below): a lift needs the whole k = 2 block cheaper against
+    k = 1 by 2.57-6.62 over the 26 curves (per point, spread both ways: 1.60-2.57); a dearer k = 2 gives none up
+    to 40; no corner of [1/1.5, 1.5]^14 lifts on any curve. Largest move of two points of one lattice against
+    each other between runs (a) and (c): 1.34.
+ E3 P2: "would appear only at timing errors of a factor 2" overstated: 0 of 2000 random draws is weaker than
+    "no corner" (corners at f = 2 do lift on some curves), and the study perturbs around this machine's cost
+    ratio k = 2 / k = 1 and leaves the errors alone. -> ADR says what the study shows and what it does not.
+ E4 P2: the reason given for "no lift" ("k = 2 points in the k = 1 range are far dominated") is wrong at N = 16,
+    where k = 2 points inside the k = 1 time range are on the front. -> reworded: dominated, or on the front
+    and below the k = 1 chord.
+ E5 P2: "between blocks" counts any reading on that chord, not what block_envelope (B3) turns (4, 6, 8, 9, 0,
+    2, 3, 4; the gap is 1, 2, 1 cells where only attained_points disagrees). -> own table column.
+ E6 P2: "the B3 cell count is a lower bound" hid the larger effect: a B3 with the envelope's own evaluability
+    domain would turn far more cells (reviewer's own re-implementation: 96-870 further cells per lattice; NOT
+    reproduced by me, not in the oracle, quoted in the ADR as an estimate of the reviewer). -> ADR says the
+    domain choice outweighs the band and is not measured here.
+ E7 P3: ranges that mixed groups or runs ("53-411", "1262-1952", "14-38", "1.054-1.075", "about six times")
+    -> each now names its run or group. Headline "registered lattices" -> "eight lattices, five registered".
+    "0 added" by the guards holds by construction; only "0 removed" carries information; the corollary is
+    exact up to _LIFT_ROUNDING_FLOOR = 1e-12. Areas are no probability and move with the dataset seed.
+    McGreivy/Hakim: "articles claiming to outperform a standard method" (abstract), not "comparing".
+    Markdown: blank line before "Quellen", "(+)" instead of "*" in the table.
+ E8 note: what else ran on the machine during runs (c) and (d) is not recorded by the oracle. No test suite and
+    no probe ran then (the CI fix 5a12b2a was committed from a separate work tree without a local run); light
+    work (git, editing) did overlap.
+ not done: the pilot r2 ran in another environment (Python 3.13.18); its times are not used as a noise measure.
+
+ script (reads results/*.json, measures nothing; run from the repo root with --corners):
+   | """Deterministic margins of "no lift" on the stored pilot points (reads results/*.json, measures nothing)."""
+   | import itertools, json, math, sys, time
+   | sys.path.insert(0, "src/toolkit")
+   | import phase1_protocol_hex_v3 as pp
+   | 
+   | R = "results/2026-12-04_e1d-"
+   | RUNS = {"a": R + "refinement-sensitivity-pilot_reread.json", "c": R + "pilot_seed1-rep2.json",
+   |         "d2": R + "pilot_seed2.json", "d3": R + "pilot_seed3.json"}
+   | 
+   | 
+   | def lifted(times, errors, owner):
+   |     return any(pp.chord_lift([t for t, o in zip(times, owner) if o == k], [e for e, o in zip(errors, owner) if o == k],
+   |                              times, errors, reference=f"k={k}").lifted for k in pp._REGISTERED_REFINEMENTS)
+   | 
+   | 
+   | def first_scale(times, errors, owner, block, direction):
+   |     """Smallest s on a 0.5 % ladder with a lift when every time of `block` is multiplied by s**direction."""
+   |     s = 1.0
+   |     while s < 40.0:
+   |         s *= 1.005
+   |         if lifted([t * s ** direction if o == block else t for t, o in zip(times, owner)], errors, owner):
+   |             return s
+   |     return None
+   | 
+   | 
+   | corners = "--corners" in sys.argv
+   | for run, path in RUNS.items():
+   |     for case in json.load(open(path))["cases"]:
+   |         n, pts = case["n"], case["points"]
+   |         times = [p["median_wall_time_s"] for p in pts]
+   |         errors = [p["mean_rel_l2"] for p in pts]
+   |         owner = [p["n_solve"] // n for p in pts]
+   |         cheaper = first_scale(times, errors, owner, 2, -1)
+   |         dearer = first_scale(times, errors, owner, 2, +1)
+   |         row = f"{run:2s} {case['domain'][:8]:8s} N={n:3d} k=2 cheaper by {cheaper:.2f} (per point {math.sqrt(cheaper):.2f})" \
+   |               f" | k=2 dearer: {'none up to 40' if dearer is None else f'{dearer:.2f}'}"
+   |         if corners:
+   |             t0 = time.time(); hit = 0
+   |             for f in (1.5,):
+   |                 for signs in itertools.product((1 / f, f), repeat=len(times)):
+   |                     hit += lifted([t * s for t, s in zip(times, signs)], errors, owner)
+   |             row += f" | corners of [1/1.5, 1.5]^14 with a lift: {hit} of {2 ** len(times)} ({time.time() - t0:.0f} s)"
+   |         print(row, flush=True)
+   | 
+   | lo = hi = 1.0
+   | half = 0.0
+   | for run in ("c", "d2", "d3"):
+   |     for case in json.load(open(RUNS[run]))["cases"]:
+   |         for p in case["points"]:
+   |             a, b = p["wall_time_ci_s"]; m = p["median_wall_time_s"]
+   |             lo, hi, half = min(lo, a / m), max(hi, b / m), max(half, (b - a) / 2 / m)
+   | print(f"bootstrap interval of one median, runs c/d: ends {lo:.3f} .. {hi:.3f} of the median, half-width up to {half:.3f}")
+   | a = {(c["domain"], c["n"]): c for c in json.load(open(RUNS["a"]))["cases"]}
+   | c_ = {(c["domain"], c["n"]): c for c in json.load(open(RUNS["c"]))["cases"]}
+   | rel = []
+   | for key, case in c_.items():
+   |     r = [p["median_wall_time_s"] / q["median_wall_time_s"] for p, q in zip(case["points"], a[key]["points"])]
+   |     rel.append((max(r) / min(r), key))
+   | print("largest relative shift of two points inside one lattice, run c against a:", max(rel))
+   | for dom in ("triangle_dirichlet", "torus_periodic"):
+   |     r2 = json.load(open(f"results/2026-11-05_t1-baseline-refinement-pilot_r2_{dom}.json"))
+   |     print(dom, "r2 keys", [k for k in r2][:12])
+ output:
+   a  triangle N= 16 k=2 cheaper by 3.41 (per point 1.85) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   a  triangle N= 32 k=2 cheaper by 3.00 (per point 1.73) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   a  triangle N= 64 k=2 cheaper by 4.60 (per point 2.14) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   a  triangle N=128 k=2 cheaper by 5.51 (per point 2.35) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (14 s)
+   a  torus_pe N= 16 k=2 cheaper by 4.02 (per point 2.01) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   a  torus_pe N= 32 k=2 cheaper by 4.25 (per point 2.06) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   a  torus_pe N= 64 k=2 cheaper by 6.62 (per point 2.57) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   a  torus_pe N=128 k=2 cheaper by 5.32 (per point 2.31) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   c  triangle N= 16 k=2 cheaper by 3.26 (per point 1.81) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   c  triangle N= 32 k=2 cheaper by 2.57 (per point 1.60) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   c  triangle N= 64 k=2 cheaper by 4.31 (per point 2.08) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   c  torus_pe N= 16 k=2 cheaper by 3.53 (per point 1.88) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   c  torus_pe N= 32 k=2 cheaper by 3.86 (per point 1.97) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   c  torus_pe N= 64 k=2 cheaper by 6.11 (per point 2.47) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   d2 triangle N= 16 k=2 cheaper by 3.64 (per point 1.91) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   d2 triangle N= 32 k=2 cheaper by 3.00 (per point 1.73) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d2 triangle N= 64 k=2 cheaper by 4.31 (per point 2.08) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   d2 torus_pe N= 16 k=2 cheaper by 3.66 (per point 1.91) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   d2 torus_pe N= 32 k=2 cheaper by 3.39 (per point 1.84) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   d2 torus_pe N= 64 k=2 cheaper by 5.67 (per point 2.38) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (12 s)
+   d3 triangle N= 16 k=2 cheaper by 3.34 (per point 1.83) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (10 s)
+   d3 triangle N= 32 k=2 cheaper by 3.28 (per point 1.81) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d3 triangle N= 64 k=2 cheaper by 4.31 (per point 2.08) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (13 s)
+   d3 torus_pe N= 16 k=2 cheaper by 3.94 (per point 1.99) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d3 torus_pe N= 32 k=2 cheaper by 3.90 (per point 1.98) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   d3 torus_pe N= 64 k=2 cheaper by 6.30 (per point 2.51) | k=2 dearer: none up to 40 | corners of [1/1.5, 1.5]^14 with a lift: 0 of 16384 (11 s)
+   bootstrap interval of one median, runs c/d: ends 0.709 .. 1.359 of the median, half-width up to 0.187
+   largest relative shift of two points inside one lattice, run c against a: (1.3360040566332545, ('torus_periodic', 32))
