@@ -43,10 +43,16 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    mean error and mean time, the straight line between their points (the convex-hull argument of
    ROC analysis, Provost and Fawcett 2001); the registered log-log chord is a power law, convex,
    and lies below that line. Per front: the log-log area between the registered front and the
-   mixture chords, the part of the attained band (item 2) that not even a mixture reaches.
+   mixture chords of neighbouring front points, the part of the attained band (item 2) that not
+   even a mixture of the two neighbours reaches.
    On every chord between two blocks also the part of the block-envelope band (item 2) that lies
    above the mixture line: outcomes a block envelope would turn into a claim although a mixture
-   of the two neighbouring front points has the smaller mean error at the same mean time.
+   of the two neighbouring front points has the smaller mean error at the same mean time, and
+   that part again if every mean time were 5, 10 or 25 % above the stored median (the line then
+   moves right; the stored times are medians, mean times are not stored).
+   Only neighbouring front points are mixed: where the front is not convex in linear coordinates
+   a mixture of two points further apart reaches below the neighbours' line (and can reach below
+   the registered front); that is not computed here.
    Context only: the registered time statistic is a median over timed samples, the registered
    family holds single configurations, and inside one block the log-log chord is the natural
    model of a convergence order;
@@ -141,6 +147,9 @@ PERTURBATION_SEED = 20261204
 # Deterministic distance from a lift: every time of one block scaled by MARGIN_STEP ** m, m = 1, 2, ...
 MARGIN_STEP = 1.005
 MARGIN_LIMIT = 40.0
+# The mixture line holds for mean times; the stored times are medians. Mean over median, assumed
+# equal for both points of a chord (a skewed timing distribution has its mean above its median).
+MIXTURE_MEAN_OVER_MEDIAN = (1.05, 1.1, 1.25)
 # The committed pilot r2 (2026-11-05, refinements 1, 2, 4; same ids, seed and task): its "linear" run holds
 # the k = 1 ("none") and k = 2 ("linear") blocks of N = 32. Errors are deterministic, times are not.
 R2_REFERENCE = "results/2026-11-05_t1-baseline-refinement-pilot_r2_{domain}.json"
@@ -194,6 +203,15 @@ def _front(points: list, n: int) -> dict:
         mix_x, mix_log = _mixture_over_registered(t0, e0, t1, e1)          # the same abscissae as above
         # where the envelope lies above the mixture line a mixture of the two front points beats the outcome
         above = numpy.maximum(numpy.asarray(log_ratio) - mix_log, 0.0)
+        registered_log = math.log(e0) + (numpy.log(mix_x) - math.log(t0)) * math.log(e1 / e0) / math.log(t1 / t0)
+        shifted = {}
+        for f in MIXTURE_MEAN_OVER_MEDIAN:
+            # both configurations cost f times their median on average: the line moves right by f. Left of
+            # f * t0 no mixture of these two points has that mean time: not counted (the part can only shrink).
+            at = mix_x / f
+            line = numpy.log(e0 + (e1 - e0) * (numpy.maximum(at, t0) - t0) / (t1 - t0))
+            part = numpy.where(at >= t0, numpy.maximum(numpy.asarray(log_ratio) + registered_log - line, 0.0), 0.0)
+            shifted[str(f)] = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
@@ -210,7 +228,8 @@ def _front(points: list, n: int) -> dict:
                        "mixture_band_area_decades2": (
                            math.log(t1 / t0) / CHORD_ABSCISSAE * float(mix_log.sum()) / _LN10 ** 2),
                        "block_envelope_above_mixture_area_decades2": (
-                           math.log(t1 / t0) / CHORD_ABSCISSAE * float(above.sum()) / _LN10 ** 2)})
+                           math.log(t1 / t0) / CHORD_ABSCISSAE * float(above.sum()) / _LN10 ** 2),
+                       "block_envelope_above_mixture_if_mean_over_median": shifted})
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
     # Measured points against the registered front: on every chord the turned outcomes are the log-log
@@ -305,8 +324,9 @@ def _lift_margin(points: list, n: int, *, step: float = MARGIN_STEP, limit: floa
     """How far the measured times are from a chord lift when one whole block gets cheaper or dearer.
 
     Every time of the ``k = 2`` block is divided (cheaper) or multiplied (dearer) by ``step ** m``,
-    ``m = 1, 2, ...`` up to ``limit``, and the exact chord lift over either block is recomputed; the
-    first factor with a lift is reported, ``None`` if there is none. A lift can end again at a larger
+    ``m = 0, 1, 2, ...`` up to ``limit``, and the exact chord lift over either block is recomputed; the
+    first factor with a lift is reported, ``None`` if there is none. ``m = 0`` is the curve as measured:
+    a curve that is lifted already reports the factor 1 both ways. A lift can end again at a larger
     factor (the added point drops below the chord): the first factor is where it starts.
     ``per_point_equivalent`` is the square root: the same relative shift when every ``k = 2`` time
     moves one way and every ``k = 1`` time the other. Errors are deterministic and stay.
@@ -320,7 +340,8 @@ def _lift_margin(points: list, n: int, *, step: float = MARGIN_STEP, limit: floa
                                  ts, errors, reference=f"k={k}").lifted for k in pp._REGISTERED_REFINEMENTS)
 
     def first(direction: int) -> float | None:
-        for m in range(1, int(math.log(limit) / math.log(step)) + 1):
+        # the 1e-9 keeps the last rung when the limit is an exact power of the step
+        for m in range(math.floor(math.log(limit) / math.log(step) + 1e-9) + 1):
             factor = step ** m
             if lifted([t * factor ** direction if o == 2 else t for t, o in zip(times, owner)]):
                 return factor
@@ -558,6 +579,7 @@ def build_report(args: argparse.Namespace) -> dict:
         "time_perturbation": {"factors": list(PERTURBATION_FACTORS), "draws": PERTURBATION_DRAWS,
                               "seed": PERTURBATION_SEED},
         "lift_margin": {"step": MARGIN_STEP, "limit": MARGIN_LIMIT},
+        "mixture_mean_over_median": list(MIXTURE_MEAN_OVER_MEDIAN),
         "dataset_seed": dataset_seed,
         "cases": cases,
         "passed": bool(cases) and all(all(c["checks"].values()) for c in cases),
@@ -580,7 +602,9 @@ def main(args: argparse.Namespace) -> int:
         margin, front = case["lift_margin"], case["front"]
         attained = front["attained_band_area_decades2"]["total"]      # zero for a front of one point
         share = round(front["mixture_band_area_decades2"]["total"] / attained, 3) if attained else None
-        beaten = [round(c["block_envelope_above_mixture_area_decades2"] / c["block_envelope_band_area_decades2"], 3)
+        beaten = [[round(part / c["block_envelope_band_area_decades2"], 3)
+                   for part in (c["block_envelope_above_mixture_area_decades2"],
+                                *c["block_envelope_above_mixture_if_mean_over_median"].values())]
                   for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
@@ -588,7 +612,8 @@ def main(args: argparse.Namespace) -> int:
               f"x{noise['smallest_factor_with_lift']}; a lift needs k=2 cheaper by "
               f"x{margin['k2_cheaper_first_factor_with_lift']} (cost ratio k=2/k=1 "
               f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
-              f"band, of the envelope band between blocks {beaten} lies above the mixture line; envelope with its own "
+              f"band, of the envelope band between blocks {beaten} lies above the mixture line (mean over median 1, "
+              f"{MIXTURE_MEAN_OVER_MEDIAN}); envelope with its own "
               f"domain {m['block_envelope_own_domain']}; "
               f"map {m['counts']}; readings {m['per_reading']}; "
               f"checks {case['checks']}",

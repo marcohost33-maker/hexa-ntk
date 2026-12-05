@@ -65,6 +65,26 @@ def _f3_far():
     return _rows([(t, 0.4 / t) for t in _T1], k2)
 
 
+def _mirror_far():
+    """_f3_far with the blocks swapped: the far point belongs to k = 1 and lifts over the k = 2 front."""
+    k1 = [(2 * t, 0.4 / t) for t in _T1]
+    k1[3] = (7.84, 0.156)
+    return _rows(k1, [(t, 0.4 / t) for t in _T1])
+
+
+def _alternating():
+    """Both blocks on the curve 0.4 / t at interleaved times: all 14 points on the front, blocks alternate."""
+    return _rows([(t, 0.4 / t) for t in _T1], [(1.4 * t, 0.4 / (1.4 * t)) for t in _T1])
+
+
+def _mixture_area(t0, e0, t1, e1):
+    """Log-log area between the straight line and the power law through two points, by a quadrature of its own."""
+    x = np.linspace(math.log(t0), math.log(t1), 200001)
+    line = e0 + (e1 - e0) * (np.exp(x) - t0) / (t1 - t0)
+    gap = np.log(line) - (math.log(e0) + (x - x[0]) * math.log(e1 / e0) / math.log(t1 / t0))
+    return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(x)).sum()) / math.log(10.0) ** 2
+
+
 def _scaled(rows, time_factor, error_factor):
     return [{**p, "median_wall_time_s": p["median_wall_time_s"] * time_factor,
              "mean_rel_l2": p["mean_rel_l2"] * error_factor} for p in rows]
@@ -241,21 +261,49 @@ class TestFront(unittest.TestCase):
         self.assertAlmostEqual(mixture["total"], mixture["between_blocks"] + mixture["inside_one_block"], places=15)
         for kind in ("between_blocks", "inside_one_block", "total"):
             self.assertTrue(0.0 < mixture[kind] < attained[kind], kind)
-        # Four k = 1 chords are the same chord (time x 2, error / 2): four equal parts inside one block.
-        (same,) = {round(part, 12) for part in (
-            math.log(2.0) / oracle.CHORD_ABSCISSAE
-            * float(oracle._mixture_over_registered(t, 0.4 / t, 2 * t, 0.2 / t)[1].sum()) / math.log(10.0) ** 2
-            for t in (0.25, 0.5, 1.0, 2.0))}
-        tail = sum(math.log(t1 / t0) / oracle.CHORD_ABSCISSAE
-                   * float(oracle._mixture_over_registered(t0, e0, t1, e1)[1].sum()) / math.log(10.0) ** 2
-                   for (t0, e0), (t1, e1) in (((9.0, 0.05), (17.0, 0.02)), ((17.0, 0.02), (33.0, 0.015))))
-        self.assertAlmostEqual(mixture["inside_one_block"], 4 * same + tail, places=10)
+        # Four k = 1 chords are the same chord (time x 2, error / 2), then two k = 2 chords: six parts inside
+        # one block, each by a quadrature the oracle does not share.
+        inside = (4 * _mixture_area(1.0, 0.4, 2.0, 0.2) + _mixture_area(9.0, 0.05, 17.0, 0.02)
+                  + _mixture_area(17.0, 0.02, 33.0, 0.015))
+        self.assertAlmostEqual(mixture["inside_one_block"], inside, delta=1e-7)
+        self.assertAlmostEqual(mixture["between_blocks"], _mixture_area(4.0, 0.1, 9.0, 0.05), delta=1e-7)
         # Seconds or milliseconds, another error scale: ratios only, the areas stay.
         scaled = oracle._front(_scaled(_cross_block(), 1e-3, 0.1), 8)
         for kind in ("between_blocks", "inside_one_block"):
             self.assertAlmostEqual(scaled["mixture_band_area_decades2"][kind], mixture[kind], places=10)
         self.assertAlmostEqual(scaled["chords_between_blocks"][0]["block_envelope_above_mixture_area_decades2"],
                                chord["block_envelope_above_mixture_area_decades2"], places=10)
+
+    def test_a_front_that_changes_block_at_every_point(self):
+        front = oracle._front(_alternating(), 8)
+        self.assertEqual(front["front_blocks"], [1, 2] * 7)
+        chords = front["chords_between_blocks"]
+        self.assertEqual(len(chords), 13)
+        mixture = front["mixture_band_area_decades2"]
+        self.assertEqual(mixture["inside_one_block"], 0.0)
+        self.assertAlmostEqual(mixture["between_blocks"], sum(c["mixture_band_area_decades2"] for c in chords),
+                               places=14)
+        # time x 1.4 and x 2 / 1.4 in turn on the curve 0.4 / t: seven chords of the one kind, six of the other
+        self.assertAlmostEqual(mixture["between_blocks"], 7 * _mixture_area(1.0, 0.4, 1.4, 0.4 / 1.4)
+                               + 6 * _mixture_area(1.4, 0.4 / 1.4, 2.0, 0.2), delta=1e-7)
+
+    def test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians(self):
+        # Mean time = f x median for both points: the mixture line moves right by f. On _cross_block the
+        # envelope is the k = 1 floor 0.1 up to 7.71 s and the k = 2 chord (5 s, 0.7) -- (9 s, 0.05) behind it.
+        (chord,) = oracle._front(_cross_block(), 8)["chords_between_blocks"]
+        shifted = chord["block_envelope_above_mixture_if_mean_over_median"]
+        self.assertEqual(list(shifted), ["1.05", "1.1", "1.25"])
+        self.assertEqual(oracle.MIXTURE_MEAN_OVER_MEDIAN, (1.05, 1.1, 1.25))
+        x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
+        envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
+        previous = chord["block_envelope_above_mixture_area_decades2"]
+        for f in (1.05, 1.1, 1.25):
+            line = 0.1 - 0.01 * (np.maximum(x / f, 4.0) - 4.0)
+            gap = np.where(x / f >= 4.0, np.maximum(np.log(envelope / line), 0.0), 0.0)
+            area = float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+            self.assertAlmostEqual(shifted[str(f)], area, delta=2e-6)
+            self.assertTrue(0.0 < shifted[str(f)] < previous, f)
+            previous = shifted[str(f)]
 
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
@@ -432,8 +480,25 @@ class TestLiftMargin(unittest.TestCase):
                          (False, None, None, None))
         self.assertEqual(margin["cost_ratio_k2_over_k1_at_equal_steps"], [2.0, 2.0])
 
+    def test_a_dearer_block_can_lift_over_the_other_front(self):
+        # The mirror case: the far point belongs to k = 1. A k = 2 block dearer by s moves its point (4 s, 0.1)
+        # to 4 s, and the k = 1 point (7.84 s, 0.156) is free of it from s > 1.96 on: a lift over the k = 2 front.
+        margin = oracle._lift_margin(_mirror_far(), 8)
+        self.assertFalse(margin["lifted_as_measured"])
+        self.assertEqual(margin["k2_dearer_first_factor_with_lift"], 1.005 ** 135)
+        self.assertIsNone(margin["k2_cheaper_first_factor_with_lift"])
+        self.assertIsNone(margin["k2_cheaper_per_point_equivalent"])
+
     def test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit(self):
-        self.assertTrue(oracle._lift_margin(_f3(), 8)["lifted_as_measured"])
+        # A curve that is lifted as measured needs no factor: the ladder starts at the measured times.
+        measured = oracle._lift_margin(_f3(), 8)
+        self.assertEqual((measured["lifted_as_measured"], measured["k2_cheaper_first_factor_with_lift"],
+                          measured["k2_cheaper_per_point_equivalent"], measured["k2_dearer_first_factor_with_lift"]),
+                         (True, 1.0, 1.0, 1.0))
+        # A limit that is an exact power of the step keeps its last rung (the quotient of the logarithms
+        # is 134.99999999999997 here).
+        self.assertEqual(oracle._lift_margin(_f3_far(), 8, limit=1.005 ** 135)["k2_cheaper_first_factor_with_lift"],
+                         1.005 ** 135)
         # A ladder that ends one rung below 1.005 ** 135 does not reach the lift of the far point.
         self.assertIsNone(oracle._lift_margin(_f3_far(), 8, limit=1.955)["k2_cheaper_first_factor_with_lift"])
         self.assertEqual(oracle._lift_margin(_f3_far(), 8, limit=1.97)["k2_cheaper_first_factor_with_lift"],
