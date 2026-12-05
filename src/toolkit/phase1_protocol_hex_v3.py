@@ -450,6 +450,12 @@ class CostAccuracyPoint:
     mode coefficients) and ``scheme`` (``"cn"``, or ``"cn_richardson_h"`` for
     the Richardson extrapolation in ``h`` of the levels ``n_solve / 2`` and
     ``n_solve`` at the same ``dt``, both solves and the combination timed).
+    Since 2026-12-05 (ADR-003 E1d, decision A, follow-up) the point also
+    carries ``mean_wall_time_s``, the arithmetic mean over the same timed calls
+    as ``median_wall_time_s`` (``timed_samples`` x ``repeats``). The mixture
+    reading of E1d holds for mean times, so the next run stores them beside the
+    medians. No decision rule reads it and the decision record does not carry
+    it (``_POINT_NOT_IN_RECORD``); like the fields above it has no default.
     """
 
     n: int
@@ -476,6 +482,7 @@ class CostAccuracyPoint:
     n_solve: int
     prolongation: str
     scheme: str
+    mean_wall_time_s: float
 
     def to_dict(self) -> Dict[str, Any]:
         out = asdict(self)
@@ -691,7 +698,7 @@ def baseline_cost_accuracy_curve(
             median_wall_time_s=float(_finite_stat(np.median, rows)), wall_time_ci_s=(low, high),
             cg_iterations_mean=float(np.mean(iterations)), domain=str(lattice.domain), **settings,
             n_solve=n_solve, prolongation="none" if k == 1 and scheme == _REGISTERED_SCHEME else prolongation,
-            scheme=scheme,
+            scheme=scheme, mean_wall_time_s=float(_finite_stat(np.mean, rows)),
         )
 
     points = [measure(steps, k, _REGISTERED_SCHEME) for k in ks for steps in grid]
@@ -1881,6 +1888,9 @@ _POINT_FLOATS = (
     ("median_rel_l2", 0.0, False), ("mean_rel_h1", 0.0, False), ("mean_rel_max", 0.0, False),
     ("cg_iterations_mean", 0.0, False),
 )
+# Point fields the decision neither reads nor records (2026-12-05, ADR-003 E1d decision A, follow-up): the
+# record keeps its format, and a point differing only here gets the same record.
+_POINT_NOT_IN_RECORD = ("mean_wall_time_s",)
 
 
 def _point_copy(point: "CostAccuracyPoint") -> Dict[str, Any]:
@@ -1905,7 +1915,7 @@ def _point_copy(point: "CostAccuracyPoint") -> Dict[str, Any]:
         # percentile bootstrap does not guarantee it, and a genuine curve must not be refused.
         raise DecisionInputError(f"baseline_curve wall_time_ci_s ({low!r}, {high!r}) is not ordered low <= high")
     copy["wall_time_ci_s"] = [low, high]
-    if set(copy) != {f.name for f in dataclasses.fields(CostAccuracyPoint)}:
+    if set(copy) != {f.name for f in dataclasses.fields(CostAccuracyPoint)} - set(_POINT_NOT_IN_RECORD):
         raise AssertionError("_point_copy does not cover every CostAccuracyPoint field")  # pragma: no cover
     return copy
 

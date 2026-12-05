@@ -22,6 +22,17 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d, Folgepunkt des Entscheids A (2026-12-05): mittlere Zeiten neben den Medianen (Instrument,
+  nichts neu gemessen, keine Regel geaendert).** `CostAccuracyPoint` traegt jetzt `mean_wall_time_s`, das
+  arithmetische Mittel ueber dieselben getimten Aufrufe wie `median_wall_time_s` (ohne Default, wie die Felder
+  davor); die Entscheidung liest es nicht, der Entscheidungs-Record traegt es nicht (`_POINT_NOT_IN_RECORD`,
+  Record-Format unveraendert). Das Orakel `e1d_refinement_sensitivity_pilot.py` (Schema v4, v1-v3 weiter lesbar)
+  speichert es je Punkt und gibt je Fall die Spanne Mittel/Median (`mean_wall_times`); eine v4-Messung ohne
+  endliches positives Mittel in jedem Punkt besteht ihre Pruefungen nicht. Tests gegen von Hand gerechnete
+  Fixtures (kubische Uhr: Mittel 45 / 279 neben Median 37 / 271; sechs Dauern ueber zwei Proben, Mittel 126,
+  Median 94; im Orakel 370 / 2710 neben 274 / 2614) und eine Negativkontrolle (Erzeuger ohne Mittel -> Orakel
+  `passed = false`). Offen: der Messlauf selbst und danach die Neubewertung von B3 (Owner).
+  Evidenz: `spec/PHASE1_PROTOCOL_v1.md` Abschnitt 2 (Tabelle) und 5b (Nachtrag 2026-12-05).
 - [x] **ADR-003 E1d-Pilot, Orakel v3: Abstand zur Anhebung, Mischungslinie, Huellkurve mit eigenem Bereich
   (2026-12-05, Linux-Container, Python 3.12.3, torch 2.6.0+cu124 auf der CPU, numpy 2.5.3; PR #118).** Fast alle
   offenen Punkte dieser Roadmap sind Owner-Entscheide; dieser Schritt schaerft die Grundlage fuer den naechsten

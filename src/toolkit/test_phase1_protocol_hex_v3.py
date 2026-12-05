@@ -578,7 +578,7 @@ def _curve_points(times, errors, *, steps=_REGISTERED_STEPS, n=32, domain="trian
         n_solve=n if n_solve is None else n_solve,
         prolongation=(("none" if (n_solve is None or n_solve == n) else "linear") if prolongation is None
                       else prolongation),
-        scheme=scheme)
+        scheme=scheme, mean_wall_time_s=float(t))
         for s, t, e in zip(steps, times, errors))
 
 
@@ -1557,6 +1557,54 @@ class TestCostAccuracyCurve(unittest.TestCase):
         # steps=1: durations 7, 37, 91 (median 37, mean 45); steps=2: 169, 271, 397 (median 271, mean 279)
         self.assertEqual([p.median_wall_time_s for p in points], [37.0, 271.0])
         self.assertEqual([p.wall_time_ci_s for p in points], [(37.0, 37.0), (271.0, 271.0)])
+
+    def test_the_mean_wall_time_is_the_mean_of_the_raw_durations(self):
+        # ADR-003 E1d decision A (2026-12-05), follow-up: mean times beside the medians. Same cubic clock
+        # as above, durations computed by hand: steps=1 -> 8-1, 64-27, 216-125 = 7, 37, 91, mean 135/3 = 45;
+        # steps=2 -> 512-343, 1000-729, 1728-1331 = 169, 271, 397, mean 837/3 = 279. Skewed, so the mean
+        # differs from the median (37, 271): a mean computed as the median fails here.
+        readings = []
+
+        def clock():
+            readings.append(len(readings))
+            return float(len(readings)) ** 3
+
+        points = pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
+                                                 steps_grid=(1, 2), protocol=self.protocol,
+                                                 timed_samples=1, clock=clock)
+        self.assertEqual([p.mean_wall_time_s for p in points], [45.0, 279.0])
+        self.assertEqual([p.median_wall_time_s for p in points], [37.0, 271.0])
+        for p in points:
+            self.assertEqual(p.to_dict()["mean_wall_time_s"], p.mean_wall_time_s)
+
+    def test_the_mean_wall_time_spans_every_timed_sample(self):
+        # Two timed samples x three repeats = six durations per point; the mean runs over all six, as the
+        # median does. Cubic clock from 0 (reading j is j^3): the six durations are 1-0, 27-8, 125-64,
+        # 343-216, 729-512, 1331-1000 = 1, 19, 61, 127, 217, 331; mean 756/6 = 126, median (61+127)/2 = 94,
+        # mean of sample 0 alone (1+19+61)/3 = 27.
+        readings = []
+
+        def clock():
+            j = len(readings)
+            readings.append(j)
+            return float(j) ** 3
+
+        points = pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
+                                                 steps_grid=(1,), protocol=self.protocol, timed_samples=2,
+                                                 clock=clock)
+        self.assertEqual(len(readings), 2 * self.protocol.repeats * 2)
+        self.assertEqual(points[0].mean_wall_time_s, 126.0)
+        self.assertEqual(points[0].median_wall_time_s, 94.0)
+
+    def test_the_mean_wall_time_is_not_in_the_decision_record(self):
+        # The decision neither reads nor records it: the record keeps its format byte for byte.
+        times, errors = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0), (0.5, 0.3, 0.2, 0.12, 0.08, 0.05, 0.04)
+        curve = _curve_points(times, errors)
+        other = tuple(dataclasses.replace(p, mean_wall_time_s=p.median_wall_time_s * 3.0) for p in curve)
+        copies = [pp._point_copy(p) for p in curve]
+        self.assertEqual(copies, [pp._point_copy(p) for p in other])
+        self.assertTrue(all("mean_wall_time_s" not in c for c in copies))
+        self.assertEqual(pp._POINT_NOT_IN_RECORD, ("mean_wall_time_s",))
 
     def test_continuous_truth_floors_and_the_frontier_keeps_the_best_point(self):
         points = pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,

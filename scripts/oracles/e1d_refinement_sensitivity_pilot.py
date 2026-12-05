@@ -49,7 +49,7 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    above the mixture line: outcomes a block envelope would turn into a claim although a mixture
    of the two neighbouring front points has the smaller mean error at the same mean time, and
    that part again if every mean time were 5, 10 or 25 % above the stored median (the line then
-   moves right; the stored times are medians, mean times are not stored).
+   moves right; the stored times are medians, mean times were not stored up to v3, see item 9).
    Only neighbouring front points are mixed: where the front is not convex in linear coordinates
    a mixture of two points further apart reaches below the neighbours' line (and can reach below
    the registered front); that is not computed here.
@@ -61,6 +61,13 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    front point (floor held) and above its coarsest error (fastest point suffices). Counted
    apart, because both regions are unbounded and their cell counts measure the window of the map,
    not the curve.
+9. (v4, ADR-003 E1d decision A of 2026-12-05, follow-up) the mean wall time of every point beside its
+   median: ``mean_wall_time_s`` (``CostAccuracyPoint``, arithmetic mean over the same timed calls as
+   the median) is stored in each point, and per case ``mean_wall_times`` gives the range of mean
+   over median over the points, the factor item 7 had to assume. A measurement fails its checks if
+   a point lacks a finite positive mean (``mean_wall_time_stored``); a report of v1 to v3 stored
+   medians only and is re-read without that check. Nothing of items 1 to 8 reads the means yet:
+   the re-assessment of B3 with measured means is the owner's next step, not this script's.
 
 ``--dataset-seed`` measures another pilot dataset (the cross-check against pilot r2 then does not
 apply and says so). ``--reread REPORT`` measures nothing: it takes the measured points of an earlier
@@ -130,8 +137,9 @@ from heat_operator_task_hex_v3 import HeatOperatorTaskConfig, generate_dataset  
 from hex_fv_solver_hex_v3 import torus_hex_lattice, triangle_hex_lattice  # noqa: E402
 from hex_heat_tri_reference_oracle import _report_source_binding, _source_revision  # noqa: E402
 
-SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v3"
-_REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", "hexantk_e1d_refinement_sensitivity_pilot_v2", SCHEMA)
+SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v4"
+_REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", "hexantk_e1d_refinement_sensitivity_pilot_v2",
+               "hexantk_e1d_refinement_sensitivity_pilot_v3", SCHEMA)
 R2_DATASET_SEED = 1
 FACTORIES = {"triangle_dirichlet": triangle_hex_lattice, "torus_periodic": torus_hex_lattice}
 # Registered id ranges of the preregistration (section 2 [D3]); the pilot must avoid all of them.
@@ -157,8 +165,19 @@ R2_RTOL = 1e-12
 
 
 def _rows(points: list) -> list:
-    keep = ("n_solve", "prolongation", "steps", "median_wall_time_s", "wall_time_ci_s", "mean_rel_l2")
+    keep = ("n_solve", "prolongation", "steps", "median_wall_time_s", "wall_time_ci_s", "mean_rel_l2",
+            "mean_wall_time_s")
     return [{key: p[key] for key in keep if key in p} for p in points]
+
+
+def _mean_wall_times(rows: list) -> dict:
+    """Item 9: are mean times stored beside the medians, and mean over median per point (min, max)."""
+    means = [p.get("mean_wall_time_s") for p in rows]
+    stored = bool(rows) and all(isinstance(m, float) and math.isfinite(m) and m > 0.0 for m in means)
+    if not stored:
+        return {"stored": False, "mean_over_median_min": None, "mean_over_median_max": None}
+    ratios = [m / p["median_wall_time_s"] for m, p in zip(means, rows)]
+    return {"stored": True, "mean_over_median_min": min(ratios), "mean_over_median_max": max(ratios)}
 
 
 def _mixture_over_registered(t0: float, e0: float, t1: float, e1: float) -> tuple:
@@ -466,7 +485,7 @@ def _read_case(domain: str, n: int, rows: list, *, dataset_seed: int, sample_ids
             "points": rows, "front": front, "decision_map": decision_map,
             "time_perturbation": _time_perturbation(rows, n, domain, factors=PERTURBATION_FACTORS,
                                                     draws=PERTURBATION_DRAWS),
-            "lift_margin": _lift_margin(rows, n),
+            "lift_margin": _lift_margin(rows, n), "mean_wall_times": _mean_wall_times(rows),
             "pilot_r2_cross_check": r2, "checks": checks}
 
 
@@ -484,6 +503,8 @@ def _case(domain: str, n: int, args: argparse.Namespace) -> dict:
     # the rows drop scheme and lattice; the registered-curve check of a measurement covers them here
     read["checks"]["registered_curve"] = (read["checks"]["registered_curve"] and all(
         p["scheme"] == pp._REGISTERED_SCHEME and p["n"] == n for p in points))
+    # item 9: a measurement of v4 must carry the mean times; fail closed if a point lacks one
+    read["checks"]["mean_wall_time_stored"] = read["mean_wall_times"]["stored"]
     print(f"[E1D-PILOT] {domain} N={n}: curve {elapsed:.1f} s; front blocks {read['front']['front_blocks']}",
           file=sys.stderr)
     return {"domain": domain, "n": n, "num_nodes": lattice.num_nodes, "sample_ids": [ids[0], ids[-1]],
@@ -506,6 +527,9 @@ def _reread_case(stored: dict, dataset_seed: int) -> dict:
     """One case of an earlier report read again from its measured points; the stored readings must come back."""
     read = _read_case(stored["domain"], stored["n"], stored["points"], dataset_seed=dataset_seed,
                       sample_ids=stored["sample_ids"], dataset_sha256=stored["dataset_sha256"])
+    if any("mean_wall_time_s" in p for p in stored["points"]):
+        # a report that stored mean times (v4) is held to them; v1 to v3 stored medians only
+        read["checks"]["mean_wall_time_stored"] = read["mean_wall_times"]["stored"]
     read["checks"]["reread_reproduces_stored_readings"] = _reproduces(read, stored)
     kept = {k: stored[k] for k in ("domain", "n", "num_nodes", "sample_ids", "sample_count", "timed_samples",
                                    "dataset_sha256", "curve_wall_time_s")}
