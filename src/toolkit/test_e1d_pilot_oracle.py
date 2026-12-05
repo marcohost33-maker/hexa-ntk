@@ -3,8 +3,9 @@ test_e1d_pilot_oracle.py
 ========================
 The pilot oracle of ADR-003 E1d (scripts/oracles/e1d_refinement_sensitivity_pilot.py) writes the
 evidence the owner reads for E1d = A / B1 / B2 / B3 / C. Its own arithmetic (chord share, envelope and
-attainment ratios, the directions of the map, the timing-noise study, the cross-check against pilot r2,
-the re-reading of a committed report) is pinned here against closed forms and against the committed
+attainment ratios, the mixture chord, the directions of the map, the block envelope with its own domain,
+the timing-noise study, the distance from a lift, the cross-check against pilot r2, the re-reading of a
+committed report) is pinned here against closed forms and against the committed
 measurement, so that a change of the reading code that alters the evidence turns a test red.
 """
 
@@ -27,6 +28,8 @@ _REPO = Path(__file__).resolve().parents[2]
 _ORACLES = _REPO / "scripts" / "oracles"
 if str(_ORACLES) not in sys.path:
     sys.path.insert(0, str(_ORACLES))
+
+import numpy as np  # noqa: E402
 
 import e1d_refinement_sensitivity_pilot as oracle  # noqa: E402
 
@@ -53,6 +56,18 @@ def _f3():
     k2 = [(2 * t, 0.4 / t) for t in _T1]
     k2[3] = (3.92, 0.156)
     return _rows([(t, 0.4 / t) for t in _T1], k2)
+
+
+def _f3_far():
+    """The F3 point at twice its time, (7.84 s, 0.156): dominated by the k = 1 point (4 s, 0.1) as measured."""
+    k2 = [(2 * t, 0.4 / t) for t in _T1]
+    k2[3] = (7.84, 0.156)
+    return _rows([(t, 0.4 / t) for t in _T1], k2)
+
+
+def _scaled(rows, time_factor, error_factor):
+    return [{**p, "median_wall_time_s": p["median_wall_time_s"] * time_factor,
+             "mean_rel_l2": p["mean_rel_l2"] * error_factor} for p in rows]
 
 
 # Where a chord lift is exactly 1 the maximum is a tie between knots, and which knot is named can move with
@@ -148,6 +163,58 @@ class TestFront(unittest.TestCase):
         self.assertAlmostEqual(area["between_blocks"], between, places=12)
         self.assertAlmostEqual(area["total"], inside + between, places=12)
 
+    def test_the_mixture_chord_against_its_closed_form(self):
+        # The chord (4 s, 0.1) -- (9 s, 0.05): registered is the power law through both points, the mixture
+        # of the two configurations over the samples the straight line e = a + b t through them.
+        (chord,) = oracle._front(_cross_block(), 8)["chords_between_blocks"]
+        slope = math.log(0.5) / math.log(9 / 4)              # exponent of the registered chord
+        b = (0.05 - 0.1) / (9.0 - 4.0)
+        a = 0.1 - b * 4.0
+        peak = slope * a / (b * (1.0 - slope))               # d/dt ln(mixture / registered) = 0
+        closed = (a + b * peak) / (0.1 * (peak / 4.0) ** slope)
+        self.assertTrue(6.4 < peak < 6.5 and 1.135 < closed < 1.136)   # a mixture is at most 13.6 % above
+        self.assertLessEqual(chord["mixture_over_registered_max"], closed + 1e-12)       # sampled, never above
+        self.assertAlmostEqual(chord["mixture_over_registered_max"], closed, delta=1e-7)
+        self.assertAlmostEqual(chord["mixture_over_registered_at_s"], peak, delta=5e-3)
+        # Area between the two chords in square decades, against a quadrature the oracle does not share.
+        x = np.linspace(math.log(4.0), math.log(9.0), 400001)
+        gap = np.log(a + b * np.exp(x)) - (math.log(0.1) + slope * (x - x[0]))
+        area = float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(x)).sum()) / math.log(10.0) ** 2
+        self.assertAlmostEqual(chord["mixture_band_area_decades2"], area, delta=1e-8)
+        # The mixture line lies between the registered chord and the measured step: part of the triangle.
+        triangle = math.log(9 / 4) * math.log(2.0) / 2.0 / math.log(10.0) ** 2
+        self.assertTrue(0.0 < chord["mixture_band_area_decades2"] < triangle)
+        # The registered value the gap is measured from is the protocol's own reading of the front.
+        rows = _cross_block()
+        times, errors = [p["median_wall_time_s"] for p in rows], [p["mean_rel_l2"] for p in rows]
+        abscissae, log_gap = oracle._mixture_over_registered(4.0, 0.1, 9.0, 0.05)
+        for i in (0, 700, 1998):
+            t = float(abscissae[i])
+            self.assertAlmostEqual(math.exp(log_gap[i]) * oracle.pp.error_at_time(times, errors, t), a + b * t,
+                                   places=12)
+
+    def test_the_mixture_area_is_split_by_chord_type_and_free_of_units(self):
+        front = oracle._front(_cross_block(), 8)
+        mixture, attained = front["mixture_band_area_decades2"], front["attained_band_area_decades2"]
+        (chord,) = front["chords_between_blocks"]
+        self.assertAlmostEqual(mixture["between_blocks"], chord["mixture_band_area_decades2"], places=15)
+        self.assertAlmostEqual(mixture["total"], mixture["between_blocks"] + mixture["inside_one_block"], places=15)
+        for kind in ("between_blocks", "inside_one_block", "total"):
+            self.assertTrue(0.0 < mixture[kind] < attained[kind], kind)
+        # Four k = 1 chords are the same chord (time x 2, error / 2): four equal parts inside one block.
+        (same,) = {round(part, 12) for part in (
+            math.log(2.0) / oracle.CHORD_ABSCISSAE
+            * float(oracle._mixture_over_registered(t, 0.4 / t, 2 * t, 0.2 / t)[1].sum()) / math.log(10.0) ** 2
+            for t in (0.25, 0.5, 1.0, 2.0))}
+        tail = sum(math.log(t1 / t0) / oracle.CHORD_ABSCISSAE
+                   * float(oracle._mixture_over_registered(t0, e0, t1, e1)[1].sum()) / math.log(10.0) ** 2
+                   for (t0, e0), (t1, e1) in (((9.0, 0.05), (17.0, 0.02)), ((17.0, 0.02), (33.0, 0.015))))
+        self.assertAlmostEqual(mixture["inside_one_block"], 4 * same + tail, places=10)
+        # Seconds or milliseconds, another error scale: ratios only, the areas stay.
+        other = oracle._front(_scaled(_cross_block(), 1e-3, 0.1), 8)["mixture_band_area_decades2"]
+        for kind in ("between_blocks", "inside_one_block"):
+            self.assertAlmostEqual(other[kind], mixture[kind], places=10)
+
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
         self.assertEqual(area["between_blocks"], 0.0)
@@ -205,6 +272,63 @@ class TestDecisionMap(unittest.TestCase):
         self.assertEqual((cell["per_reading"]["block_envelope"]["adds_claim"],
                           cell["per_reading"]["attained_points"]["adds_claim"]), (0, 1))
 
+    def test_the_envelope_with_its_own_domain_adds_the_two_extrapolations(self):
+        # _cross_block in units that put the front inside the map: times 2.5 ms .. 0.33 s, errors 0.16 .. 0.0015.
+        # Behind the slowest front point the floor 0.0015 is held: 15 latencies above 0.33 s x 22 bounds below
+        # 0.0015. Above the coarsest error 0.16 the fastest point suffices: 14 latencies below 2.5 ms x 3 bounds
+        # above 0.16. The registered rule evaluates neither (no extrapolation).
+        self.assertEqual((sum(t > 0.33 for t in oracle.MAP_LATENCIES), sum(u < 0.0015 for u in oracle.MAP_UPPERS),
+                          sum(t < 0.0025 for t in oracle.MAP_LATENCIES), sum(u > 0.16 for u in oracle.MAP_UPPERS)),
+                         (15, 22, 14, 3))
+        read = oracle._decision_map(_scaled(_cross_block(), 0.01, 0.1), 8)
+        own = read["block_envelope_own_domain"]
+        inside = read["per_reading"]["block_envelope"]["adds_claim"]
+        self.assertGreater(inside, 0)
+        self.assertEqual(own, {"removes_claim": 0, "adds_claim": inside + 330 + 42,
+                               "adds_in_registered_domain": inside,
+                               "adds_runtime_rule_behind_slowest_front_point": 330,
+                               "adds_accuracy_rule_above_coarsest_front_error": 42})
+
+    def test_one_cell_of_each_extrapolation(self):
+        behind = self.one_cell(_cross_block(), 40.0, 0.01)        # slower than 33 s, below the floor 0.015
+        self.assertEqual((behind["counts"]["registered_evaluable_any_rule"],
+                          behind["block_envelope_own_domain"]["adds_runtime_rule_behind_slowest_front_point"],
+                          behind["block_envelope_own_domain"]["adds_claim"]), (0, 1, 1))
+        above = self.one_cell(_cross_block(), 0.2, 2.0)           # faster than 0.25 s, above the coarsest 1.6
+        self.assertEqual((above["counts"]["registered_evaluable_any_rule"],
+                          above["block_envelope_own_domain"]["adds_accuracy_rule_above_coarsest_front_error"],
+                          above["block_envelope_own_domain"]["adds_claim"]), (0, 1, 1))
+        for latency, upper in ((40.0, 0.02), (0.3, 2.0)):          # the same two corners without a claim
+            quiet = self.one_cell(_cross_block(), latency, upper)["block_envelope_own_domain"]
+            self.assertEqual(set(quiet.values()), {0}, (latency, upper))
+        # Inside the registered domain the envelope's claim is the context reading's, counted once.
+        inside = self.one_cell(_cross_block(), 7.7, 0.08)["block_envelope_own_domain"]
+        self.assertEqual((inside["adds_claim"], inside["adds_in_registered_domain"]), (1, 1))
+        # A registered claim the envelope does not grant: the F3 point lifts the front over the k = 1 block.
+        struck = self.one_cell(_f3(), 3.92, 0.153)["block_envelope_own_domain"]
+        self.assertEqual((struck["removes_claim"], struck["adds_claim"]), (1, 0))
+
+    def test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check(self):
+        rows = _scaled(_cross_block(), 0.01, 0.1)
+        measured = oracle._decision_map(rows, 8)
+
+        def classified(**shift):
+            changed = copy.deepcopy(measured)
+            for key, by in shift.items():
+                changed["block_envelope_own_domain"][key] += by
+            with mock.patch.object(oracle, "_decision_map", return_value=changed), \
+                    mock.patch.object(oracle, "_lift_margin", return_value={}), \
+                    mock.patch.object(oracle, "PERTURBATION_DRAWS", 2):
+                read = oracle._read_case("triangle_dirichlet", 8, rows, dataset_seed=1, sample_ids=[900100],
+                                         dataset_sha256="0" * 64)
+            return read["checks"]["own_domain_claims_are_classified"]
+        self.assertIs(classified(), True)
+        self.assertIs(classified(adds_claim=1), False)                       # a claim in neither extrapolation
+        # a claim inside the registered domain that the context reading does not have
+        self.assertIs(classified(adds_claim=1, adds_in_registered_domain=1), False)
+        # the sum alone is not the check: one region more, the registered domain one less
+        self.assertIs(classified(adds_in_registered_domain=-1, adds_runtime_rule_behind_slowest_front_point=1), False)
+
     def test_a_cell_every_reading_agrees_on_is_robust(self):
         cell = self.one_cell(_dominated(), 3.0, 0.5)     # the baseline reads 0.133 at 3 s on every reading
         self.assertEqual((cell["counts"]["not_interpolation_robust"], cell["counts"]["registered_advantage"]), (0, 0))
@@ -241,6 +365,44 @@ class TestTimePerturbation(unittest.TestCase):
         rows = _dominated()
         before = copy.deepcopy(rows)
         oracle._time_perturbation(rows, 8, "torus_periodic", draws=5)
+        self.assertEqual(rows, before)
+
+
+class TestLiftMargin(unittest.TestCase):
+    def test_the_first_factor_against_its_closed_form(self):
+        # k = 2 cheaper by s moves the point to (7.84 / s, 0.156). The k = 1 point (4 s, 0.1) dominates it
+        # until 7.84 / s < 4, that is s > 1.96; it lies above the k = 1 line 0.4 / t while s < 0.156 * 7.84 / 0.4
+        # = 3.06. The lift therefore starts at the first ladder factor above 1.96: 1.005 ** 135.
+        self.assertTrue(1.005 ** 134 < 1.96 < 1.005 ** 135)
+        margin = oracle._lift_margin(_f3_far(), 8)
+        self.assertEqual(margin["ladder"], {"step": 1.005, "limit": 40.0})
+        self.assertFalse(margin["lifted_as_measured"])
+        self.assertEqual(margin["k2_cheaper_first_factor_with_lift"], 1.005 ** 135)
+        self.assertEqual(margin["k2_cheaper_per_point_equivalent"], math.sqrt(1.005 ** 135))
+        # Dearer, the point only falls further behind the k = 1 front.
+        self.assertIsNone(margin["k2_dearer_first_factor_with_lift"])
+
+    def test_a_block_that_never_lifts_says_none(self):
+        # Every k = 2 point has the error of a k = 1 point: cheaper it replaces that point, it never lies above.
+        margin = oracle._lift_margin(_dominated(), 8)
+        self.assertEqual((margin["lifted_as_measured"], margin["k2_cheaper_first_factor_with_lift"],
+                          margin["k2_cheaper_per_point_equivalent"], margin["k2_dearer_first_factor_with_lift"]),
+                         (False, None, None, None))
+        self.assertEqual(margin["cost_ratio_k2_over_k1_at_equal_steps"], [2.0, 2.0])
+
+    def test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit(self):
+        self.assertTrue(oracle._lift_margin(_f3(), 8)["lifted_as_measured"])
+        # A ladder that ends one rung below 1.005 ** 135 does not reach the lift of the far point.
+        self.assertIsNone(oracle._lift_margin(_f3_far(), 8, limit=1.955)["k2_cheaper_first_factor_with_lift"])
+        self.assertEqual(oracle._lift_margin(_f3_far(), 8, limit=1.97)["k2_cheaper_first_factor_with_lift"],
+                         1.005 ** 135)
+        # The cost ratio pairs the two blocks at equal step count: 7.84 / 2 at 8 steps, 2 elsewhere.
+        self.assertEqual(oracle._lift_margin(_f3_far(), 8)["cost_ratio_k2_over_k1_at_equal_steps"], [2.0, 3.92])
+
+    def test_the_stored_points_are_not_touched(self):
+        rows = _f3_far()
+        before = copy.deepcopy(rows)
+        oracle._lift_margin(rows, 8)
         self.assertEqual(rows, before)
 
 
@@ -385,7 +547,8 @@ class TestRun(unittest.TestCase):
                              (oracle.SCHEMA, 1, None, True))
             self.assertEqual((case["n"], len(case["points"]), case["sample_ids"], case["sample_count"]),
                              (8, 14, [900100, 900101], 2))
-            self.assertEqual(case["checks"], {"registered_curve": True, "no_guarded_reading_adds_a_claim": True})
+            self.assertEqual(case["checks"], {"registered_curve": True, "no_guarded_reading_adds_a_claim": True,
+                                              "own_domain_claims_are_classified": True})
             self.assertEqual(case["pilot_r2_cross_check"]["applicable"], False)
             self.assertEqual(case["decision_map"]["counts"]["cells"], 4)
             self.assertEqual(case["registered_test_set"], None)            # N = 8 is no registered lattice
@@ -399,8 +562,8 @@ class TestRun(unittest.TestCase):
             self.assertEqual(again["reread_of"]["sha256"], hashlib.sha256(text.encode("utf-8")).hexdigest())
             (reread,) = again["cases"]
             self.assertEqual(reread["checks"], {**case["checks"], "reread_reproduces_stored_readings": True})
-            for key in ("points", "front", "decision_map", "time_perturbation", "dataset_sha256", "curve_wall_time_s",
-                        "registered_test_set"):
+            for key in ("points", "front", "decision_map", "time_perturbation", "lift_margin", "dataset_sha256",
+                        "curve_wall_time_s", "registered_test_set"):
                 self.assertEqual(reread[key], case[key], key)
             self.assertTrue(again["passed"])
 
@@ -439,9 +602,12 @@ class TestRun(unittest.TestCase):
 
     def test_exit_zero_needs_the_checks_and_a_bound_source(self):
         case = {"domain": "triangle_dirichlet", "n": 8, "checks": {"registered_curve": True},
-                "front": {"front_blocks": [1], "chords_between_blocks": [], "chord_lifts": {}},
-                "decision_map": {"counts": {}, "per_reading": {}},
-                "time_perturbation": {"largest_factor_without_lift": 4.0, "smallest_factor_with_lift": None}}
+                "front": {"front_blocks": [1], "chords_between_blocks": [], "chord_lifts": {},
+                          "attained_band_area_decades2": {"total": 0.0}, "mixture_band_area_decades2": {"total": 0.0}},
+                "decision_map": {"counts": {}, "per_reading": {}, "block_envelope_own_domain": {}},
+                "time_perturbation": {"largest_factor_without_lift": 4.0, "smallest_factor_with_lift": None},
+                "lift_margin": {"k2_cheaper_first_factor_with_lift": None,
+                                "cost_ratio_k2_over_k1_at_equal_steps": None}}
         bound = {"git_sha": "a" * 40, "github_sha": None, "worktree_dirty": False, "bound": True}
         outcomes = {}
         for name, passed, source in (("ok", True, bound), ("check failed", False, bound),

@@ -34,12 +34,29 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    (seeded, ``f`` in 1.1, 1.25, 1.5, 2, 4; 2000 draws each) and the exact chord lift is recomputed;
    the same draws count how often the block pattern of the front stays the measured one.
    A guarded reading differs from the registered one only where a block's front is the stricter
-   baseline, so "the guards change no cell" follows from "no lift" and is no second finding.
+   baseline, so "the guards change no cell" follows from "no lift" and is no second finding;
+6. (v3) the deterministic distance of item 3 from a lift: by which factor the whole ``k = 2`` block
+   must get cheaper (or dearer) against ``k = 1`` before the exact chord lift appears, on a ladder
+   of 0.5 % steps up to a factor 40, and this machine's cost ratio ``k = 2`` / ``k = 1`` at equal
+   step count. The margin belongs to that cost ratio; another machine or solver has another;
+7. (v3) the mixture chord. A mixture of two measured configurations over the samples attains, in
+   mean error and mean time, the straight line between their points (the convex-hull argument of
+   ROC analysis, Provost and Fawcett 2001); the registered log-log chord is a power law, convex,
+   and lies below that line. Per front: the log-log area between the registered front and the
+   mixture chords, the part of the attained band (item 2) that not even a mixture reaches.
+   Context only: the registered time statistic is a median over timed samples, the registered
+   family holds single configurations, and inside one block the log-log chord is the natural
+   model of a convergence order;
+8. (v3) on the map of item 4, the block envelope with its own domain: where the registered rule
+   does not evaluate (no extrapolation) the envelope still has a value behind a block's slowest
+   front point (floor held) and above its coarsest error (fastest point suffices). Counted
+   apart, because both regions are unbounded and their cell counts measure the window of the map,
+   not the curve.
 
 ``--dataset-seed`` measures another pilot dataset (the cross-check against pilot r2 then does not
 apply and says so). ``--reread REPORT`` measures nothing: it takes the measured points of an earlier
-report of this script, recomputes every reading (items 1 to 5) and checks that the stored front and
-map are reproduced; this is how a committed measurement gets item 5 without being re-timed.
+report of this script, recomputes every reading (items 1 to 8) and checks that the stored front and
+map are reproduced; this is how a committed measurement gets items 5 to 8 without being re-timed.
 
 No rule, threshold or registered number is read differently from the protocol: the script decides
 nothing and fits no model. Times are this machine's, not the D5 machine's; the decision of a cell
@@ -104,8 +121,8 @@ from heat_operator_task_hex_v3 import HeatOperatorTaskConfig, generate_dataset  
 from hex_fv_solver_hex_v3 import torus_hex_lattice, triangle_hex_lattice  # noqa: E402
 from hex_heat_tri_reference_oracle import _report_source_binding, _source_revision  # noqa: E402
 
-SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v2"
-_REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", SCHEMA)
+SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v3"
+_REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", "hexantk_e1d_refinement_sensitivity_pilot_v2", SCHEMA)
 R2_DATASET_SEED = 1
 FACTORIES = {"triangle_dirichlet": triangle_hex_lattice, "torus_periodic": torus_hex_lattice}
 # Registered id ranges of the preregistration (section 2 [D3]); the pilot must avoid all of them.
@@ -118,6 +135,9 @@ _LN10 = math.log(10.0)
 PERTURBATION_FACTORS = (1.1, 1.25, 1.5, 2.0, 4.0)
 PERTURBATION_DRAWS = 2000
 PERTURBATION_SEED = 20261204
+# Deterministic distance from a lift: every time of one block scaled by MARGIN_STEP ** m, m = 1, 2, ...
+MARGIN_STEP = 1.005
+MARGIN_LIMIT = 40.0
 # The committed pilot r2 (2026-11-05, refinements 1, 2, 4; same ids, seed and task): its "linear" run holds
 # the k = 1 ("none") and k = 2 ("linear") blocks of N = 32. Errors are deterministic, times are not.
 R2_REFERENCE = "results/2026-11-05_t1-baseline-refinement-pilot_r2_{domain}.json"
@@ -127,6 +147,18 @@ R2_RTOL = 1e-12
 def _rows(points: list) -> list:
     keep = ("n_solve", "prolongation", "steps", "median_wall_time_s", "wall_time_ci_s", "mean_rel_l2")
     return [{key: p[key] for key in keep if key in p} for p in points]
+
+
+def _mixture_over_registered(t0: float, e0: float, t1: float, e1: float) -> tuple:
+    """Interior abscissae of one front chord and ln(mixture chord / registered chord) there.
+
+    The registered value between two neighbouring front points is their log-log chord (a power law);
+    the mixture chord is the straight line between them. Both agree at the two points.
+    """
+    x = numpy.exp(numpy.linspace(math.log(t0), math.log(t1), CHORD_ABSCISSAE + 1))[1:-1]
+    registered = e0 * (x / t0) ** (math.log(e1 / e0) / math.log(t1 / t0))
+    mixture = e0 + (e1 - e0) * (x - t0) / (t1 - t0)
+    return x, numpy.log(mixture / registered)
 
 
 def _front(points: list, n: int) -> dict:
@@ -156,6 +188,7 @@ def _front(points: list, n: int) -> dict:
             if attained / registered > worst_att[0]:
                 worst_att = (attained / registered, x)
             log_ratio.append(math.log(envelope / registered))
+        mix_x, mix_log = _mixture_over_registered(t0, e0, t1, e1)
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
@@ -166,19 +199,29 @@ def _front(points: list, n: int) -> dict:
                            math.log(t1 / t0) / CHORD_ABSCISSAE * sum(log_ratio) / _LN10 ** 2),
                        "attained_over_registered_max": worst_att[0],
                        "attained_over_registered_at_s": worst_att[1],
-                       "attained_over_registered_sup": e0 / e1})       # exact, approached at t1, never attained
+                       "attained_over_registered_sup": e0 / e1,        # exact, approached at t1, never attained
+                       "mixture_over_registered_max": float(math.exp(mix_log.max())),
+                       "mixture_over_registered_at_s": float(mix_x[int(mix_log.argmax())]),
+                       "mixture_band_area_decades2": (
+                           math.log(t1 / t0) / CHORD_ABSCISSAE * float(mix_log.sum()) / _LN10 ** 2)})
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
     # Measured points against the registered front: on every chord the turned outcomes are the log-log
     # triangle between the step and the chord, area ln(t1 / t0) ln(e0 / e1) / 2 (exact).
     area = {"between_blocks": 0.0, "inside_one_block": 0.0}
+    # The mixture chord against the registered front: the part of that triangle below the straight line.
+    mixture = {"between_blocks": 0.0, "inside_one_block": 0.0}
     for a in range(len(index) - 1):
         kind = "inside_one_block" if owner[a] == owner[a + 1] else "between_blocks"
-        area[kind] += (math.log(times[index[a + 1]] / times[index[a]])
-                       * math.log(errors[index[a]] / errors[index[a + 1]]) / 2.0 / _LN10 ** 2)
+        (t0, e0), (t1, e1) = (times[index[a]], errors[index[a]]), (times[index[a + 1]], errors[index[a + 1]])
+        area[kind] += math.log(t1 / t0) * math.log(e0 / e1) / 2.0 / _LN10 ** 2
+        mixture[kind] += (math.log(t1 / t0) / CHORD_ABSCISSAE
+                          * float(_mixture_over_registered(t0, e0, t1, e1)[1].sum()) / _LN10 ** 2)
     return {"front_blocks": owner, "front_time_range_s": [times[index[0]], times[index[-1]]],
             "chords_between_blocks": chords, "chord_lifts": lifts,
-            "attained_band_area_decades2": {**area, "total": area["between_blocks"] + area["inside_one_block"]}}
+            "attained_band_area_decades2": {**area, "total": area["between_blocks"] + area["inside_one_block"]},
+            "mixture_band_area_decades2": {**mixture,
+                                           "total": mixture["between_blocks"] + mixture["inside_one_block"]}}
 
 
 def _decision_map(points: list, n: int) -> dict:
@@ -201,6 +244,10 @@ def _decision_map(points: list, n: int) -> dict:
                 return True
         return False
     per_reading = {name: {"removes_claim": 0, "adds_claim": 0} for name in names}
+    # The block envelope with its own domain: the smallest per-block value wherever one exists, also where
+    # the registered rule does not evaluate. Both extra regions are unbounded: these counts measure the window.
+    own = {"removes_claim": 0, "adds_claim": 0, "adds_in_registered_domain": 0,
+           "adds_runtime_rule_behind_slowest_front_point": 0, "adds_accuracy_rule_above_coarsest_front_error": 0}
     examples: dict = {name: None for name in names}
     for latency in MAP_LATENCIES:
         for upper in MAP_UPPERS:
@@ -226,7 +273,63 @@ def _decision_map(points: list, n: int) -> dict:
             counts["not_interpolation_robust"] += not robust
             counts["not_robust_on_chord_between_blocks"] += (not robust) and cross
             counts["not_robust_inside_one_block"] += (not robust) and not cross
-    return {"counts": counts, "per_reading": per_reading, "first_disagreement": examples}
+            envelope = next(r for r in context if r.name == "block_envelope")
+            # per rule the values of every block, kept by the reading also where it does not evaluate
+            base = [min((v for _, v in rule.values if v is not None), default=None) for rule in envelope.rules]
+            runtime = base[0] is not None and upper < base[0]
+            accuracy = base[1] is not None and latency < base[1]
+            if (runtime or accuracy) == (union.verdict == "advantage"):
+                continue
+            if union.verdict == "advantage":
+                own["removes_claim"] += 1
+                continue
+            own["adds_claim"] += 1
+            if envelope.verdict == "advantage":
+                own["adds_in_registered_domain"] += 1
+            elif runtime and latency > front_t[-1]:
+                own["adds_runtime_rule_behind_slowest_front_point"] += 1
+            elif accuracy and upper > front_e[0]:
+                own["adds_accuracy_rule_above_coarsest_front_error"] += 1
+    return {"counts": counts, "per_reading": per_reading, "first_disagreement": examples,
+            "block_envelope_own_domain": own}
+
+
+def _lift_margin(points: list, n: int, *, step: float = MARGIN_STEP, limit: float = MARGIN_LIMIT) -> dict:
+    """How far the measured times are from a chord lift when one whole block gets cheaper or dearer.
+
+    Every time of the ``k = 2`` block is divided (cheaper) or multiplied (dearer) by ``step ** m``,
+    ``m = 1, 2, ...`` up to ``limit``, and the exact chord lift over either block is recomputed; the
+    first factor with a lift is reported, ``None`` if there is none. A lift can end again at a larger
+    factor (the added point drops below the chord): the first factor is where it starts.
+    ``per_point_equivalent`` is the square root: the same relative shift when every ``k = 2`` time
+    moves one way and every ``k = 1`` time the other. Errors are deterministic and stay.
+    """
+    times = [p["median_wall_time_s"] for p in points]
+    errors = [p["mean_rel_l2"] for p in points]
+    owner = [p["n_solve"] // n for p in points]
+
+    def lifted(ts: list) -> bool:
+        return any(pp.chord_lift([t for t, o in zip(ts, owner) if o == k], [e for e, o in zip(errors, owner) if o == k],
+                                 ts, errors, reference=f"k={k}").lifted for k in pp._REGISTERED_REFINEMENTS)
+
+    def first(direction: int) -> float | None:
+        for m in range(1, int(math.log(limit) / math.log(step)) + 1):
+            factor = step ** m
+            if lifted([t * factor ** direction if o == 2 else t for t, o in zip(times, owner)]):
+                return factor
+        return None
+
+    cheaper, dearer = first(-1), first(+1)
+    by_steps: dict = {}
+    for p in points:
+        by_steps.setdefault(p["steps"], {})[p["n_solve"] // n] = p["median_wall_time_s"]
+    ratios = [v[2] / v[1] for v in by_steps.values() if 1 in v and 2 in v]
+    return {"ladder": {"step": step, "limit": limit},
+            "lifted_as_measured": lifted(times),
+            "k2_cheaper_first_factor_with_lift": cheaper,
+            "k2_cheaper_per_point_equivalent": None if cheaper is None else math.sqrt(cheaper),
+            "k2_dearer_first_factor_with_lift": dearer,
+            "cost_ratio_k2_over_k1_at_equal_steps": [min(ratios), max(ratios)] if ratios else None}
 
 
 def _time_perturbation(points: list, n: int, domain: str, *, factors: tuple = PERTURBATION_FACTORS,
@@ -314,19 +417,28 @@ def _registered_rows(rows: list, n: int) -> bool:
 
 
 def _read_case(domain: str, n: int, rows: list, *, dataset_seed: int, sample_ids: list, dataset_sha256: str) -> dict:
-    """Every reading of one measured curve (items 1 to 5) and the instrument checks; measures nothing."""
+    """Every reading of one measured curve (items 1 to 8) and the instrument checks; measures nothing."""
     front = _front(rows, n)
     decision_map = _decision_map(rows, n)
     r2 = _r2_check(domain, n, rows, dataset_seed=dataset_seed, sample_ids=sample_ids, dataset_sha256=dataset_sha256)
+    own = decision_map["block_envelope_own_domain"]
     checks = {"registered_curve": _registered_rows(rows, n),
               "no_guarded_reading_adds_a_claim": all(decision_map["per_reading"][g]["adds_claim"] == 0
-                                                     for g in ("reference_or_all", "every_front"))}
+                                                     for g in ("reference_or_all", "every_front")),
+              # every claim the envelope adds with its own domain is explained: inside the registered
+              # domain it is the context reading's, outside it is one of the two extrapolations
+              "own_domain_claims_are_classified": (
+                  own["adds_in_registered_domain"] == decision_map["per_reading"]["block_envelope"]["adds_claim"]
+                  and own["adds_claim"] == own["adds_in_registered_domain"]
+                  + own["adds_runtime_rule_behind_slowest_front_point"]
+                  + own["adds_accuracy_rule_above_coarsest_front_error"])}
     if r2["applicable"]:
         checks["errors_equal_committed_pilot_r2"] = r2["within_rtol"]
     return {"registered_test_set": _registered_pair(domain, n),
             "points": rows, "front": front, "decision_map": decision_map,
             "time_perturbation": _time_perturbation(rows, n, domain, factors=PERTURBATION_FACTORS,
                                                     draws=PERTURBATION_DRAWS),
+            "lift_margin": _lift_margin(rows, n),
             "pilot_r2_cross_check": r2, "checks": checks}
 
 
@@ -438,6 +550,7 @@ def build_report(args: argparse.Namespace) -> dict:
         "chord_abscissae": CHORD_ABSCISSAE,
         "time_perturbation": {"factors": list(PERTURBATION_FACTORS), "draws": PERTURBATION_DRAWS,
                               "seed": PERTURBATION_SEED},
+        "lift_margin": {"step": MARGIN_STEP, "limit": MARGIN_LIMIT},
         "dataset_seed": dataset_seed,
         "cases": cases,
         "passed": bool(cases) and all(all(c["checks"].values()) for c in cases),
@@ -457,10 +570,17 @@ def main(args: argparse.Namespace) -> int:
                   for c in case["front"]["chords_between_blocks"]]
         lifts = {k: v["lifted"] for k, v in case["front"]["chord_lifts"].items()}
         noise = case["time_perturbation"]
+        margin, front = case["lift_margin"], case["front"]
+        attained = front["attained_band_area_decades2"]["total"]      # zero for a front of one point
+        share = round(front["mixture_band_area_decades2"]["total"] / attained, 3) if attained else None
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
               f"lifted {lifts}; timing noise: no lift up to x{noise['largest_factor_without_lift']}, first at "
-              f"x{noise['smallest_factor_with_lift']}; map {m['counts']}; readings {m['per_reading']}; "
+              f"x{noise['smallest_factor_with_lift']}; a lift needs k=2 cheaper by "
+              f"x{margin['k2_cheaper_first_factor_with_lift']} (cost ratio k=2/k=1 "
+              f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
+              f"band; envelope with its own domain {m['block_envelope_own_domain']}; "
+              f"map {m['counts']}; readings {m['per_reading']}; "
               f"checks {case['checks']}",
               file=sys.stderr)
     bound = _report_source_binding(report["source"], "E1D-PILOT")
