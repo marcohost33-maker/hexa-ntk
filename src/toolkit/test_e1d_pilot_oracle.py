@@ -813,6 +813,74 @@ class TestRun(unittest.TestCase):
         self.assertNotIn("mean_wall_time_stored", v3["cases"][0]["checks"])
         self.assertTrue(v3["passed"])
 
+    def test_the_mean_requirement_follows_the_measurement(self):
+        v3, v4 = "hexantk_e1d_refinement_sensitivity_pilot_v3", oracle.SCHEMA
+        table = (
+            ({"schema": v3}, False),                                                   # medians only
+            ({"schema": v3, "mean_wall_times_required": True}, False),
+            ({"schema": v4, "reread_of": None}, True),                                 # a measurement
+            ({"schema": v4, "reread_of": None, "mean_wall_times_required": False}, True),   # cannot opt out
+            ({"schema": v4}, True),
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": False}, False),
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": True}, True),
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": 0}, True),  # only False
+            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": None}, True),
+            ({"schema": v4, "reread_of": {"schema": v3}}, False),                      # output of 3f078c1
+            ({"schema": v4, "reread_of": {"schema": v4}}, True),
+            ({"schema": v4, "reread_of": "not a provenance"}, True),
+        )
+        for stored, expected in table:
+            with self.subTest(stored=stored):
+                self.assertIs(oracle._means_required(stored), expected)
+
+    def test_a_legacy_reread_stays_rereadable(self):
+        # Codex P2 on #122: the re-read of a v3 report is labelled v4 but holds no means; saved and re-read
+        # again it must still pass. A v4 measurement without means keeps failing, also when it claims the
+        # means are not required, and so does the re-read output of a real v4 measurement.
+        v3 = "hexantk_e1d_refinement_sensitivity_pilot_v3"
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+
+            def reread(body, name):
+                path = tmp / name
+                path.write_text(json.dumps(body), encoding="utf-8")
+                return oracle.build_report(self.args(reread=path))
+
+            def without_means(body):
+                out = copy.deepcopy(body)
+                for case in out["cases"]:
+                    for p in case["points"]:
+                        del p["mean_wall_time_s"]
+                return out
+
+            report = oracle.build_report(self.args())
+            stripped = without_means(report)
+            legacy = {k: v for k, v in stripped.items() if k != "mean_wall_times_required"}
+            first = reread({**legacy, "schema": v3}, "v3.json")
+            second = reread(first, "first.json")
+            third = reread(second, "second.json")
+            fallback = reread({k: v for k, v in first.items() if k != "mean_wall_times_required"}, "old.json")
+            forged = reread({**stripped, "mean_wall_times_required": False}, "forged.json")
+            real = reread(report, "real.json")
+            real_stripped = reread(without_means(real), "real-stripped.json")
+        self.assertIs(report["mean_wall_times_required"], True)
+        for name, out in (("first", first), ("second", second), ("third", third), ("fallback", fallback)):
+            with self.subTest(name):
+                self.assertTrue(out["passed"])                       # the Codex case: pass must stay pass
+                self.assertEqual(out["schema"], oracle.SCHEMA)
+                self.assertIs(out["mean_wall_times_required"], False)
+                self.assertNotIn("mean_wall_time_stored", out["cases"][0]["checks"])
+        self.assertIs(forged["mean_wall_times_required"], True)
+        self.assertEqual(forged["cases"][0]["checks"]["mean_wall_time_stored"], False)
+        self.assertFalse(forged["passed"])
+        self.assertTrue(real["passed"])
+        self.assertIs(real["mean_wall_times_required"], True)
+        self.assertEqual(real_stripped["cases"][0]["checks"]["mean_wall_time_stored"], False)
+        self.assertFalse(real_stripped["passed"])
+
     def test_another_seed_is_another_dataset(self):
         with contextlib.ExitStack() as stack:
             for patch in self.small():

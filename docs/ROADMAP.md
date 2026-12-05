@@ -30,7 +30,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   speichert es je Punkt und gibt je Fall die Spanne Mittel/Median (`mean_wall_times`); eine v4-Messung ohne
   endliches positives Mittel in jedem Punkt besteht ihre Pruefungen nicht, auch beim Wieder-Lesen (ob die
   Pruefung greift, entscheidet das Schema des Berichts, nicht die Punkte: Selbstpruefung des eigenen Waechters,
-  ein v4-Bericht ganz ohne Mittel haette sonst als v1-v3 gegolten und bestanden). Tests gegen von Hand gerechnete
+  ein v4-Bericht ganz ohne Mittel haette sonst als v1-v3 gegolten und bestanden; Codex P2 auf #122: die
+  Ausgabe eines Wieder-Lesens traegt die Mittel-Pflicht ihrer Messung in `mean_wall_times_required`, damit ein
+  wieder gelesener v3-Bericht wieder lesbar bleibt, eine direkte v4-Messung kann sich davon nicht befreien). Tests gegen von Hand gerechnete
   Fixtures (kubische Uhr: Mittel 45 / 279 neben Median 37 / 271; sechs Dauern ueber zwei Proben, Mittel 126,
   Median 94; im Orakel 370 / 2710 neben 274 / 2614) und eine Negativkontrolle (Erzeuger ohne Mittel -> Orakel
   `passed = false`). Offen: der Messlauf selbst und danach die Neubewertung von B3 (Owner).

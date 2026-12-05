@@ -66,8 +66,10 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    the median) is stored in each point, and per case ``mean_wall_times`` gives the range of mean
    over median over the points, the factor item 7 had to assume. A measurement fails its checks if
    a point lacks a finite positive mean (``mean_wall_time_stored``); a re-read applies the same
-   check unless the stored report's schema is v1 to v3 (``_MEDIANS_ONLY``, medians only), decided
-   by the schema and not by the points, so a v4 report whose means are all gone fails. Nothing of
+   check unless the measurement behind the stored report collected no means (``_means_required``:
+   schema v1 to v3, or the re-read output of such a report, which says so in
+   ``mean_wall_times_required``), decided by the report and not by the points, so a v4 measurement
+   whose means are all gone fails. Every report states ``mean_wall_times_required``. Nothing of
    items 1 to 8 reads the means yet: the re-assessment of B3 with measured means is the owner's
    next step, not this script's.
 
@@ -527,11 +529,30 @@ def _reproduces(read: dict, stored: dict) -> bool:
             and read["decision_map"]["per_reading"] == old_map["per_reading"])
 
 
+def _means_required(stored: dict) -> bool:
+    """Whether the measurement behind a stored report collected mean times (item 9).
+
+    v1 to v3 stored medians only: no. A report straight from a measurement (``reread_of`` is None) of a
+    later schema: always yes, whatever else it says (fail closed). The output of a re-read carries the
+    requirement of the measurement it re-read (``mean_wall_times_required``, Codex P2 on #122: a re-read of
+    a v3 report is labelled v4 but holds no means); only ``False`` lifts it. Without that field (re-read
+    output of 3f078c1) the schema of the re-read report in ``reread_of`` decides.
+    """
+    if stored["schema"] in _MEDIANS_ONLY:
+        return False
+    origin = stored.get("reread_of")
+    if origin is None:
+        return True
+    if "mean_wall_times_required" in stored:
+        return stored["mean_wall_times_required"] is not False
+    return not (isinstance(origin, dict) and origin.get("schema") in _MEDIANS_ONLY)
+
+
 def _reread_case(stored: dict, dataset_seed: int, *, means_required: bool) -> dict:
     """One case of an earlier report read again from its measured points; the stored readings must come back.
 
-    ``means_required`` comes from the schema of the stored report, not from its points: a v4 report whose
-    points all lost their mean must fail, not pass as if it were a report of v1 to v3.
+    ``means_required`` comes from the stored report (``_means_required``), not from its points: a v4
+    measurement whose points all lost their mean must fail, not pass as if it were a report of v1 to v3.
     """
     read = _read_case(stored["domain"], stored["n"], stored["points"], dataset_seed=dataset_seed,
                       sample_ids=stored["sample_ids"], dataset_sha256=stored["dataset_sha256"])
@@ -565,7 +586,7 @@ def build_report(args: argparse.Namespace) -> dict:
     if args.reread is not None:
         stored, reread_of = _load_reread(args.reread)
         dataset_seed = stored["dataset_seed"]
-        means_required = stored["schema"] not in _MEDIANS_ONLY
+        means_required = _means_required(stored)
         cases = [_reread_case(case, dataset_seed, means_required=means_required) for case in stored["cases"]]
         environment = {"python": platform.python_version(), "numpy": numpy.__version__, "torch": torch.__version__,
                        "platform": platform.platform(), "machine": platform.machine(),
@@ -582,6 +603,7 @@ def build_report(args: argparse.Namespace) -> dict:
         if args.threads is not None:
             torch.set_num_threads(args.threads)
         dataset_seed = args.dataset_seed
+        means_required = True                  # a measurement of this script collects the mean times
         cases = [_case(domain, n, args) for domain in args.domains for n in args.eval_n]
         environment = {
             "python": platform.python_version(), "numpy": numpy.__version__, "torch": torch.__version__,
@@ -601,6 +623,9 @@ def build_report(args: argparse.Namespace) -> dict:
                            "E1d choice (A / B1 / B2 / B3 / C), no rule changed"),
         "source": _source_revision(),
         "reread_of": reread_of,
+        # item 9: whether the measurement behind this report collected mean times; a re-read of a v1-v3
+        # report keeps False, so its output stays re-readable without means that were never measured
+        "mean_wall_times_required": means_required,
         "environment": environment,
         "registered": {"refinements": list(pp._REGISTERED_REFINEMENTS), "prolongation": pp._REGISTERED_PROLONGATION,
                        "scheme": pp._REGISTERED_SCHEME, "steps_grid": list(pp._DEFAULT_STEPS_GRID),
