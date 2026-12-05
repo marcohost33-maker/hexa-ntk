@@ -44,6 +44,9 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    ROC analysis, Provost and Fawcett 2001); the registered log-log chord is a power law, convex,
    and lies below that line. Per front: the log-log area between the registered front and the
    mixture chords, the part of the attained band (item 2) that not even a mixture reaches.
+   On every chord between two blocks also the part of the block-envelope band (item 2) that lies
+   above the mixture line: outcomes a block envelope would turn into a claim although a mixture
+   of the two neighbouring front points has the smaller mean error at the same mean time.
    Context only: the registered time statistic is a median over timed samples, the registered
    family holds single configurations, and inside one block the log-log chord is the natural
    model of a convergence order;
@@ -188,7 +191,9 @@ def _front(points: list, n: int) -> dict:
             if attained / registered > worst_att[0]:
                 worst_att = (attained / registered, x)
             log_ratio.append(math.log(envelope / registered))
-        mix_x, mix_log = _mixture_over_registered(t0, e0, t1, e1)
+        mix_x, mix_log = _mixture_over_registered(t0, e0, t1, e1)          # the same abscissae as above
+        # where the envelope lies above the mixture line a mixture of the two front points beats the outcome
+        above = numpy.maximum(numpy.asarray(log_ratio) - mix_log, 0.0)
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
@@ -203,7 +208,9 @@ def _front(points: list, n: int) -> dict:
                        "mixture_over_registered_max": float(math.exp(mix_log.max())),
                        "mixture_over_registered_at_s": float(mix_x[int(mix_log.argmax())]),
                        "mixture_band_area_decades2": (
-                           math.log(t1 / t0) / CHORD_ABSCISSAE * float(mix_log.sum()) / _LN10 ** 2)})
+                           math.log(t1 / t0) / CHORD_ABSCISSAE * float(mix_log.sum()) / _LN10 ** 2),
+                       "block_envelope_above_mixture_area_decades2": (
+                           math.log(t1 / t0) / CHORD_ABSCISSAE * float(above.sum()) / _LN10 ** 2)})
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
     # Measured points against the registered front: on every chord the turned outcomes are the log-log
@@ -573,13 +580,16 @@ def main(args: argparse.Namespace) -> int:
         margin, front = case["lift_margin"], case["front"]
         attained = front["attained_band_area_decades2"]["total"]      # zero for a front of one point
         share = round(front["mixture_band_area_decades2"]["total"] / attained, 3) if attained else None
+        beaten = [round(c["block_envelope_above_mixture_area_decades2"] / c["block_envelope_band_area_decades2"], 3)
+                  for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
               f"lifted {lifts}; timing noise: no lift up to x{noise['largest_factor_without_lift']}, first at "
               f"x{noise['smallest_factor_with_lift']}; a lift needs k=2 cheaper by "
               f"x{margin['k2_cheaper_first_factor_with_lift']} (cost ratio k=2/k=1 "
               f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
-              f"band; envelope with its own domain {m['block_envelope_own_domain']}; "
+              f"band, of the envelope band between blocks {beaten} lies above the mixture line; envelope with its own "
+              f"domain {m['block_envelope_own_domain']}; "
               f"map {m['counts']}; readings {m['per_reading']}; "
               f"checks {case['checks']}",
               file=sys.stderr)

@@ -193,6 +193,46 @@ class TestFront(unittest.TestCase):
             self.assertAlmostEqual(math.exp(log_gap[i]) * oracle.pp.error_at_time(times, errors, t), a + b * t,
                                    places=12)
 
+    @staticmethod
+    def _above_mixture(k1_chord):
+        """Area of max(0, ln(envelope / mixture)) on (4 s, 0.1) -- (9 s, 0.05), by a quadrature of its own.
+
+        The envelope is the smaller of the two in-block values: ``k1_chord`` and the k = 2 chords
+        (3 s, 0.8) -- (5 s, 0.7) -- (9 s, 0.05) of ``_cross_block``.
+        """
+        def power(t0, e0, t1, e1, x):
+            return e0 * (x / t0) ** (math.log(e1 / e0) / math.log(t1 / t0))
+        x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
+        k2 = np.where(x >= 5.0, power(5.0, 0.7, 9.0, 0.05, x), power(3.0, 0.8, 5.0, 0.7, x))
+        gap = np.maximum(np.log(np.minimum(k1_chord(power, x), k2) / (0.14 - 0.01 * x)), 0.0)
+        return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+
+    def test_the_envelope_band_above_the_mixture_line(self):
+        # _cross_block: the k = 1 floor 0.1 is held behind 4 s, the mixture line falls from 0.1, and the k = 2
+        # chord meets it only at 9 s. The envelope lies above the line on the whole chord, so the part above
+        # it is the envelope band less the mixture band.
+        (chord,) = oracle._front(_cross_block(), 8)["chords_between_blocks"]
+        above = chord["block_envelope_above_mixture_area_decades2"]
+        self.assertAlmostEqual(above, chord["block_envelope_band_area_decades2"] - chord["mixture_band_area_decades2"],
+                               places=14)
+        self.assertAlmostEqual(above, self._above_mixture(lambda power, x: np.full_like(x, 0.1)), delta=1e-7)
+        self.assertGreater(above, 0.02)
+        # A k = 1 point just behind the k = 2 front point, (9.5 s, 0.051), is dominated and leaves the front
+        # alone, but the k = 1 chord to it runs below the mixture line: there a mixture does not beat the
+        # envelope, and only the part above the line counts (the difference of the two bands is negative).
+        rows = _cross_block()
+        for p in rows:
+            if p["n_solve"] == 8 and p["median_wall_time_s"] == 8.0:
+                p["median_wall_time_s"], p["mean_rel_l2"] = 9.5, 0.051
+        (dipped,) = oracle._front(rows, 8)["chords_between_blocks"]
+        self.assertEqual((dipped["from"]["time_s"], dipped["to"]["time_s"]), (4.0, 9.0))
+        self.assertEqual(dipped["mixture_band_area_decades2"], chord["mixture_band_area_decades2"])
+        self.assertLess(dipped["block_envelope_band_area_decades2"], dipped["mixture_band_area_decades2"])
+        above = dipped["block_envelope_above_mixture_area_decades2"]
+        self.assertAlmostEqual(above, self._above_mixture(lambda power, x: power(4.0, 0.1, 9.5, 0.051, x)),
+                               delta=1e-7)
+        self.assertTrue(1e-4 < above < dipped["block_envelope_band_area_decades2"])
+
     def test_the_mixture_area_is_split_by_chord_type_and_free_of_units(self):
         front = oracle._front(_cross_block(), 8)
         mixture, attained = front["mixture_band_area_decades2"], front["attained_band_area_decades2"]
@@ -211,9 +251,11 @@ class TestFront(unittest.TestCase):
                    for (t0, e0), (t1, e1) in (((9.0, 0.05), (17.0, 0.02)), ((17.0, 0.02), (33.0, 0.015))))
         self.assertAlmostEqual(mixture["inside_one_block"], 4 * same + tail, places=10)
         # Seconds or milliseconds, another error scale: ratios only, the areas stay.
-        other = oracle._front(_scaled(_cross_block(), 1e-3, 0.1), 8)["mixture_band_area_decades2"]
+        scaled = oracle._front(_scaled(_cross_block(), 1e-3, 0.1), 8)
         for kind in ("between_blocks", "inside_one_block"):
-            self.assertAlmostEqual(other[kind], mixture[kind], places=10)
+            self.assertAlmostEqual(scaled["mixture_band_area_decades2"][kind], mixture[kind], places=10)
+        self.assertAlmostEqual(scaled["chords_between_blocks"][0]["block_envelope_above_mixture_area_decades2"],
+                               chord["block_envelope_above_mixture_area_decades2"], places=10)
 
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
