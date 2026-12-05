@@ -2210,6 +2210,26 @@ class TestRefinementSensitivity(unittest.TestCase):
         self.assertEqual([c.verdict for c in report.context], ["H0", "advantage"])
         self.assertFalse(report.interpolation_robust)
 
+    def test_the_reading_core_is_the_report_without_the_decision(self):
+        # The pilot oracle (scripts/oracles/e1d_refinement_sensitivity_pilot.py) reads pilot points over a
+        # grid of hypothetical outcomes with _sensitivity_readings: it must be exactly what the report holds
+        # for the decision's checked points, outcome and lattice, in every case the class pins.
+        mirror = _registered_curve(self.times, [0.68 / t for t in self.times], n=32,
+                                   k2_times=[1.5 * t for t in self.times],
+                                   k2_errors=[0.561 / (1.5 * t) for t in self.times])
+        cases = (("dominated", self.planted(), 3.92), ("F3", self.planted((3.92, 0.156)), 3.92),
+                 ("below the chord", self.planted((3.92, 0.101)), 3.92), ("mirror", mirror, 4.0))
+        for name, curve, latency in cases:
+            with self.subTest(name):
+                decision = pp.decide_preregistered(**self.kwargs(curve, latency=latency))
+                report = pp.refinement_sensitivity(**self.kwargs(curve, latency=latency))
+                union, fronts, guarded, context, lifts = pp._sensitivity_readings(
+                    decision.provenance["baseline_points"], decision.n, decision.rules[0].gino_upper_rel_l2,
+                    decision.gino_latency_s)
+                self.assertEqual((union.verdict, fronts[-1]), (report.registered_verdict, union))
+                self.assertEqual((fronts, guarded, context, lifts),
+                                 (report.fronts, report.guarded, report.context, report.chord_lifts))
+
     def test_the_decisions_checks_apply_first(self):
         with self.assertRaisesRegex(pp.DecisionInputError, "are not the registered steps"):
             pp.refinement_sensitivity(**self.kwargs(_curve_points(self.times, self.curve, n=32)))
@@ -2222,7 +2242,10 @@ class TestRefinementSensitivity(unittest.TestCase):
             calls.append(len(times))
             return real(upper, latency * (2.0 if len(times) == 14 and len(calls) > 1 else 1.0), times, errors)
 
-        with mock.patch.object(pp, "_rules", side_effect=other_on_the_union):
+        # The tripwire fires before any guarded or context reading or lift is computed (as before the
+        # reading core was split out): a later reading that raised on the inconsistent state would hide it.
+        with mock.patch.object(pp, "_rules", side_effect=other_on_the_union), \
+                mock.patch.object(pp, "_guarded_reading", side_effect=AssertionError("read after the tripwire")):
             with self.assertRaisesRegex(pp.DecisionProvenanceError, "does not reproduce the decision record"):
                 pp.refinement_sensitivity(**self.kwargs(self.planted()))
         self.assertEqual(calls, [14, 7, 7, 14])     # the decision, k = 1, k = 2, all blocks

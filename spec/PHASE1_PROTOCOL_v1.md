@@ -847,6 +847,91 @@ the decision by `decision_record_sha256`) holds:
   to 1.36 (triangle) and 1.06 (torus) times stricter than the block envelope
   (largest of 2000 log-spaced abscissae on the chord, not an exact maximum)
   (`results/2026-12-03_e1d-sensitivity-r2_local-gate.log`).
+- Pilot on eight lattices, five of them registered (2026-12-04,
+  `scripts/oracles/e1d_refinement_sensitivity_pilot.py`, every run source
+  bound): per domain and `N` in 16, 32, 64, 128, 50 pilot samples (10 timed)
+  through `registered_baseline_curve`. Five of these eight (domain, `N`) pairs
+  are registered (triangle 16, 32, 64, 128, torus 32). Dataset seed 1 on all
+  eight (`results/2026-12-04_e1d-refinement-sensitivity-pilot.json`, re-read
+  with the corrected oracle in `..._reread.json`), a repeat of seed 1 and
+  seeds 2 and 3 for `N` = 16, 32, 64 (`results/2026-12-04_e1d-pilot_*.json`).
+  Each curve is read by the reading core of this report
+  (`_sensitivity_readings`), also over a grid of 2346 hypothetical GINO
+  outcomes (51 latencies 1e-4..10 s x 46 bounds 1e-5..10^-0.5).
+  - No lift over either block in any of the 26 curves. Errors are
+    deterministic, times are not: a repeat moves a median by a factor
+    0.81-1.10 (at most 1.24 = 1 / 0.81) and two points of one lattice against
+    each other by at most 1.34; the 95 % bootstrap interval of one median
+    reaches from -29 % to +36 %. Computed on the stored points, a lift needs
+    the whole `k = 2` block to get cheaper against `k = 1` by a factor
+    2.6-6.6 (1.60-2.57 per point, spread both ways); a dearer `k = 2` gives
+    none up to a factor 40; no corner of the box `[1/1.5, 1.5]^14` lifts.
+    With every time multiplied by an independent log-uniform factor in
+    `[1/f, f]` (seeded, 2000 draws per step of 1.1, 1.25, 1.5, 2, 4) no draw
+    lifts up to `f = 1.5`, 0-47 draws lift at `f = 2`, 53-411 at `f = 4`.
+    These margins hold for this machine's cost ratio between `k = 2` and
+    `k = 1`; they say nothing about another machine or solver.
+  - The guarded readings remove no claim in any cell (they cannot add one, by
+    construction). That follows from "no lift" and is no second finding: on these data the registered rule and both guards cannot
+    be told apart.
+  - The front is always one `k = 1` block followed by one `k = 2` block. The
+    chord between them spans 31.7-57.1 % of the front's log-time range; the
+    measured points lie up to `e0 / e1` = 1.29-1.47 (triangle) and
+    1.004-1.08 (torus) above the registered value there, depending on the
+    seed.
+  - `interpolation_robust` is false in 14-38 cells of the eight maps of the
+    first run (12-48 over all 26 maps; 1.1-2.1 % of the cells of the first
+    run where the registered rule is evaluable), each
+    time because a context reading turns a registered `H0` into `advantage`.
+    Only 0-9 of them sit on the chord between the blocks (`"block_envelope"`
+    itself turns 0-9); the others sit on a chord inside one block, where only
+    `"attained_points"` disagrees. The context readings read only where the
+    registered rule is evaluable, so this does not count what a block
+    envelope with its own domain would turn.
+  - Cell counts depend on the grid (step 1.259 against a band 1.00-1.08 thick
+    on the torus: a grid row hits it or misses it) and move with the timing
+    (repeat of seed 1: 14 -> 23 cells on torus 16 at bitwise equal errors).
+    The grid-free form is the log-log area between the registered front and a
+    reading, in square decades: 0.17-0.40 for the measured points, 0.0005-0.075
+    for the block envelope; the repeat moves the first by at most 4 % and
+    the second by at most 11 %. Neither is a probability, and the areas move
+    with the dataset seed (block envelope on torus 16: 0.0094, 0.0082,
+    0.0005 for seeds 1, 2, 3).
+  - The `N = 32` errors and the dataset digest equal the committed pilot r2
+    bitwise. Pilot ids, 50 samples, this machine's times, hypothetical GINO
+    side: not a Phase 1 result.
+  - Three more readings of the same stored points (oracle v3, 2026-12-05,
+    `results/2026-12-05_e1d-pilot-v3_*.json`, source bound to 69f392a,
+    nothing measured anew; an independent review reproduced every stored
+    number from the points and corrected the first wording):
+    (1) the margin of "no lift" is computed by the oracle itself (`lift_margin`)
+    and tested against a closed form, with this machine's cost ratio beside it
+    (`k = 2` costs 1.9-10.6 times `k = 1` at equal step count);
+    (2) the mixture line: using one of two measured configurations on a part of
+    the samples and the other on the rest attains, in mean error and mean time,
+    the straight line between their points. The registered log-log chord lies
+    below it. Computed between neighbouring front points, 37-47 % of the area
+    between the registered front and the measured points lies below the
+    mixture line too (a registered `H0` there rests on a value neither a point
+    nor a mixture of the two neighbours attains), 53-63 % above it. In 3 of
+    the 26 curves the front is not convex in linear coordinates and a mixture
+    of two points further apart reaches below the registered front (one-off
+    computation in the gate log, not in the oracle). On the chord between the
+    blocks the mixture line is at most 7-12 % (triangle) and 0.1-2 % (torus)
+    above the registered value, and 55-78 % of the band a block envelope would
+    turn lies above the line if mean times equal the stored medians; with
+    every mean time 5 % above its median that share is 49-71 %, with 10 %
+    43-65 %, with 25 % 30-50 % (on the triangle below one half in 3, 9 and 13
+    of 13 curves). The line holds for means. Under the registered statistic
+    (median time, mean error) a mixture is no meaningful comparison at all: a
+    little more than half of the samples on the faster configuration gives
+    its median time and about the mean error of both. The registered family
+    holds single configurations. This is context, not a rule;
+    (3) a block envelope read with its own domain (floor held behind the
+    slowest front point, fastest point above the coarsest error) adds 96-873
+    cells per map outside the registered domain against 0-9 inside and removes
+    none. Both regions are unbounded: the count measures the window of the
+    map, and the domain would have to be decided with the reading.
 
 **Limits.** The report shows whether a verdict depends on the reading between
 measured points; it does not say which reading is right. The registered rule

@@ -1,0 +1,312 @@
+ADR-003 E1d pilot, oracle v3 (PR #118) -- three more readings of the stored points; local gate, 2026-12-05
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.6, coverage 7.17.4
+commits: a8f6d1a (lift margin, mixture chord, envelope with its own domain) | 1b54f9e (envelope band above the
+  mixture line) | 7b399bb (first docs) | fb9c1a4 (SOURCES times) | 69f392a (review findings, code) | this commit
+  (review findings, docs; results re-read at 69f392a)
+Nothing was measured anew and no rule changed. The 26 curves of 2026-12-04 were read again.
+
+A. What was built (scripts/oracles/e1d_refinement_sensitivity_pilot.py, schema v3)
+ A1 lift_margin: every k = 2 time divided (cheaper) or multiplied (dearer) by 1.005 ** m, m = 0 .. up to a factor
+    40, exact chord lift recomputed per rung, first factor with a lift; cost ratio k = 2 / k = 1 at equal step
+    count. Replaces the one-off script of section E of results/2026-12-04_e1d-pilot_local-gate.log.
+ A2 mixture chord: straight line between two neighbouring front points (what a mixture of the two configurations
+    over the samples attains in mean error and mean time); log-log area between it and the registered chord per
+    chord and per front (split by chord type); on a chord between two blocks also the part of the block-envelope
+    band above the line, area of max(0, ln(envelope / mixture)), and that part again for mean times 5, 10, 25 %
+    above the stored medians.
+ A3 block envelope with its own domain: on the map, counted apart where the registered rule does not evaluate
+    (behind the slowest front point: floor held; above the coarsest front error: fastest point), with the check
+    own_domain_claims_are_classified.
+ Tests: 13 new in src/toolkit/test_e1d_pilot_oracle.py (40 there, 1560 discovered).
+ Mutants: 25 new, 3 retargeted to changed lines (they had gone STALE); catalogue 401.
+
+B. Single runs of the oracle mutants (before the full probe)
+ at the tree of a8f6d1a: all 33 oracle mutants then in the catalogue, each KILLED by its named test.
+ at the tree of 69f392a: all 41 oracle mutants, each KILLED by its named test (one was STALE in that run, was
+    retargeted and then KILLED).
+ On the way (my own tests, before the review): one mutant SURVIVED (ladder one rung longer; the test used a
+    limit too far from the lift) -> the test ends the ladder one rung below the lift. One was KILLED_ELSEWHERE
+    (it expected a second test that cannot see it) -> expectation corrected.
+
+C. Bound re-readings (--reread, tree clean for the whole run, source bound to 69f392a, each exit 0, passed=True)
+   results/2026-12-04_e1d-refinement-sensitivity-pilot.json -> results/2026-12-05_e1d-pilot-v3_run-a.json   (8 cases)
+   results/2026-12-04_e1d-pilot_seed1-rep2.json             -> results/2026-12-05_e1d-pilot-v3_seed1-rep2.json (6)
+   results/2026-12-04_e1d-pilot_seed2.json                  -> results/2026-12-05_e1d-pilot-v3_seed2.json      (6)
+   results/2026-12-04_e1d-pilot_seed3.json                  -> results/2026-12-05_e1d-pilot-v3_seed3.json      (6)
+ The stored fronts, chord lifts and map counts of each source file come back (check inside --reread).
+ Two earlier sets of re-readings (at a8f6d1a, not committed; at 1b54f9e, committed in 7b399bb and replaced here)
+ gave the same numbers for every field they had.
+
+D. Summary of the four files (script below, run on results/; output verbatim)
+   | """Summary of the v3 re-readings: python summary.py <results dir>"""
+   | import json, sys, pathlib
+   | R = pathlib.Path(sys.argv[1])
+   | RUNS = {"a": "2026-12-05_e1d-pilot-v3_run-a.json", "c": "2026-12-05_e1d-pilot-v3_seed1-rep2.json",
+   |         "d2": "2026-12-05_e1d-pilot-v3_seed2.json", "d3": "2026-12-05_e1d-pilot-v3_seed3.json"}
+   | allm, allp, alls, allr, allown = [], [], [], [], []
+   | for run, name in RUNS.items():
+   |     rep = json.loads((R / name).read_text())
+   |     print(f"== run {run}: {name} schema={rep['schema']} passed={rep['passed']} "
+   |           f"source={rep.get('source_revision') or rep.get('source')}")
+   |     for c in rep["cases"]:
+   |         m, f, own = c["lift_margin"], c["front"], c["decision_map"]["block_envelope_own_domain"]
+   |         att, mix = f["attained_band_area_decades2"], f["mixture_band_area_decades2"]
+   |         share = mix["total"] / att["total"]
+   |         cross = [ch["mixture_over_registered_max"] for ch in f["chords_between_blocks"]]
+   |         ratio = m["cost_ratio_k2_over_k1_at_equal_steps"]
+   |         print(f"{c['domain'][:8]:9s} N={c['n']:<3d} lifted={m['lifted_as_measured']} cheaper={m['k2_cheaper_first_factor_with_lift']:.3f} "
+   |               f"per-point={m['k2_cheaper_per_point_equivalent']:.3f} dearer={m['k2_dearer_first_factor_with_lift']} "
+   |               f"ratio=[{ratio[0]:.2f}, {ratio[1]:.2f}] | mix total={mix['total']:.4f} (between {mix['between_blocks']:.4f}) "
+   |               f"att={att['total']:.4f} share={share:.3f} cross-chord max={max(cross):.4f} | own adds={own['adds_claim']} "
+   |               f"(in {own['adds_in_registered_domain']}, behind {own['adds_runtime_rule_behind_slowest_front_point']}, "
+   |               f"above {own['adds_accuracy_rule_above_coarsest_front_error']}) removes={own['removes_claim']} "
+   |               f"checks={all(c['checks'].values())}")
+   |         allm.append(m["k2_cheaper_first_factor_with_lift"]); allp.append(m["k2_cheaper_per_point_equivalent"])
+   |         alls.append(share); allr += ratio; allown.append(own)
+   |         assert m["k2_dearer_first_factor_with_lift"] is None and not m["lifted_as_measured"]
+   | print(f"curves {len(allm)}; cheaper {min(allm):.3f}-{max(allm):.3f}; per point {min(allp):.3f}-{max(allp):.3f}; "
+   |       f"cost ratio {min(allr):.2f}-{max(allr):.2f}; mixture share {min(alls):.3f}-{max(alls):.3f}")
+   | for k in ("adds_claim", "adds_in_registered_domain", "adds_runtime_rule_behind_slowest_front_point",
+   |           "adds_accuracy_rule_above_coarsest_front_error", "removes_claim"):
+   |     v = [o[k] for o in allown]; print(f"own {k}: {min(v)}-{max(v)}")
+   | print("== envelope band above the mixture line, per chord between blocks")
+   | lo = []
+   | for run, name in RUNS.items():
+   |     rep = json.loads((R / name).read_text())
+   |     for c in rep["cases"]:
+   |         for ch in c["front"]["chords_between_blocks"]:
+   |             env, ab, mx = ch["block_envelope_band_area_decades2"], ch["block_envelope_above_mixture_area_decades2"], ch["mixture_band_area_decades2"]
+   |             lo.append((run, c["domain"][:8], c["n"], ab / env))
+   |             print(f"{run:3s} {c['domain'][:8]:9s} N={c['n']:<3d} env={env:.4f} above={ab:.4f} share={ab/env:.3f} mix={mx:.4f} env/reg max={ch['block_envelope_over_registered_max']:.3f} mix/reg max={ch['mixture_over_registered_max']:.3f}")
+   | for dom in ("triangle", "torus_pe"):
+   |     v = [x[3] for x in lo if x[1] == dom]; print(dom, f"share above {min(v):.3f}-{max(v):.3f} over {len(v)} chords")
+   | print("== the same part if every mean time were f times the stored median (share of the envelope band between blocks)")
+   | sh = {}
+   | for run, name in RUNS.items():
+   |     rep = json.loads((R / name).read_text())
+   |     for c in rep["cases"]:
+   |         for ch in c["front"]["chords_between_blocks"]:
+   |             env = ch["block_envelope_band_area_decades2"]
+   |             row = {"1": ch["block_envelope_above_mixture_area_decades2"] / env,
+   |                    **{f: a / env for f, a in ch["block_envelope_above_mixture_if_mean_over_median"].items()}}
+   |             print(f"{run:3s} {c['domain'][:8]:9s} N={c['n']:<3d} " + "  ".join(f"f={f}: {v:.3f}" for f, v in row.items()))
+   |             for f, v in row.items():
+   |                 sh.setdefault((c["domain"][:8], f), []).append(v)
+   | for (dom, f), v in sh.items():
+   |     print(f"{dom} f={f}: {min(v):.3f}-{max(v):.3f}; below one half in {sum(x < 0.5 for x in v)} of {len(v)}")
+
+ output:
+   == run a: 2026-12-05_e1d-pilot-v3_run-a.json schema=hexantk_e1d_refinement_sensitivity_pilot_v3 passed=True source={'bound': True, 'git_sha': '69f392ab3292a5b9e92adf0fd363ca9e79d4b7a3', 'github_sha': None, 'worktree_dirty': False}
+   triangle  N=16  lifted=False cheaper=3.411 per-point=1.847 dearer=None ratio=[1.94, 3.47] | mix total=0.1023 (between 0.0210) att=0.2384 share=0.429 cross-chord max=1.1017 | own adds=874 (in 4, behind 870, above 0) removes=0 checks=True
+   triangle  N=32  lifted=False cheaper=2.996 per-point=1.731 dearer=None ratio=[3.17, 5.43] | mix total=0.1263 (between 0.0235) att=0.3225 share=0.392 cross-chord max=1.1014 | own adds=582 (in 6, behind 576, above 0) removes=0 checks=True
+   triangle  N=64  lifted=False cheaper=4.601 per-point=2.145 dearer=None ratio=[6.01, 7.66] | mix total=0.1392 (between 0.0283) att=0.3684 share=0.378 cross-chord max=1.1087 | own adds=314 (in 8, behind 306, above 0) removes=0 checks=True
+   triangle  N=128 lifted=False cheaper=5.505 per-point=2.346 dearer=None ratio=[8.06, 10.10] | mix total=0.1493 (between 0.0340) att=0.3956 share=0.377 cross-chord max=1.1178 | own adds=105 (in 9, behind 96, above 0) removes=0 checks=True
+   torus_pe  N=16  lifted=False cheaper=4.021 per-point=2.005 dearer=None ratio=[2.39, 4.41] | mix total=0.0837 (between 0.0024) att=0.1793 share=0.467 cross-chord max=1.0132 | own adds=807 (in 0, behind 783, above 24) removes=0 checks=True
+   torus_pe  N=32  lifted=False cheaper=4.248 per-point=2.061 dearer=None ratio=[4.62, 7.02] | mix total=0.0944 (between 0.0048) att=0.2347 share=0.402 cross-chord max=1.0171 | own adds=518 (in 2, behind 483, above 33) removes=0 checks=True
+   torus_pe  N=64  lifted=False cheaper=6.621 per-point=2.573 dearer=None ratio=[6.93, 10.07] | mix total=0.0932 (between 0.0050) att=0.2526 share=0.369 cross-chord max=1.0166 | own adds=281 (in 3, behind 221, above 57) removes=0 checks=True
+   torus_pe  N=128 lifted=False cheaper=5.317 per-point=2.306 dearer=None ratio=[7.02, 9.15] | mix total=0.1019 (between 0.0042) att=0.2762 share=0.369 cross-chord max=1.0152 | own adds=143 (in 4, behind 55, above 84) removes=0 checks=True
+   == run c: 2026-12-05_e1d-pilot-v3_seed1-rep2.json schema=hexantk_e1d_refinement_sensitivity_pilot_v3 passed=True source={'bound': True, 'git_sha': '69f392ab3292a5b9e92adf0fd363ca9e79d4b7a3', 'github_sha': None, 'worktree_dirty': False}
+   triangle  N=16  lifted=False cheaper=3.261 per-point=1.806 dearer=None ratio=[1.92, 3.47] | mix total=0.1049 (between 0.0204) att=0.2430 share=0.432 cross-chord max=1.1003 | own adds=874 (in 4, behind 870, above 0) removes=0 checks=True
+   triangle  N=32  lifted=False cheaper=2.567 per-point=1.602 dearer=None ratio=[3.17, 4.50] | mix total=0.1231 (between 0.0215) att=0.3162 share=0.389 cross-chord max=1.0974 | own adds=582 (in 6, behind 576, above 0) removes=0 checks=True
+   triangle  N=64  lifted=False cheaper=4.312 per-point=2.076 dearer=None ratio=[5.64, 7.95] | mix total=0.1429 (between 0.0285) att=0.3742 share=0.382 cross-chord max=1.1091 | own adds=314 (in 8, behind 306, above 0) removes=0 checks=True
+   torus_pe  N=16  lifted=False cheaper=3.532 per-point=1.879 dearer=None ratio=[2.18, 4.06] | mix total=0.0807 (between 0.0020) att=0.1738 share=0.464 cross-chord max=1.0121 | own adds=807 (in 0, behind 783, above 24) removes=0 checks=True
+   torus_pe  N=32  lifted=False cheaper=3.864 per-point=1.966 dearer=None ratio=[3.75, 5.98] | mix total=0.0990 (between 0.0038) att=0.2427 share=0.408 cross-chord max=1.0152 | own adds=541 (in 2, behind 506, above 33) removes=0 checks=True
+   torus_pe  N=64  lifted=False cheaper=6.113 per-point=2.473 dearer=None ratio=[7.84, 9.93] | mix total=0.0942 (between 0.0051) att=0.2555 share=0.369 cross-chord max=1.0168 | own adds=281 (in 3, behind 221, above 57) removes=0 checks=True
+   == run d2: 2026-12-05_e1d-pilot-v3_seed2.json schema=hexantk_e1d_refinement_sensitivity_pilot_v3 passed=True source={'bound': True, 'git_sha': '69f392ab3292a5b9e92adf0fd363ca9e79d4b7a3', 'github_sha': None, 'worktree_dirty': False}
+   triangle  N=16  lifted=False cheaper=3.639 per-point=1.908 dearer=None ratio=[1.94, 5.50] | mix total=0.1020 (between 0.0221) att=0.2388 share=0.427 cross-chord max=1.1036 | own adds=874 (in 4, behind 870, above 0) removes=0 checks=True
+   triangle  N=32  lifted=False cheaper=2.996 per-point=1.731 dearer=None ratio=[3.19, 5.11] | mix total=0.1178 (between 0.0223) att=0.3063 share=0.385 cross-chord max=1.0987 | own adds=582 (in 6, behind 576, above 0) removes=0 checks=True
+   triangle  N=64  lifted=False cheaper=4.312 per-point=2.076 dearer=None ratio=[6.25, 7.59] | mix total=0.1407 (between 0.0294) att=0.3686 share=0.382 cross-chord max=1.1105 | own adds=313 (in 7, behind 306, above 0) removes=0 checks=True
+   torus_pe  N=16  lifted=False cheaper=3.657 per-point=1.912 dearer=None ratio=[2.24, 4.16] | mix total=0.0814 (between 0.0019) att=0.1763 share=0.462 cross-chord max=1.0115 | own adds=807 (in 0, behind 783, above 24) removes=0 checks=True
+   torus_pe  N=32  lifted=False cheaper=3.394 per-point=1.842 dearer=None ratio=[3.44, 5.71] | mix total=0.0941 (between 0.0045) att=0.2366 share=0.398 cross-chord max=1.0184 | own adds=540 (in 1, behind 506, above 33) removes=0 checks=True
+   torus_pe  N=64  lifted=False cheaper=5.673 per-point=2.382 dearer=None ratio=[7.66, 10.64] | mix total=0.1004 (between 0.0059) att=0.2682 share=0.374 cross-chord max=1.0200 | own adds=281 (in 3, behind 221, above 57) removes=0 checks=True
+   == run d3: 2026-12-05_e1d-pilot-v3_seed3.json schema=hexantk_e1d_refinement_sensitivity_pilot_v3 passed=True source={'bound': True, 'git_sha': '69f392ab3292a5b9e92adf0fd363ca9e79d4b7a3', 'github_sha': None, 'worktree_dirty': False}
+   triangle  N=16  lifted=False cheaper=3.343 per-point=1.828 dearer=None ratio=[2.00, 3.47] | mix total=0.0960 (between 0.0147) att=0.2200 share=0.437 cross-chord max=1.0714 | own adds=875 (in 2, behind 870, above 3) removes=0 checks=True
+   triangle  N=32  lifted=False cheaper=3.277 per-point=1.810 dearer=None ratio=[3.26, 5.67] | mix total=0.1149 (between 0.0164) att=0.2942 share=0.390 cross-chord max=1.0707 | own adds=586 (in 2, behind 576, above 8) removes=0 checks=True
+   triangle  N=64  lifted=False cheaper=4.312 per-point=2.076 dearer=None ratio=[6.11, 7.65] | mix total=0.1326 (between 0.0202) att=0.3500 share=0.379 cross-chord max=1.0766 | own adds=323 (in 2, behind 306, above 15) removes=0 checks=True
+   torus_pe  N=16  lifted=False cheaper=3.942 per-point=1.985 dearer=None ratio=[2.30, 4.11] | mix total=0.0793 (between 0.0001) att=0.1694 share=0.468 cross-chord max=1.0006 | own adds=807 (in 0, behind 783, above 24) removes=0 checks=True
+   torus_pe  N=32  lifted=False cheaper=3.902 per-point=1.975 dearer=None ratio=[3.86, 6.80] | mix total=0.0976 (between 0.0025) att=0.2403 share=0.406 cross-chord max=1.0096 | own adds=545 (in 6, behind 506, above 33) removes=0 checks=True
+   torus_pe  N=64  lifted=False cheaper=6.299 per-point=2.510 dearer=None ratio=[6.97, 9.81] | mix total=0.0963 (between 0.0025) att=0.2577 share=0.374 cross-chord max=1.0090 | own adds=287 (in 9, behind 221, above 57) removes=0 checks=True
+   curves 26; cheaper 2.567-6.621; per point 1.602-2.573; cost ratio 1.92-10.64; mixture share 0.369-0.468
+   own adds_claim: 105-875
+   own adds_in_registered_domain: 0-9
+   own adds_runtime_rule_behind_slowest_front_point: 55-870
+   own adds_accuracy_rule_above_coarsest_front_error: 0-84
+   own removes_claim: 0-0
+   == envelope band above the mixture line, per chord between blocks
+   a   triangle  N=16  env=0.0478 above=0.0268 share=0.560 mix=0.0210 env/reg max=1.337 mix/reg max=1.102
+   a   triangle  N=32  env=0.0583 above=0.0348 share=0.596 mix=0.0235 env/reg max=1.370 mix/reg max=1.101
+   a   triangle  N=64  env=0.0681 above=0.0398 share=0.584 mix=0.0283 env/reg max=1.386 mix/reg max=1.109
+   a   triangle  N=128 env=0.0751 above=0.0411 share=0.547 mix=0.0340 env/reg max=1.380 mix/reg max=1.118
+   a   torus_pe  N=16  env=0.0094 above=0.0071 share=0.751 mix=0.0024 env/reg max=1.072 mix/reg max=1.013
+   a   torus_pe  N=32  env=0.0121 above=0.0072 share=0.599 mix=0.0048 env/reg max=1.057 mix/reg max=1.017
+   a   torus_pe  N=64  env=0.0125 above=0.0075 share=0.598 mix=0.0050 env/reg max=1.055 mix/reg max=1.017
+   a   torus_pe  N=128 env=0.0113 above=0.0071 share=0.626 mix=0.0042 env/reg max=1.054 mix/reg max=1.015
+   c   triangle  N=16  env=0.0463 above=0.0259 share=0.560 mix=0.0204 env/reg max=1.332 mix/reg max=1.100
+   c   triangle  N=32  env=0.0547 above=0.0332 share=0.607 mix=0.0215 env/reg max=1.365 mix/reg max=1.097
+   c   triangle  N=64  env=0.0670 above=0.0385 share=0.574 mix=0.0285 env/reg max=1.377 mix/reg max=1.109
+   c   torus_pe  N=16  env=0.0086 above=0.0066 share=0.771 mix=0.0020 env/reg max=1.072 mix/reg max=1.012
+   c   torus_pe  N=32  env=0.0108 above=0.0070 share=0.648 mix=0.0038 env/reg max=1.058 mix/reg max=1.015
+   c   torus_pe  N=64  env=0.0125 above=0.0074 share=0.590 mix=0.0051 env/reg max=1.055 mix/reg max=1.017
+   d2  triangle  N=16  env=0.0516 above=0.0295 share=0.572 mix=0.0221 env/reg max=1.355 mix/reg max=1.104
+   d2  triangle  N=32  env=0.0571 above=0.0348 share=0.609 mix=0.0223 env/reg max=1.374 mix/reg max=1.099
+   d2  triangle  N=64  env=0.0691 above=0.0397 share=0.574 mix=0.0294 env/reg max=1.381 mix/reg max=1.110
+   d2  torus_pe  N=16  env=0.0082 above=0.0063 share=0.767 mix=0.0019 env/reg max=1.067 mix/reg max=1.012
+   d2  torus_pe  N=32  env=0.0127 above=0.0082 share=0.644 mix=0.0045 env/reg max=1.070 mix/reg max=1.018
+   d2  torus_pe  N=64  env=0.0149 above=0.0091 share=0.607 mix=0.0059 env/reg max=1.068 mix/reg max=1.020
+   d3  triangle  N=16  env=0.0335 above=0.0189 share=0.563 mix=0.0147 env/reg max=1.232 mix/reg max=1.071
+   d3  triangle  N=32  env=0.0428 above=0.0264 share=0.616 mix=0.0164 env/reg max=1.265 mix/reg max=1.071
+   d3  triangle  N=64  env=0.0501 above=0.0299 share=0.597 mix=0.0202 env/reg max=1.272 mix/reg max=1.077
+   d3  torus_pe  N=16  env=0.0005 above=0.0004 share=0.777 mix=0.0001 env/reg max=1.004 mix/reg max=1.001
+   d3  torus_pe  N=32  env=0.0072 above=0.0047 share=0.656 mix=0.0025 env/reg max=1.037 mix/reg max=1.010
+   d3  torus_pe  N=64  env=0.0070 above=0.0045 share=0.641 mix=0.0025 env/reg max=1.033 mix/reg max=1.009
+   triangle share above 0.547-0.616 over 13 chords
+   torus_pe share above 0.590-0.777 over 13 chords
+   == the same part if every mean time were f times the stored median (share of the envelope band between blocks)
+   a   triangle  N=16  f=1: 0.560  f=1.05: 0.493  f=1.1: 0.437  f=1.25: 0.315
+   a   triangle  N=32  f=1: 0.596  f=1.05: 0.543  f=1.1: 0.497  f=1.25: 0.388
+   a   triangle  N=64  f=1: 0.584  f=1.05: 0.539  f=1.1: 0.499  f=1.25: 0.404
+   a   triangle  N=128 f=1: 0.547  f=1.05: 0.506  f=1.1: 0.471  f=1.25: 0.384
+   a   torus_pe  N=16  f=1: 0.751  f=1.05: 0.683  f=1.1: 0.623  f=1.25: 0.477
+   a   torus_pe  N=32  f=1: 0.599  f=1.05: 0.554  f=1.1: 0.514  f=1.25: 0.417
+   a   torus_pe  N=64  f=1: 0.598  f=1.05: 0.558  f=1.1: 0.521  f=1.25: 0.432
+   a   torus_pe  N=128 f=1: 0.626  f=1.05: 0.582  f=1.1: 0.543  f=1.25: 0.447
+   c   triangle  N=16  f=1: 0.560  f=1.05: 0.490  f=1.1: 0.433  f=1.25: 0.309
+   c   triangle  N=32  f=1: 0.607  f=1.05: 0.550  f=1.1: 0.501  f=1.25: 0.386
+   c   triangle  N=64  f=1: 0.574  f=1.05: 0.529  f=1.1: 0.488  f=1.25: 0.392
+   c   torus_pe  N=16  f=1: 0.771  f=1.05: 0.696  f=1.1: 0.630  f=1.25: 0.471
+   c   torus_pe  N=32  f=1: 0.648  f=1.05: 0.597  f=1.1: 0.552  f=1.25: 0.442
+   c   torus_pe  N=64  f=1: 0.590  f=1.05: 0.549  f=1.1: 0.513  f=1.25: 0.424
+   d2  triangle  N=16  f=1: 0.572  f=1.05: 0.509  f=1.1: 0.456  f=1.25: 0.337
+   d2  triangle  N=32  f=1: 0.609  f=1.05: 0.555  f=1.1: 0.507  f=1.25: 0.396
+   d2  triangle  N=64  f=1: 0.574  f=1.05: 0.530  f=1.1: 0.491  f=1.25: 0.397
+   d2  torus_pe  N=16  f=1: 0.767  f=1.05: 0.694  f=1.1: 0.630  f=1.25: 0.475
+   d2  torus_pe  N=32  f=1: 0.644  f=1.05: 0.592  f=1.1: 0.546  f=1.25: 0.434
+   d2  torus_pe  N=64  f=1: 0.607  f=1.05: 0.566  f=1.1: 0.528  f=1.25: 0.437
+   d3  triangle  N=16  f=1: 0.563  f=1.05: 0.490  f=1.1: 0.432  f=1.25: 0.304
+   d3  triangle  N=32  f=1: 0.616  f=1.05: 0.562  f=1.1: 0.515  f=1.25: 0.402
+   d3  triangle  N=64  f=1: 0.597  f=1.05: 0.551  f=1.1: 0.511  f=1.25: 0.414
+   d3  torus_pe  N=16  f=1: 0.777  f=1.05: 0.708  f=1.1: 0.647  f=1.25: 0.497
+   d3  torus_pe  N=32  f=1: 0.656  f=1.05: 0.609  f=1.1: 0.567  f=1.25: 0.463
+   d3  torus_pe  N=64  f=1: 0.641  f=1.05: 0.599  f=1.1: 0.561  f=1.25: 0.467
+   triangle f=1: 0.547-0.616; below one half in 0 of 13
+   triangle f=1.05: 0.490-0.562; below one half in 3 of 13
+   triangle f=1.1: 0.432-0.515; below one half in 9 of 13
+   triangle f=1.25: 0.304-0.414; below one half in 13 of 13
+   torus_pe f=1: 0.590-0.777; below one half in 0 of 13
+   torus_pe f=1.05: 0.549-0.708; below one half in 0 of 13
+   torus_pe f=1.1: 0.513-0.647; below one half in 0 of 13
+   torus_pe f=1.25: 0.417-0.497; below one half in 13 of 13
+
+E. Independent review of the first docs (7b399bb) and of the code at 1b54f9e
+ A separate reviewer rebuilt, from the stored points only (no oracle, no toolkit), the attained and mixture band
+ areas, the cross-chord maximum, the envelope band and its part above the line, the cost ratios, the lift
+ margins and the own-domain counts of all 26 curves. Largest relative deviation from the stored JSON: 3e-14
+ (areas), 0 (cost ratios, margins, counts). Every range in ADR, spec and ROADMAP came back. No bug found that
+ affects a stored number. Findings and what was done:
+ E1 P1 (my error): "a value neither a point nor a mixture attains" holds for mixtures of the two NEIGHBOURING
+    front points only. In 3 of 26 curves the front is not convex in linear coordinates and a mixture of two
+    points further apart reaches below the registered front. -> wording corrected in ADR, spec, ROADMAP and the
+    oracle docstring, with the correction in the open. The numbers below are from a one-off script on the stored
+    points (the oracle does not compute the convex hull of all points):
+      | """Mixtures of front points that are not neighbours: where the front is not convex in linear coordinates.
+      | Reads the stored points only (numpy, no toolkit): python hull.py <results dir>"""
+      | import json, math, pathlib, sys
+      | import numpy as np
+      | R = pathlib.Path(sys.argv[1]); LN10 = math.log(10.0)
+      | found = 0
+      | for name in ("run-a", "seed1-rep2", "seed2", "seed3"):
+      |     rep = json.loads((R / f"2026-12-05_e1d-pilot-v3_{name}.json").read_text())
+      |     for c in rep["cases"]:
+      |         pts = sorted((p["median_wall_time_s"], p["mean_rel_l2"]) for p in c["points"])
+      |         front = []
+      |         for t, e in pts:                                   # Pareto front: time up, error strictly down
+      |             if not front or e < front[-1][1]:
+      |                 front.append((t, e))
+      |         hull = []                                          # lower convex hull in linear coordinates
+      |         for q in front:
+      |             while len(hull) >= 2 and ((hull[-1][0] - hull[-2][0]) * (q[1] - hull[-2][1])
+      |                                       - (hull[-1][1] - hull[-2][1]) * (q[0] - hull[-2][0])) <= 0.0:
+      |                 hull.pop()
+      |             hull.append(q)
+      |         off = [q for q in front if q not in hull]
+      |         if not off:
+      |             continue
+      |         found += 1
+      |         ft, fe = np.array([q[0] for q in front]), np.array([q[1] for q in front])
+      |         ht, he = np.array([q[0] for q in hull]), np.array([q[1] for q in hull])
+      |         x = np.linspace(math.log(ft[0]), math.log(ft[-1]), 400001)
+      |         registered = np.interp(x, np.log(ft), np.log(fe))  # log-log chords of the front
+      |         mix = np.log(np.interp(np.exp(x), ht, he))         # best mixture of any two front points
+      |         below = np.maximum(registered - mix, 0.0)
+      |         area = float(((below[:-1] + below[1:]) / 2.0 * np.diff(x)).sum()) / LN10 ** 2
+      |         worst = max((e / float(np.interp(t, ht, he)), t, e) for t, e in off)
+      |         (chord,) = c["front"]["chords_between_blocks"]
+      |         print(f"{name:10s} {c['domain'][:8]:9s} N={c['n']:<3d} front points off the hull: {len(off)}; worst lies "
+      |               f"{100 * (worst[0] - 1):.1f} % above a mixture of its neighbours on the hull (t={worst[1]:.6g} s, "
+      |               f"e={worst[2]:.4g}); area where that mixture is below the registered front: {area:.4f} decades^2 "
+      |               f"(block-envelope band between the blocks: {chord['block_envelope_band_area_decades2']:.5f})")
+      | print(f"fronts not convex in linear coordinates: {found} of 26")
+    output:
+      run-a      torus_pe  N=16  front points off the hull: 1; worst lies 0.5 % above a mixture of its neighbours on the hull (t=0.00685002 s, e=0.00789); area where that mixture is below the registered front: 0.0003 decades^2 (block-envelope band between the blocks: 0.00944)
+      seed1-rep2 torus_pe  N=16  front points off the hull: 1; worst lies 0.5 % above a mixture of its neighbours on the hull (t=0.00661266 s, e=0.00789); area where that mixture is below the registered front: 0.0003 decades^2 (block-envelope band between the blocks: 0.00857)
+      seed3      torus_pe  N=16  front points off the hull: 1; worst lies 2.9 % above a mixture of its neighbours on the hull (t=0.0040719 s, e=0.008238); area where that mixture is below the registered front: 0.0039 decades^2 (block-envelope band between the blocks: 0.00048)
+      fronts not convex in linear coordinates: 3 of 26
+ E2 P1: table cell "Dreieck 64: 4.60 / 2.15" -> 2.14 (stored 2.1449).
+ E3 P1: ADR and ROADMAP named this gate log before it existed in the repository -> it is this file.
+ E4 P2: the median caveat hid its direction. Under the registered statistic (median time, mean error) a mixture
+    with a little more than half of the samples on the faster configuration has that configuration's median
+    time and about the mean error of both: the median is no usable cost for mixtures, and the mixture argument
+    lives in mean time only. -> said so in the ADR limits and in the spec.
+ E5 P2: "more than half of the band the block envelope turns lies above the mixture line" is not robust on the
+    triangle. The line is drawn through median-time points; mean times are not stored. -> the oracle now reports
+    the same part for mean time = f x median, f = 1.05, 1.1, 1.25 (section D, last block): triangle 49-56 %,
+    43-51 %, 30-41 % (below one half in 3, 9, 13 of 13 curves); torus 55-71 %, 51-65 %, 42-49.7 %. ADR point 3
+    carries the table and the owner note (iv) no longer says "spricht gegen B3" without the condition.
+ E6 P2: owner note (vi) read as a compromise between A and B3 and listed only what speaks for the mixture line.
+    -> rewritten: no option of the ADR, no proposal; what speaks for it and what against it (devised after
+    seeing the data, can only add claims, would have to apply inside a block as well, does not hold under the
+    registered median time).
+ E7 P3: "the count falls with N" covered only the first region; the second grows with N on the torus
+    (24 -> 84: 6, 11, 19, 28 latencies below the fastest point times 4, 3, 3, 3 bounds above the coarsest
+    error). -> said so.
+ E8 P3: "an unmeasured step lies approximately on the in-block chord" was not measured -> reworded as the
+    registered assumption; the pilot errors are not log-linear in the step count.
+ E9 P3: area shares are a log-log measure, not a share of outcomes -> said under the table.
+ E10 P3: three mutants survived TestLiftMargin (dearer always None; lift checked over k = 1 only; ladder from
+    m = 2): no fixture had a lift when k = 2 gets dearer or over the k = 2 front. -> fixture _mirror_far (the far
+    point belongs to k = 1; lift over the k = 2 front from 1.005 ** 135 on), three mutants in the catalogue.
+ E11 P3: a curve lifted as measured reported the first rung (1.005) -> the ladder starts at m = 0, such a curve
+    reports the factor 1; pinned.
+ E12 P3: int(log(limit) / log(step)) drops the last rung when the limit is an exact power of the step
+    (134.99999999999997 for 1.005 ** 135) -> floor(... + 1e-9); pinned by a test and a mutant. Irrelevant at 40.
+ E13 P3: the in-block mixture total was tested against the oracle's own helper; no front with two chords
+    between blocks. -> a quadrature of its own (_mixture_area); fixture _alternating (13 chords between blocks).
+ Not checked by the reviewer: the two literature citations, the mutation probe, the full suite.
+
+F. Gates
+ at 7b399bb, GitHub Actions: tests (cpu), stacked tests (cpu), gate, stacked gate, real GINO forward smoke
+    -> all success.
+ at the working tree of 7b399bb (code of 1b54f9e), local:
+    python -m coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py"
+       -> Ran 1555 tests in 317.329s, OK (skipped=8); 1557 discovered (2 DETAIL-only)
+    python -m coverage report -> TOTAL 7873 345 2932 237 94% (fail_under = 87)
+    python scripts/engine_gate.py -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+ at the working tree of this commit (code of 69f392a):
+    ruff check src scripts            -> All checks passed!
+    python -m compileall -q src       -> exit 0
+    python scripts/verify_sources.py  -> see the last line below
+    unittest test_e1d_pilot_oracle test_hex_timestep_contract -> Ran 80 tests, OK
+ SOURCES.md: the seven rows appended on 2026-12-05 before fb9c1a4 carried three estimated times, two of them
+    ahead of the clock; fb9c1a4 set them to the times of their commits. Hashes and texts unchanged; the rows exist on
+    this branch only.
+ pending at the time of this log: the full probe with 401 mutants (running at 69f392a) and the full suite at
+    the final tree; both follow in results/2026-12-05_full-probe-e1d-pilot-v3.log. Two earlier probe runs were
+    stopped because the catalogue changed and do not count (at a8f6d1a before the first mutant; at 1b54f9e at
+    113/395, all KILLED).
+
+G. Open, owner's decisions (nothing here decides them)
+ E1d: A / B1 / B2 / B3 / C. This reading is neutral between A, B1, B2. For B3 it adds an objection under a
+ condition (mean time as cost) and shows that the domain of the envelope outweighs its band. The mixture line
+ is no option of the ADR. Also open: the 1-ulp clamp; E1b / E1c / E2; freeing the preregistration (DRAFT).
+[VERIFY-SOURCES] 67 Toolkit-Eintraege + 21 Spec-Eintraege + 25 Script-Eintraege | Dateiliste: git (113 Dateien) | PASS
