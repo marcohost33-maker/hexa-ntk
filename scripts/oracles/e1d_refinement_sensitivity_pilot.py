@@ -65,9 +65,11 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    median: ``mean_wall_time_s`` (``CostAccuracyPoint``, arithmetic mean over the same timed calls as
    the median) is stored in each point, and per case ``mean_wall_times`` gives the range of mean
    over median over the points, the factor item 7 had to assume. A measurement fails its checks if
-   a point lacks a finite positive mean (``mean_wall_time_stored``); a report of v1 to v3 stored
-   medians only and is re-read without that check. Nothing of items 1 to 8 reads the means yet:
-   the re-assessment of B3 with measured means is the owner's next step, not this script's.
+   a point lacks a finite positive mean (``mean_wall_time_stored``); a re-read applies the same
+   check unless the stored report's schema is v1 to v3 (``_MEDIANS_ONLY``, medians only), decided
+   by the schema and not by the points, so a v4 report whose means are all gone fails. Nothing of
+   items 1 to 8 reads the means yet: the re-assessment of B3 with measured means is the owner's
+   next step, not this script's.
 
 ``--dataset-seed`` measures another pilot dataset (the cross-check against pilot r2 then does not
 apply and says so). ``--reread REPORT`` measures nothing: it takes the measured points of an earlier
@@ -140,6 +142,8 @@ from hex_heat_tri_reference_oracle import _report_source_binding, _source_revisi
 SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v4"
 _REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", "hexantk_e1d_refinement_sensitivity_pilot_v2",
                "hexantk_e1d_refinement_sensitivity_pilot_v3", SCHEMA)
+# Schemas that stored median times only; every later schema must carry a mean per point (item 9).
+_MEDIANS_ONLY = _REREADABLE[:3]
 R2_DATASET_SEED = 1
 FACTORIES = {"triangle_dirichlet": triangle_hex_lattice, "torus_periodic": torus_hex_lattice}
 # Registered id ranges of the preregistration (section 2 [D3]); the pilot must avoid all of them.
@@ -523,12 +527,15 @@ def _reproduces(read: dict, stored: dict) -> bool:
             and read["decision_map"]["per_reading"] == old_map["per_reading"])
 
 
-def _reread_case(stored: dict, dataset_seed: int) -> dict:
-    """One case of an earlier report read again from its measured points; the stored readings must come back."""
+def _reread_case(stored: dict, dataset_seed: int, *, means_required: bool) -> dict:
+    """One case of an earlier report read again from its measured points; the stored readings must come back.
+
+    ``means_required`` comes from the schema of the stored report, not from its points: a v4 report whose
+    points all lost their mean must fail, not pass as if it were a report of v1 to v3.
+    """
     read = _read_case(stored["domain"], stored["n"], stored["points"], dataset_seed=dataset_seed,
                       sample_ids=stored["sample_ids"], dataset_sha256=stored["dataset_sha256"])
-    if any("mean_wall_time_s" in p for p in stored["points"]):
-        # a report that stored mean times (v4) is held to them; v1 to v3 stored medians only
+    if means_required:
         read["checks"]["mean_wall_time_stored"] = read["mean_wall_times"]["stored"]
     read["checks"]["reread_reproduces_stored_readings"] = _reproduces(read, stored)
     kept = {k: stored[k] for k in ("domain", "n", "num_nodes", "sample_ids", "sample_count", "timed_samples",
@@ -558,7 +565,8 @@ def build_report(args: argparse.Namespace) -> dict:
     if args.reread is not None:
         stored, reread_of = _load_reread(args.reread)
         dataset_seed = stored["dataset_seed"]
-        cases = [_reread_case(case, dataset_seed) for case in stored["cases"]]
+        means_required = stored["schema"] not in _MEDIANS_ONLY
+        cases = [_reread_case(case, dataset_seed, means_required=means_required) for case in stored["cases"]]
         environment = {"python": platform.python_version(), "numpy": numpy.__version__, "torch": torch.__version__,
                        "platform": platform.platform(), "machine": platform.machine(),
                        "note": "environment of the re-reading; the times were measured in reread_of.environment"}

@@ -573,7 +573,7 @@ class TestReread(unittest.TestCase):
         for index in (0, 4):
             stored = self.report["cases"][index]
             with self.subTest(stored["domain"]), mock.patch.object(oracle, "PERTURBATION_DRAWS", 2):
-                read = oracle._reread_case(stored, self.report["dataset_seed"])
+                read = oracle._reread_case(stored, self.report["dataset_seed"], means_required=False)
                 self.assertEqual(stored["n"], 16)
                 self.assertTrue(all(read["checks"].values()), read["checks"])
                 # v1 stored fewer fields; everything it stored must come back (floats to 1e-9 relative).
@@ -771,12 +771,47 @@ class TestRun(unittest.TestCase):
             first = oracle._read_case("triangle_dirichlet", 8, rows, dataset_seed=1, sample_ids=[900100, 900101],
                                       dataset_sha256="0" * 64)
             stored.update(front=first["front"], decision_map=first["decision_map"])
-            read = oracle._reread_case(stored, 1)
+            read = oracle._reread_case(stored, 1, means_required=True)
             self.assertEqual(read["checks"]["mean_wall_time_stored"], True)
             broken = copy.deepcopy(stored)
             del broken["points"][3]["mean_wall_time_s"]
-            read = oracle._reread_case(broken, 1)
+            read = oracle._reread_case(broken, 1, means_required=True)
             self.assertEqual(read["checks"]["mean_wall_time_stored"], False)
+            # every mean gone: the schema still asks for them, so the absence fails instead of passing
+            gone = copy.deepcopy(stored)
+            for p in gone["points"]:
+                del p["mean_wall_time_s"]
+            read = oracle._reread_case(gone, 1, means_required=True)
+            self.assertEqual(read["checks"]["mean_wall_time_stored"], False)
+            self.assertNotIn("mean_wall_time_stored", oracle._reread_case(gone, 1, means_required=False)["checks"])
+
+    def test_the_schema_decides_whether_a_reread_needs_the_means(self):
+        # Through the command path: a v4 report with every mean stripped fails its re-read; the same points
+        # under a v3 label (medians only) are re-read without the mean check.
+        self.assertEqual(oracle._MEDIANS_ONLY, ("hexantk_e1d_refinement_sensitivity_pilot_v1",
+                                                "hexantk_e1d_refinement_sensitivity_pilot_v2",
+                                                "hexantk_e1d_refinement_sensitivity_pilot_v3"))
+        self.assertNotIn(oracle.SCHEMA, oracle._MEDIANS_ONLY)
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            report = oracle.build_report(self.args())
+            stripped = copy.deepcopy(report)
+            for p in stripped["cases"][0]["points"]:
+                del p["mean_wall_time_s"]
+            results = {}
+            with tempfile.TemporaryDirectory() as tmp:
+                for label in (oracle.SCHEMA, "hexantk_e1d_refinement_sensitivity_pilot_v3"):
+                    path = Path(tmp) / "report.json"
+                    path.write_text(json.dumps({**stripped, "schema": label}), encoding="utf-8")
+                    results[label] = oracle.build_report(self.args(reread=path))
+        v4, v3 = results[oracle.SCHEMA], results["hexantk_e1d_refinement_sensitivity_pilot_v3"]
+        self.assertTrue(report["passed"])
+        self.assertEqual(v4["cases"][0]["checks"]["mean_wall_time_stored"], False)
+        self.assertFalse(v4["passed"])
+        self.assertNotIn("mean_wall_time_stored", v3["cases"][0]["checks"])
+        self.assertTrue(v3["passed"])
 
     def test_another_seed_is_another_dataset(self):
         with contextlib.ExitStack() as stack:
