@@ -939,10 +939,21 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   keine Zelle (Folge von "keine Anhebung", kein eigener Befund), die Kontext-Lesarten wenden 0.6-1.6 % der
   Zellen von `H0` zu `advantage` (rasterabhaengig; rasterfrei als Flaeche in ADR-003). Die Entscheidung
   A / B1 / B2 / B3 / C bleibt Owner-Sache und offen, ebenso das 1-ulp-Klemmen (ADR-003 E1d).
+  Nachtrag 2026-12-05: **E1d entschieden, A** (Vero, taktisch, unter Owner-Vollmacht bis 2026-12-08; Kommentar
+  des Owner-Kontos in PR #118, 2026-12-05T17:02:20Z, Wortlaut in ADR-003 E1d "Entscheid 2026-12-05"). Begruendung
+  dort: auch die Orakel-v3-Lesung trennt A, B1 und B2 nicht; B3 haengt an einer ungemessenen Annahme (mittlere Zeit
+  gegen gespeicherten Median); eine Wahl nach Ansicht der Daten waere eine nachtraegliche Anpassung. Registrierte
+  Regel, Schwellen und Vorregistrierung unveraendert; die Mischungslinie bleibt eine Lesart, keine Option.
+  Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und der Folgepunkt Mittelwert-Zeiten (eigener Punkt unten).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik
   nicht `val_nrmse` des Runners ist -- vor der Freigabe zu benennen (Spec Abschnitt 7).
+- [ ] **ADR-003 E1d, Folgepunkt aus dem Entscheid A (2026-12-05): mittlere Zeiten mitspeichern, dann B3 neu
+  bewerten.** Die Messpunkte tragen bisher nur Median-Zeiten; die B3-Lesung gegen die Mischungslinie (ADR-003 E1d,
+  Nachtrag 2026-12-05, Punkt 3) setzt mittlere Zeit = Median voraus. Beim naechsten Messlauf die mittleren Zeiten
+  neben den Medianen speichern (Orakel-Erweiterung, nur additiv), dann B3 neu bewerten. Keine Regel- oder
+  Schwellenaenderung; eine andere Regel braeuchte einen datierten Abweichungsvermerk vor ungesehenen Daten.
 - [x] ~~**ReferenceSpec v1 (#33), Review-Befund.** `ConvergenceStudy.observed_order` wird nur auf
   endlich/positiv geprueft, nicht gegen die Werte der Levels nachgerechnet.~~ Ueberholt (Hinweis
   cross-family GPT-6 R88/R91-09, nachgemessen 2026-10-26): seit #61 (2c82d77) rechnet

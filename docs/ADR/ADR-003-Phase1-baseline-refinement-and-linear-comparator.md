@@ -1,6 +1,6 @@
 # ADR-003 — Phase-1-Baseline: Raumverfeinerung (D-T1-2) und linearer Vergleichsmassstab (D-T1-1) (E1 entschieden, Rest offen)
 
-**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
+**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d); E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
 (ENTSCHEIDE_LOG E1108-01, Wortlaut: "#98 ADR-003 E1 Option A (faire lineare Prolongation k in (1,2))
 -> PENDING-ACTION Welle 2 (Statuszeile spec, Survey-Rerun D5 vor erstem Fit)"). Umsetzung
 2026-11-30 (437f627): `_REGISTERED_REFINEMENTS = (1, 2)`, `decide_preregistered` verlangt 14 Punkte
@@ -151,6 +151,8 @@ bandbegrenzte Eingaben schliessen. Ob ein solcher Loeser als "Praktiker-Methode"
 Fairness-Entscheid; das Instrument ist nicht gebaut.
 
 **E1d (Owner-Notiz 2026-12-02, PROPOSED, keine Regel geaendert): ein `k = 2`-Punkt kann die Baseline schwaechen.**
+- **Entschieden 2026-12-05: A** (Wortlaut und Folgen im letzten Punkt dieses Abschnitts, "Entscheid 2026-12-05").
+  Die Punkte bis dorthin stehen auf dem Stand vor dem Entscheid.
 - **Mechanismus.** Zwischen zwei gemessenen Punkten gilt die gerade log-log-Linie (Sehne). Ein `k = 2`-Punkt,
   der nicht dominiert ist, aber ueber der Sehne der `k = 1`-Punkte liegt, kommt auf die Front und hebt sie an.
 - **Nachgestellt** mit `decide_preregistered` (`results/2026-12-02_e1-chord-lift.log`): `k = 1`-Fehler `0.4 / t`,
@@ -466,6 +468,26 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   Environments", Machine Learning 42, 203-231 (2001), DOI 10.1023/A:1007601015854 (ROC-Konvexhuelle). Die
   Uebertragung auf Zeit-Fehler-Kurven ist eine eigene; sie braucht nur die Linearitaet des Erwartungswerts und
   ist im Test gegen die geschlossene Form gerechnet, nicht aus den Quellen uebernommen.
+- **Entscheid 2026-12-05: E1d = A (nur festgehalten; keine Regel, keine Schwelle, kein registrierter Wert und
+  keine Zeile der Vorregistrierung geaendert).** Getroffen von Vero, taktisch, unter der Vollmacht des Owners bis
+  2026-12-08, als Kommentar des Owner-Kontos in PR #118 (2026-12-05T17:02:20Z,
+  https://github.com/marcohost33-maker/hexa-ntk/pull/118#issuecomment-7441803479). Wortlaut, Auszug; ausgelassen
+  sind die zwei Absaetze zum Merge von #118 und zum ungepinnten numpy (dafuer Issue #119):
+
+  > **Entscheid Vero (2026-12-05, taktisch, Vollmacht bis 2026-12-08):**
+  >
+  > - **E1d bleibt bei A.** Die registrierte Regel, die Schwellen und die Vorregistrierung bleiben unverändert. Begründung: Auch die Orakel-v3-Lesung trennt A, B1 und B2 nicht. B3 hängt an einer ungemessenen Annahme (mittlere Zeit gegen gespeicherten Median). Eine Wahl nach Ansicht der Daten wäre eine nachträgliche Anpassung.
+  > - **Die Mischungslinie bleibt eine Lesart und wird keine Option.** Folgeauftrag: beim nächsten Messlauf die mittleren Zeiten mitspeichern (NEXT 2). Danach wird B3 neu bewertet.
+
+  Was daraus fuer dieses ADR folgt: (1) `decide_preregistered` bleibt die einzige registrierte Regel; B1, B2, B3
+  und C sind nicht gewaehlt, die Empfehlung "B vor der Freigabe" weiter oben ist nicht angenommen. Option A
+  verlangt, jede Anhebung innerhalb des `k = 1`-Bereichs mit beiden Urteilen zu berichten; das leistet die
+  Diagnose `refinement_sensitivity` (`spec/PHASE1_PROTOCOL_v1.md` §5b), die dabei keine Regel wird. (2) Die
+  Vorregistrierung bleibt DRAFT und unveraendert. (3) Folgepunkt: beim naechsten Messlauf die mittleren Zeiten
+  neben den Median-Zeiten speichern, danach B3 neu bewerten. Bis dahin bleibt die Bedingung "mittlere Zeit =
+  gespeicherte Median-Zeit" aus Punkt 3 des Nachtrags 2026-12-05 ungemessen. Eine spaeter gewaehlte andere Regel
+  braucht, wie oben, einen datierten Abweichungsvermerk in der Vorregistrierung, bevor ungesehene Daten entstehen.
+  (4) Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und die Freigabe der Vorregistrierung.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem
