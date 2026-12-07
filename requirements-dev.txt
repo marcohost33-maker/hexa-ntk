@@ -6,4 +6,4 @@
 # - torch nutzt den dedizierten CPU-Wheel-Index,
 # - das Repo bleibt ein Forschungs-Repo, kein distributierbares Package.
 ruff==0.17.6
-coverage==7.17.4
+coverage==7.18.0
