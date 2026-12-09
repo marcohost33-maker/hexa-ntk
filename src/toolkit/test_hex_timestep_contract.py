@@ -427,6 +427,24 @@ class TestDocsContract(unittest.TestCase):
         ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertRegex(ci, r"run: ruff check src scripts\b")
 
+    # Issue #123 (rest of #119): every workflow step that installs numpy pins the same version
+    # inline; an unpinned numpy changed the CI without a commit (ROADMAP). #120 pinned only
+    # "stacked tests"; the gate job (ci.yml) and gino-smoke still installed the latest numpy.
+    def test_every_workflow_numpy_install_is_pinned_alike(self):
+        found = {}
+        for workflow in sorted((_ROOT / ".github" / "workflows").glob("*.y*ml")):
+            for number, line in enumerate(workflow.read_text(encoding="utf-8").splitlines(), 1):
+                command = line.split("#", 1)[0]
+                if not re.search(r"\bpip install\b", command):
+                    continue
+                for token in command.split():
+                    name = token.strip("\"'")
+                    if re.match(r"numpy(?![\w-])", name, re.IGNORECASE):
+                        found[f"{workflow.name}:{number}"] = name
+        # positive control: the six numpy installs of 2026-12-09 (ci 2, gino-smoke 2, two evidence lanes)
+        self.assertGreaterEqual(len(found), 6, found)
+        self.assertEqual(set(found.values()), {"numpy==2.5.3"}, found)
+
     # Gesamtbericht 2026-10-27 (HXB-03): without torch, 16 test modules do not import and
     # the README count check failed as "971 != 336" -- a count mismatch that reads like a
     # stale README. Unimportable modules must be named as what they are.
