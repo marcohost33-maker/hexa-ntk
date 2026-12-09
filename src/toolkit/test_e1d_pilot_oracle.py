@@ -938,6 +938,30 @@ class TestRun(unittest.TestCase):
                 self.assertEqual(reread[key], case[key], key)
             self.assertTrue(again["passed"])
 
+    def test_the_written_report_has_the_same_bytes_on_every_platform(self):
+        # Issue #123: Path.write_text without newline translates "\n" to the platform's line end, so a
+        # report written on Windows (the D5 candidate machine) held CRLF and a re-read of it carried
+        # another sha256 than the same report written on Linux. Windows' translation is forced here on
+        # every platform: a write that leaves the line end to the platform turns red on Linux too.
+        real = Path.write_text
+
+        def windows_write_text(self_, data, encoding=None, errors=None, newline=None):
+            return real(self_, data, encoding=encoding, errors=errors,
+                        newline="\r\n" if newline is None else newline)
+
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(mock.patch.object(Path, "write_text", windows_write_text))
+            path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "report.json"
+            oracle.main(self.args(output=path))
+            raw = path.read_bytes()
+        self.assertNotIn(b"\r", raw)
+        report = json.loads(raw.decode("utf-8"))
+        self.assertEqual(raw, (json.dumps(report, allow_nan=False, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+
     def test_a_measurement_stores_the_mean_of_the_raw_times(self):
         # Item 9 (ADR-003 E1d decision A, follow-up). Registered protocol: 3 untimed warm-up calls (no clock
         # reading), 10 timed calls per point, one timed sample. A cubic clock from 0 (reading j is j^3) makes
