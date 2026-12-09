@@ -926,7 +926,9 @@ class TestRun(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "report.json"
                 text = json.dumps(report, allow_nan=False, sort_keys=True, indent=2) + "\n"
-                path.write_text(text, encoding="utf-8")
+                # newline="\n" (Issue #123): the digest below is over these bytes; without it Windows
+                # writes CRLF and the re-read digest differs from the text's
+                path.write_text(text, encoding="utf-8", newline="\n")
                 again = oracle.build_report(self.args(reread=path))
             self.assertEqual(again["reread_of"]["sha256"], hashlib.sha256(text.encode("utf-8")).hexdigest())
             (reread,) = again["cases"]
