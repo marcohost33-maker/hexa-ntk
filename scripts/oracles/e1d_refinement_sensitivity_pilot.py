@@ -50,10 +50,10 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    of the two neighbouring front points has the smaller mean error at the same mean time, and
    that part again if every mean time were 5, 10 or 25 % above the stored median (the line then
    moves right; the stored times are medians, mean times were not stored up to v3, see item 9; with
-   measured means see item 10).
+   measured means see items 10 and 11).
    Only neighbouring front points are mixed: where the front is not convex in linear coordinates
    a mixture of two points further apart reaches below the neighbours' line (and can reach below
-   the registered front); that is not computed here.
+   the registered front); item 11 computes that hull where the means are measured.
    Context only: the registered time statistic is a median over timed samples, the registered
    family holds single configurations, and inside one block the log-log chord is the natural
    model of a convergence order;
@@ -79,19 +79,36 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    measurement relabelled v3). Every report still states ``mean_wall_times_required``, as output;
 10. (v5, the re-assessment of B3 that decision A of 2026-12-05 asked for) item 7's part of the
    block-envelope band above the mixture line, with the line drawn through the two neighbouring
-   front points at their **measured** mean times instead of an assumed common factor: the straight
-   line from ``(mean0, e0)`` to ``(mean1, e1)``, counted only where a mixture of the two has that
-   mean time (``mean0 <= t <= mean1``). With every mean ``f`` times its median it is item 7's value
-   at ``f``. Per chord between two blocks ``block_envelope_above_mixture_at_measured_means``: the
-   two ratios mean / median, the area, and whether the line is degenerate (``mean1 <= mean0``: the
-   slower front point costs less on average; nothing is counted and the chord is flagged). None
-   where the report stores no means. Context only, as item 7: the registered time statistic is a
-   median, and the comparison holds only if mean time is accepted as cost.
+   front points at their **measured** mean times instead of an assumed common factor: the best
+   mixture of the two with mean time at most ``t`` (``_area_above_reach``), the straight line from
+   ``(mean0, e0)`` to ``(mean1, e1)`` and ``e1`` behind ``mean1``; before ``mean0`` nothing is
+   counted. With every mean ``f >= 1`` times its median it is item 7's value at ``f`` (the chord
+   ends before ``f t1``). A time budget, as in the registered reading ``attained_points``, and
+   continuous where a mean lies below its median (the first draft counted only mean times the
+   mixture has exactly and cut the band off at ``mean1``; the 2000 sampled abscissae then missed
+   their own quadrature by 2e-6 in CI). Per chord between two blocks
+   ``block_envelope_above_mixture_at_measured_means``: the two ratios mean / median, the area, and
+   ``line_degenerate`` where the slower front point costs no more on average (``mean1 <= mean0``:
+   it alone is the best mixture, from ``mean1`` on). None where the report stores no means. Context
+   only, as item 7: the registered time statistic is a median, and the comparison holds only if
+   mean time is accepted as cost;
+11. (v5) item 10 without the restriction to neighbours: a mixture of **any** measured configurations
+   attains, in mean time and mean error, every point of the lower convex hull of all 14 points at
+   their measured mean times and none below it (``_mixture_hull``; the ROC convex hull of Provost and
+   Fawcett 2001, realised by randomising between two classifiers). With a time budget ``t`` the best
+   mixture reaches the hull at ``t`` (flat behind the most accurate vertex; before the fastest vertex
+   nothing is counted). Per chord between two blocks the part of the block-envelope band above that
+   hull (``block_envelope_above_mixture_hull_at_measured_means_area_decades2``), never smaller than
+   item 10's; per case the hull's vertices (``mixture_hull_at_measured_means``) with their block, step
+   count and whether they are points of the median front (a non-convex front, or a point dominated by
+   medians but not by means, makes the two differ). The ADR-003 log of 2026-12-05 computed such a hull
+   once, outside the oracle and with the medians standing in for the means, for three curves. None
+   where the report stores no means. Context only, as items 7 and 10.
 
 ``--dataset-seed`` measures another pilot dataset (the cross-check against pilot r2 then does not
 apply and says so). ``--reread REPORT`` measures nothing: it takes the measured points of an earlier
-report of this script, recomputes every reading (items 1 to 8 and 10) and checks that the stored front
-and map are reproduced; this is how a committed measurement gets items 5 to 10 without being re-timed.
+report of this script, recomputes every reading (items 1 to 8, 10 and 11) and checks that the stored
+front and map are reproduced; this is how a committed measurement gets items 5 to 11 without being re-timed.
 
 No rule, threshold or registered number is read differently from the protocol: the script decides
 nothing and fits no model. Times are this machine's, not the D5 machine's; the decision of a cell
@@ -225,6 +242,37 @@ def _mixture_over_registered(t0: float, e0: float, t1: float, e1: float) -> tupl
     return x, numpy.log(mixture / registered)
 
 
+def _mixture_hull(times: list, errors: list) -> list:
+    """Item 11: indices of the lower convex hull of (time, error), from the fastest point to the most accurate.
+
+    A mixture over the samples of any measured configurations attains every point of this hull in mean time
+    and mean error, and none below it (the ROC convex hull, Provost and Fawcett 2001: a random choice between
+    two classifiers realises the segment between them). Sorted by time, errors strictly falling; Andrew's
+    monotone chain on the points sorted by (time, error).
+    """
+    hull: list = []
+    for i in sorted(range(len(times)), key=lambda j: (times[j], errors[j])):
+        while len(hull) >= 2 and ((times[hull[-1]] - times[hull[-2]]) * (errors[i] - errors[hull[-2]])
+                                  - (errors[hull[-1]] - errors[hull[-2]]) * (times[i] - times[hull[-2]])) <= 0.0:
+            hull.pop()
+        hull.append(i)
+    best = min(range(len(hull)), key=lambda j: errors[hull[j]])      # the first vertex with the smallest error
+    return hull[:best + 1]
+
+
+def _area_above_reach(x, envelope_log, times: list, errors: list, t0: float, t1: float) -> float:
+    """Items 10 and 11: log-log area where the block envelope lies above the best mixture of these points.
+
+    The best mixture with mean time at most ``x`` reaches their hull (``_mixture_hull``) at ``x``: flat behind
+    the most accurate vertex, nothing before the fastest one (there no mixture has so small a mean time).
+    ``x`` are the chord's sampled abscissae, ``envelope_log`` the log of the envelope there.
+    """
+    hull = _mixture_hull(times, errors)
+    reach = numpy.log(numpy.interp(x, [times[i] for i in hull], [errors[i] for i in hull]))
+    part = numpy.where(x >= times[hull[0]], numpy.maximum(envelope_log - reach, 0.0), 0.0)
+    return math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
+
+
 def _front(points: list, n: int) -> dict:
     """The front of all blocks, the block of each front point, and the chords between two blocks."""
     times = [p["median_wall_time_s"] for p in points]
@@ -265,20 +313,17 @@ def _front(points: list, n: int) -> dict:
             line = numpy.log(e0 + (e1 - e0) * (numpy.maximum(at, t0) - t0) / (t1 - t0))
             part = numpy.where(at >= t0, numpy.maximum(numpy.asarray(log_ratio) + registered_log - line, 0.0), 0.0)
             shifted[str(f)] = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
-        measured = None
+        measured = hull_area = None
         if means is not None:
-            # item 10: the line through the two front points at their measured mean times; a mixture of the
-            # two has mean time t only for mean0 <= t <= mean1, elsewhere nothing is counted
+            envelope_log = numpy.asarray(log_ratio) + registered_log
+            # item 10: the best mixture of the two front points at their measured mean times (mean time <= t):
+            # the line from (mean0, e0) to (mean1, e1), e1 behind mean1; where the slower front point costs no
+            # more on average (mean1 <= mean0) it alone, from mean1 on
             m0, m1 = means[index[a]], means[index[a + 1]]
-            area = None
-            if m1 > m0:
-                inside = (mix_x >= m0) & (mix_x <= m1)
-                line = numpy.log(e0 + (e1 - e0) * (numpy.clip(mix_x, m0, m1) - m0) / (m1 - m0))
-                envelope_log = numpy.asarray(log_ratio) + registered_log
-                part = numpy.where(inside, numpy.maximum(envelope_log - line, 0.0), 0.0)
-                area = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
             measured = {"mean_over_median": [m0 / t0, m1 / t1], "line_degenerate": not m1 > m0,
-                        "area_decades2": area}
+                        "area_decades2": _area_above_reach(mix_x, envelope_log, [m0, m1], [e0, e1], t0, t1)}
+            # item 11: the best mixture of all points (their hull)
+            hull_area = _area_above_reach(mix_x, envelope_log, means, errors, t0, t1)
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
@@ -297,7 +342,8 @@ def _front(points: list, n: int) -> dict:
                        "block_envelope_above_mixture_area_decades2": (
                            math.log(t1 / t0) / CHORD_ABSCISSAE * float(above.sum()) / _LN10 ** 2),
                        "block_envelope_above_mixture_if_mean_over_median": shifted,
-                       "block_envelope_above_mixture_at_measured_means": measured})
+                       "block_envelope_above_mixture_at_measured_means": measured,
+                       "block_envelope_above_mixture_hull_at_measured_means_area_decades2": hull_area})
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
     # Measured points against the registered front: on every chord the turned outcomes are the log-log
@@ -311,8 +357,11 @@ def _front(points: list, n: int) -> dict:
         area[kind] += math.log(t1 / t0) * math.log(e0 / e1) / 2.0 / _LN10 ** 2
         mixture[kind] += (math.log(t1 / t0) / CHORD_ABSCISSAE
                           * float(_mixture_over_registered(t0, e0, t1, e1)[1].sum()) / _LN10 ** 2)
+    vertices = None if means is None else [
+        {"k": points[i]["n_solve"] // n, "steps": points[i]["steps"], "mean_wall_time_s": means[i],
+         "rel_l2": errors[i], "on_median_front": i in index} for i in _mixture_hull(means, errors)]
     return {"front_blocks": owner, "front_time_range_s": [times[index[0]], times[index[-1]]],
-            "chords_between_blocks": chords, "chord_lifts": lifts,
+            "chords_between_blocks": chords, "chord_lifts": lifts, "mixture_hull_at_measured_means": vertices,
             "attained_band_area_decades2": {**area, "total": area["between_blocks"] + area["inside_one_block"]},
             "mixture_band_area_decades2": {**mixture,
                                            "total": mixture["between_blocks"] + mixture["inside_one_block"]}}
@@ -603,10 +652,12 @@ def _resolve_origin(stored: dict) -> tuple[dict, str] | None:
     if not isinstance(origin, dict) or not isinstance(origin.get("path"), str) or not isinstance(
             origin.get("sha256"), str):
         return None
-    root = _REPO.resolve()
+    root = _REPO.resolve(strict=True)
     try:
-        path = (root / origin["path"]).resolve()
-        path.relative_to(root)                  # no absolute path, no "..", no symlink out of the repository
+        # a link written on Windows has backslashes; strict: no dangling link, every ".." and symlink resolved
+        path = (root / origin["path"].replace("\\", "/")).resolve(strict=True)
+        if not path.is_relative_to(root):       # no absolute path, no "..", no symlink out of the repository
+            return None
         raw = path.read_bytes()
         if origin["sha256"] not in _digests(raw):
             return None
@@ -666,7 +717,7 @@ def _load_reread(path: Path) -> tuple[dict, dict, str]:
             MAP_UPPERS[0], MAP_UPPERS[-1], len(MAP_UPPERS)]:
         raise SystemExit("--reread: the stored report used another map grid or chord sampling")
     try:
-        shown = str(path.resolve().relative_to(_REPO))
+        shown = path.resolve().relative_to(_REPO.resolve()).as_posix()    # the same link on Windows and Linux
     except ValueError:
         shown = path.name
     return stored, {"path": shown, "sha256": hashlib.sha256(raw).hexdigest(), "schema": stored["schema"],
@@ -760,6 +811,10 @@ def main(args: argparse.Namespace) -> int:
                     else round(c["block_envelope_above_mixture_at_measured_means"]["area_decades2"]
                                / c["block_envelope_band_area_decades2"], 3)
                     for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
+        at_hull = [None if c.get("block_envelope_above_mixture_hull_at_measured_means_area_decades2") is None
+                   else round(c["block_envelope_above_mixture_hull_at_measured_means_area_decades2"]
+                              / c["block_envelope_band_area_decades2"], 3)
+                   for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
               f"lifted {lifts}; timing noise: no lift up to x{noise['largest_factor_without_lift']}, first at "
@@ -767,7 +822,7 @@ def main(args: argparse.Namespace) -> int:
               f"x{margin['k2_cheaper_first_factor_with_lift']} (cost ratio k=2/k=1 "
               f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
               f"band, of the envelope band between blocks {beaten} lies above the mixture line (mean over median 1, "
-              f"{MIXTURE_MEAN_OVER_MEDIAN}), {at_means} at the measured means "
+              f"{MIXTURE_MEAN_OVER_MEDIAN}), {at_means} at the measured means, {at_hull} above their mixture hull "
               f"{case['mean_wall_times']['mean_over_median_min']}..{case['mean_wall_times']['mean_over_median_max']}; "
               f"envelope with its own "
               f"domain {m['block_envelope_own_domain']}; "

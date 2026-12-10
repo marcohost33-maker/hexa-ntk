@@ -313,11 +313,16 @@ class TestFront(unittest.TestCase):
 
     @staticmethod
     def _above_line_at_means(m0, m1):
-        """Item 10 on _cross_block by a quadrature of its own: the envelope above the line (m0, 0.1) -- (m1, 0.05)."""
+        """Item 10 on _cross_block by a quadrature of its own: the envelope above the best mixture of (m0, 0.1)
+        and (m1, 0.05) with mean time at most x -- the line between them, 0.05 behind m1, nothing before m0;
+        for m1 <= m0 the point (m1, 0.05) alone, from m1 on."""
         x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
         envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
-        line = 0.1 - 0.05 * (np.clip(x, m0, m1) - m0) / (m1 - m0)
-        gap = np.where((x >= m0) & (x <= m1), np.maximum(np.log(envelope / line), 0.0), 0.0)
+        if m1 > m0:
+            reach, start = 0.1 - 0.05 * (np.clip(x, m0, m1) - m0) / (m1 - m0), m0
+        else:
+            reach, start = np.full_like(x, 0.05), m1
+        gap = np.where(x >= start, np.maximum(np.log(envelope / reach), 0.0), 0.0)
         return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
 
     def test_the_line_at_the_measured_mean_times(self):
@@ -344,9 +349,10 @@ class TestFront(unittest.TestCase):
 
     def test_two_different_ratios_and_a_mean_below_the_median(self):
         # The k = 1 front point (4 s) costs 1.05 x its median on average, the k = 2 point (9 s) 1.1 x: the line
-        # runs from (4.2, 0.1) to (9.9, 0.05), and left of 4.2 s no mixture of the two has that mean time.
-        # A mean below the median (0.95 x, a timing distribution skewed to the left) moves the line left:
-        # between 4 and 8.55 s it counts, behind 8.55 s nothing (no mixture reaches that mean time).
+        # runs from (4.2, 0.1) to (9.9, 0.05), and left of 4.2 s no mixture of the two has so small a mean time.
+        # A mean below the median (0.95 x) moves the line left: it ends at 8.55 s, and behind it the k = 2 point
+        # alone (0.05) is the best within the budget. (1.25, 0.98) failed the first draft in CI: it cut the band
+        # off at 8.82 s, a jump the 2000 sampled abscissae missed by 2.3e-6; the budget has no jump there.
         for r0, r1 in ((1.05, 1.1), (0.95, 0.95), (1.25, 0.98)):
             rows = self._with_means(_cross_block(), lambda p: r0 if p["n_solve"] == 8 else r1)
             (chord,) = oracle._front(rows, 8)["chords_between_blocks"]
@@ -356,17 +362,106 @@ class TestFront(unittest.TestCase):
                 self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * r0, 9.0 * r1),
                                        delta=2e-6)
                 self.assertGreater(measured["area_decades2"], 0.0)
-        # No line through the points: the slower front point costs as much or less on average than the faster.
+        # No line through the points: the slower front point costs as much or less on average than the faster,
+        # so it alone (0.05) is the best mixture from its mean time on -- here on the whole chord.
+        areas = []
         for mean in (4.0, 3.0):
             rows = self._with_means(_cross_block(), lambda p: 1.0)
             for p in rows:
                 if p["median_wall_time_s"] == 9.0:
                     p["mean_wall_time_s"] = mean
             (chord,) = oracle._front(rows, 8)["chords_between_blocks"]
+            measured = chord["block_envelope_above_mixture_at_measured_means"]
             with self.subTest(mean=mean):
-                self.assertEqual(chord["block_envelope_above_mixture_at_measured_means"],
-                                 {"mean_over_median": [1.0, mean / 9.0], "line_degenerate": True,
-                                  "area_decades2": None})
+                self.assertEqual((measured["mean_over_median"], measured["line_degenerate"]),
+                                 ([1.0, mean / 9.0], True))
+                self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0, mean), delta=2e-6)
+                areas.append(measured["area_decades2"])
+        self.assertEqual(areas[0], areas[1])
+        self.assertGreater(areas[0], chord["block_envelope_band_area_decades2"])     # 0.05 lies below the chord
+
+    def test_the_mixture_hull_of_all_points(self):
+        # Item 11: indices of the lower convex hull from the fastest point to the most accurate one.
+        hull = oracle._mixture_hull
+        self.assertEqual(hull([1.0, 2.0, 4.0], [1.0, 0.5, 0.3]), [0, 1, 2])          # convex, all kept
+        self.assertEqual(hull([1.0, 2.0, 3.0], [1.0, 0.8, 0.2]), [0, 2])             # above the chord: dropped
+        self.assertEqual(hull([1.0, 2.0, 3.0], [0.9, 0.6, 0.3]), [0, 2])             # on the chord: no vertex
+        self.assertEqual(hull([1.0, 2.0, 3.0], [1.0, 0.5, 0.6]), [0, 1])             # behind the most accurate
+        self.assertEqual(hull([2.0, 1.0, 1.0], [0.5, 1.0, 2.0]), [1, 0])             # unsorted, a tie in time
+        self.assertEqual(hull([3.0], [0.1]), [0])
+        # On _cross_block with mean = median the hull is the median front, and every vertex says so.
+        rows = self._with_means(_cross_block(), lambda p: 1.0)
+        front = oracle._front(rows, 8)
+        vertices = front["mixture_hull_at_measured_means"]
+        self.assertEqual([(v["k"], v["mean_wall_time_s"], v["rel_l2"]) for v in vertices],
+                         [(1, 0.25, 1.6), (1, 0.5, 0.8), (1, 1.0, 0.4), (1, 2.0, 0.2), (1, 4.0, 0.1), (2, 9.0, 0.05),
+                          (2, 17.0, 0.02), (2, 33.0, 0.015)])
+        self.assertTrue(all(v["on_median_front"] for v in vertices))
+        self.assertEqual([v["steps"] for v in vertices], [1, 2, 4, 8, 16, 16, 32, 64])
+        (chord,) = front["chords_between_blocks"]
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
+                               chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"], delta=1e-12)
+        plain = oracle._front(_cross_block(), 8)
+        self.assertIsNone(plain["mixture_hull_at_measured_means"])
+        self.assertIsNone(plain["chords_between_blocks"][0]
+                          ["block_envelope_above_mixture_hull_at_measured_means_area_decades2"])
+
+    @staticmethod
+    def _above_hull(vertices, start=None):
+        """Item 11 on _cross_block by a quadrature of its own: the envelope above the hull through ``vertices``."""
+        x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
+        envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
+        reach = np.interp(x, [v[0] for v in vertices], [v[1] for v in vertices])
+        gap = np.where(x >= vertices[0][0], np.maximum(np.log(envelope / reach), 0.0), 0.0)
+        return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+
+    def test_the_hull_reaches_below_the_neighbours_line(self):
+        # The k = 2 point of 17 s (error 0.02) costs 8 s on average: by medians it is the front point after the
+        # chord, by means it lies before the chord's end, and the hull (4, 0.1) -- (8, 0.02) -- (33, 0.015) runs
+        # far below the line of the chord's two points (4, 0.1) -- (9, 0.05).
+        rows = self._with_means(_cross_block(), lambda p: 1.0)
+        for p in rows:
+            if p["median_wall_time_s"] == 17.0:
+                p["mean_wall_time_s"] = 8.0
+        front = oracle._front(rows, 8)
+        (chord,) = front["chords_between_blocks"]
+        hull_area = chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"]
+        neighbours = chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"]
+        self.assertAlmostEqual(neighbours, chord["block_envelope_above_mixture_area_decades2"], delta=1e-12)
+        vertices = [(0.25, 1.6), (0.5, 0.8), (1.0, 0.4), (2.0, 0.2), (4.0, 0.1), (8.0, 0.02), (33.0, 0.015)]
+        self.assertEqual([(v["mean_wall_time_s"], v["rel_l2"]) for v in front["mixture_hull_at_measured_means"]],
+                         vertices)
+        self.assertEqual([v["on_median_front"] for v in front["mixture_hull_at_measured_means"]], [True] * 7)
+        self.assertAlmostEqual(hull_area, self._above_hull(vertices), delta=2e-6)
+        self.assertGreater(hull_area, 1.5 * neighbours)
+        # A hull that starts behind the chord's start: only the accurate k = 2 points are cheap on average
+        # (9, 17, 33 s cost 7, 17, 33 s), everything else 100 s. Left of 7 s no mixture has that mean time:
+        # nothing is counted there, although the hull's first error (0.05) lies far below the envelope.
+        rows = self._with_means(_cross_block(), lambda p: 1.0)
+        for p in rows:
+            p["mean_wall_time_s"] = {9.0: 7.0, 17.0: 17.0, 33.0: 33.0}.get(p["median_wall_time_s"], 100.0)
+        front = oracle._front(rows, 8)
+        (chord,) = front["chords_between_blocks"]
+        hull = front["mixture_hull_at_measured_means"]
+        self.assertEqual([(v["mean_wall_time_s"], v["on_median_front"]) for v in hull],
+                         [(7.0, True), (17.0, True), (33.0, True)])
+        self.assertTrue(chord["block_envelope_above_mixture_at_measured_means"]["line_degenerate"])   # 100 s, then 7 s
+        # the pair alone: (7 s, 0.05) from 7 s on; the hull reaches lower, on the line towards (17 s, 0.02)
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"],
+                               self._above_hull([(7.0, 0.05)]), delta=2e-6)
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
+                               self._above_hull([(7.0, 0.05), (17.0, 0.02), (33.0, 0.015)]), delta=2e-6)
+        # Never below the neighbours' part: the hull lies under every mixture of two points (seeded draws).
+        rng = np.random.default_rng(20261210)
+        for fixture in (_cross_block, _f3, _alternating):
+            for _ in range(25):
+                ratios = rng.uniform(0.8, 1.5, size=14)
+                rows = [{**p, "mean_wall_time_s": p["median_wall_time_s"] * r} for p, r in zip(fixture(), ratios)]
+                for chord in oracle._front(rows, 8)["chords_between_blocks"]:
+                    pair = chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"]
+                    if pair is not None:
+                        self.assertGreaterEqual(
+                            chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"], pair - 1e-15)
 
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
@@ -945,6 +1040,7 @@ class TestRun(unittest.TestCase):
 
             def save(body, name, newline="\n"):
                 path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((json.dumps(body, indent=2) + "\n").replace("\n", newline).encode("utf-8"))
                 return path
 
@@ -965,20 +1061,25 @@ class TestRun(unittest.TestCase):
             stack.enter_context(mock.patch.object(
                 oracle, "_MEDIANS_ONLY_MEASUREMENTS", {oracle._lf_sha256(origin.read_bytes()): "v3.json"}))
             first = reread(origin)
-            second = reread(save(first, "first.json"))
+            second = reread(save(first, "results/first.json"))
             third = reread(save(second, "second.json", "\r\n"))
+            # the same link as a re-read on Windows writes it (backslashes) still resolves on any system
+            windows = reread(save({**second, "reread_of": {**second["reread_of"], "path": "results\\first.json"}},
+                                  "second-windows.json"))
             # the origin checked out again with LF: the link recorded the CRLF bytes and still holds
             origin.write_bytes(origin.read_bytes().replace(b"\r\n", b"\n"))
             fourth = reread(save(second, "second-lf.json"))
             stack.enter_context(mock.patch.object(oracle, "_CHAIN_LIMIT", 1))
             too_long = reread(save(second, "second-limit.json"))
-        for name, out in (("first", first), ("second", second), ("third", third), ("fourth", fourth)):
+        for name, out in (("first", first), ("second", second), ("third", third), ("fourth", fourth),
+                          ("windows", windows)):
             with self.subTest(name):
                 self.assertTrue(out["passed"])                       # the Codex case: pass must stay pass
                 self.assertEqual(out["schema"], oracle.SCHEMA)
                 self.assertIs(out["mean_wall_times_required"], False)
                 self.assertNotIn("mean_wall_time_stored", out["cases"][0]["checks"])
         self.assertEqual(first["reread_of"]["path"], "v3.json")
+        self.assertEqual(second["reread_of"]["path"], "results/first.json")      # POSIX form on every system
         self.assertIs(too_long["mean_wall_times_required"], True)
         self.assertFalse(too_long["passed"])
 
@@ -1023,6 +1124,14 @@ class TestRun(unittest.TestCase):
                 "outside the repository": {**genuine, "reread_of": {**link, "path": "../v3.json"}},
                 "absolute path": {**genuine, "reread_of": {**link, "path": str(outside)}},
             }
+            # a symlink inside the repository to a byte-identical copy outside it, and one to nothing
+            for name, target in (("symlink out of the repository", outside), ("dangling symlink", outer / "gone")):
+                link_path = repo / f"{name.split()[0]}-{len(forged)}.json"
+                try:
+                    link_path.symlink_to(target)
+                except OSError:                     # no symlink privilege (Windows): the case cannot arise there
+                    continue
+                forged[name] = {**genuine, "reread_of": {**link, "path": link_path.name}}
             outcomes = {name: oracle.build_report(self.args(reread=save(body, "forged.json")))
                         for name, body in forged.items()}
             # the linked file changed after the link was made
