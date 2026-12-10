@@ -361,6 +361,8 @@ class TestFront(unittest.TestCase):
             measured = chord["block_envelope_above_mixture_at_measured_means"]
             with self.subTest(r0=r0, r1=r1):
                 self.assertTrue(math.isfinite(measured["area_decades2"]))
+                # a float, not a numpy scalar: the start inside a cell printed as np.float64(...) in the log
+                self.assertIs(type(measured["area_decades2"]), float)
                 self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * r0, 9.0 * r1),
                                        delta=2e-6)
                 self.assertGreater(measured["area_decades2"], 0.0)

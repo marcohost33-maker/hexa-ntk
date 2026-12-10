@@ -273,7 +273,7 @@ def _integral_from(u, g, start: float) -> float:
     j = int(numpy.searchsorted(u, start, side="right")) - 1
     at_start = g[j] + (g[j + 1] - g[j]) * (start - u[j]) / (u[j + 1] - u[j])
     rest = float(((g[j + 2:] + g[j + 1:-1]) / 2.0 * numpy.diff(u[j + 1:])).sum())
-    return (u[j + 1] - start) * (at_start + g[j + 1]) / 2.0 + rest
+    return float((u[j + 1] - start) * (at_start + g[j + 1]) / 2.0 + rest)     # a float, not a numpy scalar
 
 
 def _area_above_reach(x, envelope_log, times: list, errors: list) -> float:
@@ -847,7 +847,8 @@ def main(args: argparse.Namespace) -> int:
               f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
               f"band, of the envelope band between blocks {beaten} lies above the mixture line (mean over median 1, "
               f"{MIXTURE_MEAN_OVER_MEDIAN}), {at_means} at the measured means, {at_hull} above their mixture hull "
-              f"{case['mean_wall_times']['mean_over_median_min']}..{case['mean_wall_times']['mean_over_median_max']}; "
+              f"(mean over median of all points {case['mean_wall_times']['mean_over_median_min']}.."
+              f"{case['mean_wall_times']['mean_over_median_max']}); "
               f"envelope with its own "
               f"domain {m['block_envelope_own_domain']}; "
               f"map {m['counts']}; readings {m['per_reading']}; "
