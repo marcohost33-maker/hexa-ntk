@@ -36,16 +36,25 @@ must fail (``expect``). If one of them stays green the verdict is
 KILLED_ELSEWHERE: the mutant died, but not of the test meant to pin it, and
 that counts as not killed.
 
+Skipped expected tests (2026-12-10, E1d v5 probe): a skipped test passes. The
+baseline therefore also records which tests of a target class were skipped as a
+whole and is red when one a mutant names in ``expect`` is among them, or when
+every test was skipped (``baseline_red``). Before, a probe without the optional
+neuraloperator backend ran for 84 minutes and then reported M418 SURVIVED,
+because its expected test ``TestRealBackend.test_every_built_gino_refuses_data_parallel``
+never ran; the same mutant was KILLED by that test once the backend was installed.
+
 Run from anywhere (every file is restored, also on failure):
     python scripts/mutation_probe.py
 Exit codes: 0 every mutant killed; 1 a mutant survived, was killed elsewhere
 than its expected tests, or a run was not a valid test failure; 2 a mutant no longer applies (source moved on); 3 the
-baseline is red (the probe proves nothing then).
+baseline is red, or a test a mutant expects was skipped (the probe proves nothing then).
 """
 from __future__ import annotations
 
 import builtins
 import functools
+import json
 import pathlib
 import re
 import subprocess
@@ -99,6 +108,7 @@ GD = "test_gino_training_hex_v3.TestRunnerPairDataset"
 GS = "test_gino_training_hex_v3.TestMeanRelL2"
 GB = "test_gino_training_hex_v3.TestBuildPhase1Runner"
 GR = "test_gino_training_hex_v3.TestPhase1TrainingRecipe"
+PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
 _SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
                 " and _is_method(inspect.getattr_static(cls, attr, None))\n")
 RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
@@ -808,6 +818,69 @@ MUTANTS = (
            "test_e1d_pilot_oracle.TestLiftMargin", expect=("test_the_first_factor_against_its_closed_form",)),
     Mutant(E1DP, '["total"] / attained, 3) if attained else None\n', '["total"] / attained, 3)\n',
            "test_e1d_pilot_oracle.TestRun", expect=("test_exit_zero_needs_the_checks_and_a_bound_source",)),
+    # Oracle v5 (2026-12-10): item 10, B3 at the measured mean times, and the closed set of measurements
+    # without means with its verified reread_of chain (cross-family review 1e3fa243, part 3).
+    Mutant(E1DP, "            m0, m1 = means[index[a]], means[index[a + 1]]\n", "            m0, m1 = t0, t1\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_line_at_the_measured_mean_times",)),
+    Mutant(E1DP, '            measured = {"mean_over_median": [m0 / t0, m1 / t1], "line_degenerate": not m1 > m0,\n',
+           '            measured = {"mean_over_median": [m0 / t0, m1 / t1], "line_degenerate": False,\n',
+           "test_e1d_pilot_oracle.TestFront", expect=("test_two_different_ratios_and_a_mean_below_the_median",)),
+    Mutant(E1DP, "        if digest in _MEDIANS_ONLY_MEASUREMENTS:\n            return False\n",
+           "        if digest in _MEDIANS_ONLY_MEASUREMENTS:\n            return True\n",
+           "test_e1d_pilot_oracle.TestReread",
+           expect=("test_the_closed_set_is_the_committed_measurements_without_means",)),
+    Mutant(E1DP, "        if resolved is None:\n            return True\n",
+           "        if resolved is None:\n            return False\n", "test_e1d_pilot_oracle.TestRun",
+           expect=("test_forged_exemptions_fail", "test_the_mean_requirement_follows_the_measurement")),
+    Mutant(E1DP, '        if origin["sha256"] not in _digests(raw):\n', "        if False:\n",
+           "test_e1d_pilot_oracle.TestRun", expect=("test_forged_exemptions_fail",)),
+    Mutant(E1DP, '        if not path.is_relative_to(root):       # no absolute path, no "..", no symlink out of the '
+           "repository\n", "        if False:\n", "test_e1d_pilot_oracle.TestRun",
+           expect=("test_forged_exemptions_fail",)),
+    Mutant(E1DP, '        path = (root / origin["path"].replace("\\\\", "/")).resolve(strict=True)\n',
+           '        path = (root / origin["path"]).resolve(strict=True)\n', "test_e1d_pilot_oracle.TestRun",
+           expect=("test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not",)),
+    # item 11: the mixture hull of all points at their measured means
+    Mutant(E1DP,
+           "            hull_area, hull_below = _band_above_reach(grid, envelope_log, chord_log, means, errors)\n",
+           "            hull_area, hull_below = _band_above_reach(grid, envelope_log, chord_log, times, errors)\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_hull_reaches_below_the_neighbours_line",)),
+    Mutant(E1DP, " - (errors[hull[-1]] - errors[hull[-2]]) * (times[i] - times[hull[-2]])) <= 0.0:\n",
+           " - (errors[hull[-1]] - errors[hull[-2]]) * (times[i] - times[hull[-2]])) < 0.0:\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_mixture_hull_of_all_points",)),
+    Mutant(E1DP, "    return hull[:best + 1]\n", "    return hull\n", "test_e1d_pilot_oracle.TestFront",
+           expect=("test_the_mixture_hull_of_all_points",)),
+    Mutant(E1DP, "    if start <= u[0]:\n", "    if True:\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_the_hull_reaches_below_the_neighbours_line",)),
+    Mutant(E1DP, "        return float(((g[1:] + g[:-1]) / 2.0 * numpy.diff(u)).sum())\n",
+           "        return float((g[1:-1] * numpy.diff(u)[1:]).sum())\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_two_different_ratios_and_a_mean_below_the_median",)),
+    Mutant(E1DP, '    if not isinstance(before, dict) or before.get("schema") not in _REREADABLE or not '
+           "_same_measurement(stored, before):\n",
+           '    if not isinstance(before, dict) or before.get("schema") not in _REREADABLE:\n',
+           "test_e1d_pilot_oracle.TestRun", expect=("test_forged_exemptions_fail",)),
+    Mutant(E1DP,
+           '    return frozenset(hashlib.sha256(b).hexdigest() for b in (raw, lf, lf.replace(b"\\n", b"\\r\\n")))\n',
+           "    return frozenset(hashlib.sha256(b).hexdigest() for b in (raw, lf))\n", "test_e1d_pilot_oracle.TestRun",
+           expect=("test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not",)),
+    Mutant(E1DP, '    return hashlib.sha256(raw.replace(b"\\r\\n", b"\\n")).hexdigest()\n',
+           "    return hashlib.sha256(raw).hexdigest()\n", "test_e1d_pilot_oracle.TestRun",
+           expect=("test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not",)),
+    Mutant(E1DP, "    for _ in range(_CHAIN_LIMIT + 1):\n", "    for _ in range(_CHAIN_LIMIT + 2):\n",
+           "test_e1d_pilot_oracle.TestRun",
+           expect=("test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not",)),
+    # v5 before merge: the band part is clipped at the registered chord, the depth below it is apart
+    Mutant(E1DP, "    band = numpy.maximum(envelope_log - numpy.maximum(reach, registered_log), 0.0)\n",
+           "    band = numpy.maximum(envelope_log - reach, 0.0)\n", "test_e1d_pilot_oracle.TestFront",
+           expect=("test_two_different_ratios_and_a_mean_below_the_median",
+                   "test_the_hull_reaches_below_the_neighbours_line")),
+    Mutant(E1DP, "    below = numpy.maximum(registered_log - reach, 0.0)\n",
+           "    below = numpy.maximum(reach - registered_log, 0.0)\n", "test_e1d_pilot_oracle.TestFront",
+           expect=("test_the_line_at_the_measured_mean_times",
+                   "test_two_different_ratios_and_a_mean_below_the_median")),
+    Mutant(E1DP, "            chord_log = numpy.concatenate(([math.log(e0)], registered_log, [math.log(e1)]))\n",
+           "            chord_log = numpy.concatenate(([math.log(e1)], registered_log, [math.log(e0)]))\n",
+           "test_e1d_pilot_oracle.TestFront", expect=("test_two_different_ratios_and_a_mean_below_the_median",)),
     # Review round 2 (F2): exact ties; each of these survived the class before the tie test existed.
     Mutant(P1, "    in_time = [e for t, e in zip(times, errors) if t <= latency]\n",
            "    in_time = [e for t, e in zip(times, errors) if t < latency]\n", RSE,
@@ -1233,6 +1306,22 @@ MUTANTS = (
            "            _int_field(getattr(self, name), name, minimum)\n",
            "test_gino_training_hex_v3.TestBuildPhase1Runner",
            expect=("test_numpy_integer_settings_build_the_run_of_their_python_ints",)),
+    # the probe's own baseline (2026-12-10): a skipped expected test, a class whose tests
+    # were all skipped, a failed test (the baseline run exits 0 either way), a skip inside
+    # one subtest, and the expected tests of every mutant of a class; one guard off per mutant
+    Mutant("scripts/mutation_probe.py", "    if missing:\n", "    if False:\n", PB,
+           expect=("test_baseline_verdicts", "test_the_baseline_run_names_whole_skips")),
+    Mutant("scripts/mutation_probe.py", '    if len(report["skipped"]) >= report["ran"]:\n', "    if False:\n", PB,
+           expect=("test_baseline_verdicts", "test_the_baseline_run_names_whole_skips")),
+    Mutant("scripts/mutation_probe.py", '    if returncode != 0 or not report["ok"]:\n',
+           "    if returncode != 0:\n", PB,
+           expect=("test_baseline_verdicts", "test_the_baseline_run_names_whole_skips")),
+    Mutant("scripts/mutation_probe.py", "result.skipped if not hasattr(t, 'test_case'))\\n\"\n",
+           "result.skipped)\\n\"\n", PB,
+           expect=("test_the_baseline_run_names_whole_skips",)),
+    Mutant("scripts/mutation_probe.py", "        expected.setdefault(mutant.test, set()).update(mutant.expect)\n",
+           "        expected.setdefault(mutant.test, set())\n", PB,
+           expect=("test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class",)),
 )
 
 
@@ -1359,13 +1448,60 @@ def run_mutant_detail(mutant: Mutant) -> tuple[str, list[str]]:
     return judge(result.returncode, result.stderr + result.stdout, mutant.expect)
 
 
+# The baseline run of one target class: the TestProgram of ``python -m unittest``,
+# then one JSON line with what a mutant run's summary does not say -- which tests
+# were skipped as a whole, and why (a skip inside one subtest leaves the test able
+# to fail and is not listed).
+_BASELINE_RUN = (
+    "import json, sys, unittest\n"
+    "result = unittest.main(module=None, argv=['python -m unittest', sys.argv[1]], exit=False).result\n"
+    "skipped = sorted([getattr(t, '_testMethodName', str(t)), str(why)]\n"
+    "                 for t, why in result.skipped if not hasattr(t, 'test_case'))\n"
+    "print('\\n' + json.dumps({'ran': result.testsRun, 'ok': result.wasSuccessful(), 'skipped': skipped}))\n"
+)
+
+
+def _run_baseline(test: str, cwd: pathlib.Path = TOOLKIT) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-c", _BASELINE_RUN, test], cwd=cwd, capture_output=True, text=True)
+
+
+def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozenset()) -> str | None:
+    """Why one target class's unmutated run proves nothing, else None.
+
+    Red when the run ended without its report (a crash), a test failed or
+    errored, no test ran, every test was skipped, or a test a mutant names in
+    ``expect`` was skipped: such a test cannot fail here, so its mutant would
+    end SURVIVED for want of a running test, not for want of a guard.
+    """
+    lines = stdout.strip().splitlines()
+    try:
+        report = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        return "no report: the run ended before its result"
+    if returncode != 0 or not report["ok"]:
+        return "a test failed or errored"
+    if report["ran"] == 0:
+        return "no test ran"
+    missing = [f"{name} ({why})" for name, why in report["skipped"] if name in expect]
+    if missing:
+        return f"expected tests skipped, their mutants could not be killed here: {'; '.join(missing)}"
+    if len(report["skipped"]) >= report["ran"]:
+        reasons = "; ".join(sorted({why for _, why in report["skipped"]}))
+        return f"all {report['ran']} tests skipped ({reasons})"
+    return None
+
+
 def check_baseline() -> list[str]:
-    """Every target class must pass unmutated; return the red ones."""
+    """Every target class must pass unmutated, with every expected test run; return the red ones."""
+    expected: dict[str, set[str]] = {}
+    for mutant in MUTANTS:
+        expected.setdefault(mutant.test, set()).update(mutant.expect)
     red = []
-    for test in sorted({m.test for m in MUTANTS}):
-        result = _run_tests(test)
-        if result.returncode != 0 or _tests_ran(result.stderr + result.stdout) == 0:
-            red.append(test)
+    for test in sorted(expected):
+        result = _run_baseline(test)
+        reason = baseline_red(result.returncode, result.stdout, frozenset(expected[test]))
+        if reason is not None:
+            red.append(f"{test}: {reason}")
     return red
 
 

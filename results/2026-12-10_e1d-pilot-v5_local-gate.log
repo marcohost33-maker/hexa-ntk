@@ -1,0 +1,484 @@
+ADR-003 E1d, follow-up of decision A (2026-12-05): measurement with mean times, oracle v5 (PR #125); local gate, 2026-12-10
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.6, coverage 7.18.0; neuraloperator 2.0.0 (requirements-operator.txt) installed at 10:30 UTC, see G and H
+commits: 3ac5e27 (v5 WIP) | 15801a4 (time budget, hull, portable links) | 2bbe7fd (trapezoid with both chord ends)
+  | 64473bb (v4 results seed1-rep2, seed2, seed3) | 72abee8 (log line) | 2181705 (band part clipped at the
+  registered chord) | 2fdbcc2 (killed run-a log)
+  | 5607db7 (v4 result run-a) | 07326c2 (v5 re-reads, pinning test) | 0b677a8 (ADR-003, spec 5b, ROADMAP)
+  | eca078d (probe baseline names skipped target tests, section G) | the commit of this log (README 425/425)
+No rule, threshold, registered value or line of the preregistration changed. B3 is re-assessed by the owner.
+
+A. What was built (scripts/oracles/e1d_refinement_sensitivity_pilot.py, schema v5; v1-v4 stay readable)
+ A1 item 10: the best mixture of the two neighbouring front points at their measured mean times, as a time budget
+    (mean time <= t: the line (mean0, e0) -- (mean1, e1), e1 behind mean1, nothing before mean0; mean1 <= mean0:
+    the slower point alone from mean1 on, flagged line_degenerate). With every mean f x its median it is item 7 at f.
+ A2 item 11: the lower convex hull of all 14 points at their mean times (monotone chain, cut at the most accurate
+    vertex), same budget semantics; per case the vertices with k, steps, on_median_front.
+ A3 both readings give, per chord between the blocks, the part of the block-envelope band (registered chord ..
+    envelope) above the best mixture, clipped at the registered chord, and apart the area where the mixture lies
+    below the registered chord. Trapezoid over all 2001 abscissae with both chord ends; the budget start is a node.
+ A4 item 9 (cross-family review 1e3fa243, part 3, P2 on #122): which reports may lack mean times is a closed set,
+    the four measurements of 2026-12-04 by the sha256 of their LF bytes, plus a reread_of chain verified link by
+    link (inside the repository via resolve(strict=True) + is_relative_to, Windows backslashes allowed, digest raw /
+    LF / CRLF, same measured points, chain limit 8). The schema label and the report's own
+    mean_wall_times_required no longer count.
+ Tests: 1581 toolkit tests (v5: +8 in test_e1d_pilot_oracle.py, the last one pins the four committed v5 re-reads;
+   probe baseline: +3 in test_hex_timestep_contract.py, section G)
+ Mutants: catalogue 425 (401 + 19 of v5 + 5 of the probe baseline).
+
+B. Self-corrections on the way (all before merge, each with the evidence that showed it)
+ B1 CI round 1 (3ac5e27): item 10 counted only mean times a mixture has exactly and cut the band at mean1; for
+    (1.25, 0.98) the 2000 sampled abscissae missed their own quadrature by 2.27e-6 -> time budget (15801a4).
+ B2 CI round 2 (15801a4): the interior sum missed half the end weights where a mixture lies below a front point
+    (2.65e-5) and the jump at the hull start (3.54e-5) -> trapezoid with both chord ends, budget start as a node
+    (2bbe7fd).
+ B3 preview re-read (64473bb, not committed): the stderr summary printed np.float64(...) -> float (72abee8).
+ B4 preview re-read seed 3, torus 16: the hull of all points gave 6.39 times the band. The area between the
+    envelope and a mixture below the registered chord is no part of B3's band (the registered rule says
+    advantage there already) -> band part clipped, depth apart (2181705). The property test then found that the
+    band's signed area can be negative on two fixtures (envelope below the registered chord on some chords); on
+    the 44 measured chords between blocks it never is; the bound is asserted where it holds (_cross_block).
+ B5 measurement: the runner's background job hit its 2 h limit at 07:26:41 UTC during run-a, torus N = 128; the
+    oracle writes its JSON at the end, so run-a has no result file; its log is kept
+    (results/2026-12-10_e1d-pilot-v4_run-a_killed.log, 2fdbcc2). run-a was measured again in full, detached from
+    the job limit, with nothing else running (section C).
+
+C. Measurement: the four runs of 2026-12-04 again, same arguments, mean times stored (oracle v4)
+ instrument: scripts/oracles/e1d_refinement_sensitivity_pilot.py at main b447e39 (schema v4), clean detached
+   worktree, --threads 4; every report: passed=True, source.bound=True, worktree_dirty=False,
+   mean_wall_times_required=True, checks.mean_wall_time_stored=True in every case
+ runner (sequential; run-a without --eval-n and --dataset-seed, i.e. seed 1, N = 16, 32, 64, 128):
+   seed1-rep2  --eval-n 16 32 64                     05:26:37-05:42:01 UTC  exit 0
+   seed2       --eval-n 16 32 64 --dataset-seed 2    05:42:01-05:56:13 UTC  exit 0
+   seed3       --eval-n 16 32 64 --dataset-seed 3    05:56:13-06:10:35 UTC  exit 0
+   run-a       (first attempt)                       06:10:35-07:26:41 UTC  KILLED (see B5), no JSON
+   run-a       (second attempt, setsid, detached)    07:27:23-09:00:16 UTC  exit 0, 92 min 53 s
+ side jobs (all single-thread, SCHED_IDLE + nice 19, OMP/OPENBLAS/MKL threads 1), disclosed:
+   during seed3: TestFront (14 tests) 06:00:31-06:01:28, while seed3 timed torus N = 16 / 32;
+     curve times seed3 19.9 / 67.1 s against seed2 19.3 / 65.7 s and seed1-rep2 19.7 / 70.4 s, within the
+     spread of the undisturbed runs; not re-measured
+   during run-a, first attempt only: preview re-reads v5 06:11:45-06:17:09 and 06:28:04-06:33:04, TestFront
+     06:20:46-06:23:00, ten single oracle mutants 06:22:30-06:27:08, TestDocsContract ~06:27:30; meanwhile
+     run-a timed triangle N = 128, which uses all four cores: 1992.5 s against 1169.5 s on 2026-12-04 (x1.70)
+     while its other curves ran x1.25-1.37 -> that attempt is not evidence; its log is kept
+     (results/2026-12-10_e1d-pilot-v4_run-a_killed.log)
+   during run-a, second attempt: nothing (no test, probe, re-read or build)
+ curve times run-a 12-10 (second attempt) / 12-04, all eight curves, from the stored curve_wall_time_s:
+   1.281 1.286 1.303 1.236 | 1.271 1.195 1.249 1.262 (triangle 16, 32, 64, 128 | torus 16, 32, 64, 128): one
+   machine factor, no curve apart from the others (the commit message of 5607db7 gives 1.19-1.30 from the rounded
+   log times; ADR-003 uses 1.20-1.30). The seed runs: seed1-rep2 1.36-1.44, seed2 1.29-1.37, seed3 1.27-1.39.
+ files: results/2026-12-10_e1d-pilot-v4_{run-a,seed1-rep2,seed2,seed3}.{json,log} (64473bb, 5607db7)
+
+D. Against 2026-12-04 (same arguments): python compare_runs.py results   (script in section I)
+ == run-a: 2026-12-10_e1d-pilot-v4_run-a.json schema=hexantk_e1d_refinement_sensitivity_pilot_v4 passed=True source=b447e39 dirty=False bound=True seed=1 vs 2026-12-04_e1d-refinement-sensitivity-pilot.json
+   triangle  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2] | median 12-10/12-04 1.16-1.34 | mean/median 0.960-1.062
+   triangle  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.06-1.36 | mean/median 0.980-1.041
+   triangle  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.23-1.43 | mean/median 0.987-1.053
+   triangle  N=128 digest True errors True front True [1, 1, 1, 1, 1, 1, 2] | median 12-10/12-04 1.15-1.30 | mean/median 0.993-1.021
+   torus_pe  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2, 2] | median 12-10/12-04 1.16-1.39 | mean/median 0.998-1.075
+   torus_pe  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.10-1.46 | mean/median 0.996-1.118
+   torus_pe  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.16-1.40 | mean/median 0.984-1.062
+   torus_pe  N=128 digest True errors True front True [1, 1, 1, 1, 1, 1, 2] | median 12-10/12-04 1.16-1.38 | mean/median 0.989-1.009
+ == seed1-rep2: 2026-12-10_e1d-pilot-v4_seed1-rep2.json schema=hexantk_e1d_refinement_sensitivity_pilot_v4 passed=True source=b447e39 dirty=False bound=True seed=1 vs 2026-12-04_e1d-pilot_seed1-rep2.json
+   triangle  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2] | median 12-10/12-04 1.29-1.74 | mean/median 1.011-1.160
+   triangle  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.26-1.48 | mean/median 0.999-1.142
+   triangle  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.26-1.57 | mean/median 0.983-1.065
+   torus_pe  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2, 2] | median 12-10/12-04 1.22-1.39 | mean/median 1.014-1.084
+   torus_pe  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.24-1.57 | mean/median 1.005-1.070
+   torus_pe  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.23-1.83 | mean/median 0.996-1.058
+ == seed2: 2026-12-10_e1d-pilot-v4_seed2.json schema=hexantk_e1d_refinement_sensitivity_pilot_v4 passed=True source=b447e39 dirty=False bound=True seed=2 vs 2026-12-04_e1d-pilot_seed2.json
+   triangle  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2] | median 12-10/12-04 0.70-2.16 | mean/median 0.956-1.112
+   triangle  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.05-1.32 | mean/median 0.998-1.116
+   triangle  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.31-1.77 | mean/median 0.926-1.095
+   torus_pe  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2, 2] | median 12-10/12-04 1.29-1.41 | mean/median 0.997-1.077
+   torus_pe  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.23-1.38 | mean/median 0.986-1.076
+   torus_pe  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.15-1.41 | mean/median 0.974-1.024
+ == seed3: 2026-12-10_e1d-pilot-v4_seed3.json schema=hexantk_e1d_refinement_sensitivity_pilot_v4 passed=True source=b447e39 dirty=False bound=True seed=3 vs 2026-12-04_e1d-pilot_seed3.json
+   triangle  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2] | median 12-10/12-04 1.27-1.40 | mean/median 1.002-1.060
+   triangle  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.27-1.45 | mean/median 0.990-1.083
+   triangle  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.10-1.41 | mean/median 0.974-1.034
+   torus_pe  N=16  digest True errors True front True [1, 1, 1, 2, 2, 2, 2, 2] | median 12-10/12-04 1.28-1.47 | mean/median 0.983-1.093
+   torus_pe  N=32  digest True errors True front True [1, 1, 1, 1, 2, 2, 2] | median 12-10/12-04 1.28-1.41 | mean/median 0.968-1.025
+   torus_pe  N=64  digest True errors True front True [1, 1, 1, 1, 1, 2, 2] | median 12-10/12-04 1.18-1.40 | mean/median 0.982-1.018
+ cases 26: digest equal 26, errors bit for bit 26, front equal 26
+ median time 12-10 / 12-04 over all points 0.70-2.16; mean / median over all points 0.926-1.160
+
+E. Oracle v5 reads the four v4 measurements, all at one commit (the committed evidence)
+ tree: detached worktree at 5607db7 (clean: dirty=0); the oracle is that of 2181705
+   (git diff 2181705 5607db7 -- scripts src: empty); four processes in parallel, one thread each:
+   python scripts/oracles/e1d_refinement_sensitivity_pilot.py --threads 1 \
+       --reread results/2026-12-10_e1d-pilot-v4_<run>.json --output 2026-12-10_e1d-pilot-v5_<run>.json
+   [final] start 2026-12-10T09:00:59Z at 5607db7155c5c3e88021046acb3f6559d9063395 dirty=0
+   [final] end seed3 2026-12-10T09:02:42Z exit=0
+   [final] end seed1-rep2 2026-12-10T09:02:43Z exit=0
+   [final] end seed2 2026-12-10T09:02:46Z exit=0
+   [final] end run-a 2026-12-10T09:03:19Z exit=0
+ every report: schema v5, passed=True, source bound to 5607db7, worktree_dirty=False,
+   mean_wall_times_required=True; reread_of names its v4 measurement (path, sha256 of the bytes, source b447e39):
+   run-a       results/2026-12-10_e1d-pilot-v4_run-a.json       sha256 4c6c2ee1b3db2a7e...
+   seed1-rep2  results/2026-12-10_e1d-pilot-v4_seed1-rep2.json  sha256 769d54c2b2c079c3...
+   seed2       results/2026-12-10_e1d-pilot-v4_seed2.json       sha256 bed087e529a6d765...
+   seed3       results/2026-12-10_e1d-pilot-v4_seed3.json       sha256 811cf580fc3f5b4d...
+ pinned by test_the_committed_v5_rereads_come_back_from_their_points (TestReread, 07326c2): the four files, bound
+   and passed, chain verified to a v4 measurement, means required, every front (items 2, 7, 10, 11) back from the
+   stored points, 26 curves. The preview re-reads at 2181705 (06:28-06:33 UTC, seeds only, not committed) give
+   fronts and maps equal to these, dict for dict (18/18 cases); those at 64473bb (06:11-06:17, before the
+   clipping, B4) differ in every case, as they must.
+
+F. B3 against the mixture: python b3_table.py results/2026-12-10_e1d-pilot-v5_*.json   (script in section I)
+ share = part of the block-envelope band between the blocks above the mixture / band area (one chord between the
+ blocks in every curve). f=1 .. 1.25: item 7 (assumed factor); pair: item 10 (measured means, neighbours);
+ hull: item 11 (measured means, hull of all 14 points). "below chord": area where the mixture lies below the
+ registered chord (square decades; not part of the band).
+ 2026-12-10_e1d-pilot-v5_run-a.json               trian N= 16 1112222 f=1: 56.3% 1.05: 49.5% 1.1: 44.0% 1.25: 31.7% pair: 60.7% hull: 60.7% | front pts 1.009 0.960 | all 0.960..1.062 | degenerate 0 off-front 0 skipped 0 | below chord pair 5.632714495415318e-05 hull 7.661333031262875e-05
+ 2026-12-10_e1d-pilot-v5_run-a.json               trian N= 32 1111222 f=1: 60.0% 1.05: 54.6% 1.1: 50.0% 1.25: 39.0% pair: 61.8% hull: 61.8% | front pts 1.002 0.980 | all 0.980..1.041 | degenerate 0 off-front 0 skipped 0 | below chord pair 1.1377205356271526e-05 hull 1.4918498147263443e-05
+ 2026-12-10_e1d-pilot-v5_run-a.json               trian N= 64 1111122 f=1: 58.1% 1.05: 53.6% 1.1: 49.5% 1.25: 39.9% pair: 57.6% hull: 57.6% | front pts 1.042 0.998 | all 0.987..1.053 | degenerate 0 off-front 0 skipped 0 | below chord pair 4.434739550020397e-08 hull 7.311963239819938e-08
+ 2026-12-10_e1d-pilot-v5_run-a.json               trian N=128 1111112 f=1: 55.9% 1.05: 51.6% 1.1: 47.9% 1.25: 38.8% pair: 55.6% hull: 55.6% | front pts 1.008 1.003 | all 0.993..1.021 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_run-a.json               torus N= 16 11122222 f=1: 76.8% 1.05: 69.4% 1.1: 62.9% 1.25: 47.2% pair: 75.0% hull: 75.0% | front pts 1.044 0.998 | all 0.998..1.075 | degenerate 0 off-front 0 skipped 1 | below chord pair 4.6807456906987895e-08 hull 5.5218863321063854e-08
+ 2026-12-10_e1d-pilot-v5_run-a.json               torus N= 32 1111222 f=1: 63.2% 1.05: 58.1% 1.1: 53.7% 1.25: 42.9% pair: 63.2% hull: 63.2% | front pts 1.016 0.996 | all 0.996..1.118 | degenerate 0 off-front 0 skipped 0 | below chord pair 7.500948480422279e-08 hull 1.3216910937241997e-07
+ 2026-12-10_e1d-pilot-v5_run-a.json               torus N= 64 1111122 f=1: 61.6% 1.05: 57.3% 1.1: 53.5% 1.25: 44.2% pair: 61.8% hull: 61.8% | front pts 0.995 0.998 | all 0.984..1.062 | degenerate 0 off-front 0 skipped 0 | below chord pair 1.4531304680275037e-08 hull 2.701791825753604e-08
+ 2026-12-10_e1d-pilot-v5_run-a.json               torus N=128 1111112 f=1: 62.0% 1.05: 57.7% 1.1: 53.9% 1.25: 44.4% pair: 61.9% hull: 61.9% | front pts 1.001 1.000 | all 0.989..1.009 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed1-rep2.json          trian N= 16 1112222 f=1: 58.5% 1.05: 51.6% 1.1: 45.9% 1.25: 33.2% pair: 49.4% hull: 49.4% | front pts 1.060 1.071 | all 1.011..1.160 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed1-rep2.json          trian N= 32 1111222 f=1: 59.9% 1.05: 54.3% 1.1: 49.5% 1.25: 38.3% pair: 51.9% hull: 51.9% | front pts 1.089 1.070 | all 0.999..1.142 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed1-rep2.json          trian N= 64 1111122 f=1: 58.3% 1.05: 54.0% 1.1: 50.2% 1.25: 41.0% pair: 56.0% hull: 56.0% | front pts 1.035 1.024 | all 0.983..1.065 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed1-rep2.json          torus N= 16 11122222 f=1: 75.9% 1.05: 68.8% 1.1: 62.6% 1.25: 47.5% pair: 70.4% hull: 70.4% | front pts 1.022 1.045 | all 1.014..1.084 | degenerate 0 off-front 0 skipped 1 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed1-rep2.json          torus N= 32 1111222 f=1: 62.8% 1.05: 57.9% 1.1: 53.5% 1.25: 42.9% pair: 61.9% hull: 61.9% | front pts 1.020 1.007 | all 1.005..1.070 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed1-rep2.json          torus N= 64 1111122 f=1: 61.2% 1.05: 57.0% 1.1: 53.2% 1.25: 43.9% pair: 59.9% hull: 59.9% | front pts 0.999 1.018 | all 0.996..1.058 | degenerate 0 off-front 0 skipped 0 | below chord pair 8.061049859368162e-10 hull 8.061049859368162e-10
+ 2026-12-10_e1d-pilot-v5_seed2.json               trian N= 16 1112222 f=1: 60.5% 1.05: 48.8% 1.1: 39.9% 1.25: 22.2% pair: 57.6% hull: 57.6% | front pts 0.956 1.037 | all 0.956..1.112 | degenerate 0 off-front 0 skipped 0 | below chord pair 1.7456520640354007e-05 hull 1.7456520640354007e-05
+ 2026-12-10_e1d-pilot-v5_seed2.json               trian N= 32 1111222 f=1: 60.0% 1.05: 54.6% 1.1: 49.9% 1.25: 38.9% pair: 57.0% hull: 57.0% | front pts 1.033 1.026 | all 0.998..1.116 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed2.json               trian N= 64 1111122 f=1: 57.0% 1.05: 52.6% 1.1: 48.8% 1.25: 39.6% pair: 57.1% hull: 57.1% | front pts 0.983 1.002 | all 0.926..1.095 | degenerate 0 off-front 0 skipped 0 | below chord pair 2.496443076800167e-07 hull 2.496443076800167e-07
+ 2026-12-10_e1d-pilot-v5_seed2.json               torus N= 16 11122222 f=1: 76.4% 1.05: 69.3% 1.1: 62.9% 1.25: 47.6% pair: 72.3% hull: 72.3% | front pts 1.025 1.030 | all 0.997..1.077 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed2.json               torus N= 32 1111222 f=1: 64.0% 1.05: 58.9% 1.1: 54.3% 1.25: 43.4% pair: 61.8% hull: 61.8% | front pts 1.054 1.012 | all 0.986..1.076 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed2.json               torus N= 64 1111122 f=1: 60.5% 1.05: 56.3% 1.1: 52.6% 1.25: 43.4% pair: 60.5% hull: 60.5% | front pts 0.974 1.005 | all 0.974..1.024 | degenerate 0 off-front 0 skipped 0 | below chord pair 1.2474823584335167e-07 hull 1.2474823584335167e-07
+ 2026-12-10_e1d-pilot-v5_seed3.json               trian N= 16 1112222 f=1: 55.3% 1.05: 47.9% 1.1: 42.0% 1.25: 29.3% pair: 52.8% hull: 52.8% | front pts 1.042 1.007 | all 1.002..1.060 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed3.json               trian N= 32 1111222 f=1: 61.7% 1.05: 56.2% 1.1: 51.4% 1.25: 40.0% pair: 60.8% hull: 60.8% | front pts 1.027 1.002 | all 0.990..1.083 | degenerate 0 off-front 0 skipped 0 | below chord pair 0.0 hull 0.0
+ 2026-12-10_e1d-pilot-v5_seed3.json               trian N= 64 1111122 f=1: 58.1% 1.05: 53.6% 1.1: 49.7% 1.25: 40.2% pair: 58.8% hull: 58.8% | front pts 0.974 0.996 | all 0.974..1.034 | degenerate 0 off-front 0 skipped 0 | below chord pair 7.083335931764242e-07 hull 8.252711155910714e-07
+ 2026-12-10_e1d-pilot-v5_seed3.json               torus N= 16 11122222 f=1: 78.0% 1.05: 71.0% 1.1: 64.8% 1.25: 49.6% pair: 74.6% hull:100.0% | front pts 1.017 1.027 | all 0.983..1.093 | degenerate 0 off-front 0 skipped 1 | below chord pair 0.0 hull 0.0025676342946075736
+ 2026-12-10_e1d-pilot-v5_seed3.json               torus N= 32 1111222 f=1: 65.9% 1.05: 61.1% 1.1: 56.8% 1.25: 46.2% pair: 66.8% hull: 66.8% | front pts 1.025 0.982 | all 0.968..1.025 | degenerate 0 off-front 0 skipped 0 | below chord pair 9.704566727138038e-07 hull 2.005764261317843e-06
+ 2026-12-10_e1d-pilot-v5_seed3.json               torus N= 64 1111122 f=1: 62.4% 1.05: 58.4% 1.1: 54.7% 1.25: 45.6% pair: 62.4% hull: 63.7% | front pts 0.987 1.003 | all 0.982..1.018 | degenerate 0 off-front 0 skipped 1 | below chord pair 1.5661259357672255e-08 hull 1.42401674429008e-06
+
+ torus_periodic: 13 curves with a band between blocks
+   f=1    60.5- 78.0 %  below one half: 0/13
+   1.05   56.3- 71.0 %  below one half: 0/13
+   1.1    52.6- 64.8 %  below one half: 0/13
+   1.25   42.9- 49.6 %  below one half: 13/13
+   pair   59.9- 75.0 %  below one half: 0/13
+   hull   59.9-100.0 %  below one half: 0/13
+   pair_below 0.00e+00-9.70e-07 square decades, > 1e-12 in 7/13 curves
+   hull_below 0.00e+00-2.57e-03 square decades, > 1e-12 in 8/13 curves
+   mean/median at the chords' front points 0.974..1.054
+   mean/median over all points 0.968..1.118
+
+ triangle_dirichlet: 13 curves with a band between blocks
+   f=1    55.3- 61.7 %  below one half: 0/13
+   1.05   47.9- 56.2 %  below one half: 3/13
+   1.1    39.9- 51.4 %  below one half: 11/13
+   1.25   22.2- 41.0 %  below one half: 13/13
+   pair   49.4- 61.8 %  below one half: 1/13
+   hull   49.4- 61.8 %  below one half: 1/13
+   pair_below 0.00e+00-5.63e-05 square decades, > 1e-12 in 6/13 curves
+   hull_below 0.00e+00-7.66e-05 square decades, > 1e-12 in 6/13 curves
+   mean/median at the chords' front points 0.956..1.089
+   mean/median over all points 0.926..1.160
+
+ replicate pairs (same seed, domain, N): 6
+   f=1   |difference| max 2.2 points, mean 0.7
+   pair  |difference| max 11.3 points, mean 5.1
+   hull  |difference| max 11.3 points, mean 5.1
+   front blocks equal in 6/6 pairs
+
+ per curve against 2026-12-04 and against mean = median: python b3_compare.py results   (script in section I)
+ run-a      trian N= 16 f=1: 12-04  56.0% 12-10  56.3% | measured means  60.7% ( +4.4)
+ run-a      trian N= 32 f=1: 12-04  59.6% 12-10  60.0% | measured means  61.8% ( +1.8)
+ run-a      trian N= 64 f=1: 12-04  58.4% 12-10  58.1% | measured means  57.6% ( -0.5)
+ run-a      trian N=128 f=1: 12-04  54.7% 12-10  55.9% | measured means  55.6% ( -0.3)
+ run-a      torus N= 16 f=1: 12-04  75.1% 12-10  76.8% | measured means  75.0% ( -1.7)
+ run-a      torus N= 32 f=1: 12-04  59.9% 12-10  63.2% | measured means  63.2% ( +0.0)
+ run-a      torus N= 64 f=1: 12-04  59.8% 12-10  61.6% | measured means  61.8% ( +0.2)
+ run-a      torus N=128 f=1: 12-04  62.6% 12-10  62.0% | measured means  61.9% ( -0.0)
+ seed1-rep2 trian N= 16 f=1: 12-04  56.0% 12-10  58.5% | measured means  49.4% ( -9.1)
+ seed1-rep2 trian N= 32 f=1: 12-04  60.7% 12-10  59.9% | measured means  51.9% ( -8.0)
+ seed1-rep2 trian N= 64 f=1: 12-04  57.4% 12-10  58.3% | measured means  56.0% ( -2.3)
+ seed1-rep2 torus N= 16 f=1: 12-04  77.1% 12-10  75.9% | measured means  70.4% ( -5.4)
+ seed1-rep2 torus N= 32 f=1: 12-04  64.8% 12-10  62.8% | measured means  61.9% ( -1.0)
+ seed1-rep2 torus N= 64 f=1: 12-04  59.0% 12-10  61.2% | measured means  59.9% ( -1.3)
+ seed2      trian N= 16 f=1: 12-04  57.2% 12-10  60.5% | measured means  57.6% ( -2.9)
+ seed2      trian N= 32 f=1: 12-04  60.9% 12-10  60.0% | measured means  57.0% ( -3.0)
+ seed2      trian N= 64 f=1: 12-04  57.4% 12-10  57.0% | measured means  57.1% ( +0.1)
+ seed2      torus N= 16 f=1: 12-04  76.7% 12-10  76.4% | measured means  72.3% ( -4.2)
+ seed2      torus N= 32 f=1: 12-04  64.4% 12-10  64.0% | measured means  61.8% ( -2.2)
+ seed2      torus N= 64 f=1: 12-04  60.7% 12-10  60.5% | measured means  60.5% ( +0.0)
+ seed3      trian N= 16 f=1: 12-04  56.3% 12-10  55.3% | measured means  52.8% ( -2.5)
+ seed3      trian N= 32 f=1: 12-04  61.6% 12-10  61.7% | measured means  60.8% ( -0.9)
+ seed3      trian N= 64 f=1: 12-04  59.7% 12-10  58.1% | measured means  58.8% ( +0.7)
+ seed3      torus N= 16 f=1: 12-04  77.7% 12-10  78.0% | measured means  74.6% ( -3.5)
+ seed3      torus N= 32 f=1: 12-04  65.6% 12-10  65.9% | measured means  66.8% ( +0.9)
+ seed3      torus N= 64 f=1: 12-04  64.1% 12-10  62.4% | measured means  62.4% ( -0.0)
+ f=1, 12-10 against 12-04 per curve: |difference| at most 3.3 points
+ triangle_dirichlet: measured means - (f=1) -9.1..+4.4 points, median -0.9
+ torus_periodic: measured means - (f=1) -5.4..+0.9 points, median -1.0
+ all 26: lower 16, higher 6, within 0.05 points 4
+
+G. Full mutation probe (the finding of the first run, then the probe of the final code)
+ G1 first run, 07326c2, WITHOUT the optional neuraloperator backend (09:05:40 - 10:29:35 UTC, detached worktree,
+    clean before and after): [MUTATION-PROBE] baseline green | 419/420 killed | FAIL, exit 1. All 19 new mutants of
+    v5 KILLED by their named tests; the one survivor M418 (gino_adapter_hex_v3.py: the refusal mark on every built
+    GINO removed) expects TestRealBackend.test_every_built_gino_refuses_data_parallel, and that class is skipped
+    without the backend (all 9 tests). A skipped test passes; the old baseline counted the class green.
+    Log: results/2026-12-10_full-probe-e1d-pilot-v5_without-backend.log (does not count as the probe of v5).
+ G2 the same container after pip install -r requirements-operator.txt (neuraloperator 2.0.0; numpy 2.5.3 and torch
+    2.6.0+cu124 unchanged), worktree at 0b677a8 (git diff 07326c2 0b677a8 -- src scripts: empty): M418 alone ->
+    KILLED, killed_by test_every_built_gino_refuses_data_parallel (24.1 s), tree clean after.
+ G3 the gap was in the probe, not in the tests -> eca078d: the baseline runs each target class with the TestProgram
+    of python -m unittest and reports the tests skipped as a whole, with their reasons; red on a skipped expected
+    test, on a class whose tests were all skipped, on a failed test (that run always exits 0) and on a missing
+    report; a skip inside one subtest does not count. +3 tests (TestMutationProbeBaseline), +5 mutants:
+      M421 expected skip ignored        KILLED by test_baseline_verdicts, test_the_baseline_run_names_whole_skips,
+                                        test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class
+      M422 "all skipped" ignored        KILLED by test_baseline_verdicts, test_the_baseline_run_names_whole_skips
+      M423 failed test not read         KILLED by test_baseline_verdicts, test_the_baseline_run_names_whole_skips
+      M424 subtest skips counted        KILLED by test_the_baseline_run_names_whole_skips
+      M425 expects of a class not read  KILLED by test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class
+    The new baseline without the backend (package directory renamed for the check, restored after): all 89 target
+    classes -> 1 red, test_gino_training_hex_v3.TestRealBackend: all 9 tests skipped (375 s, working tree before
+    eca078d); with the verdict order of eca078d that class reads "expected tests skipped, their mutants could not be
+    killed here: test_every_built_gino_refuses_data_parallel (optional neuraloperator backend not installed)";
+    with the backend: green. A probe without the backend now stops with exit 3 before the first mutant.
+ G4 a second start at 0b677a8 with the backend (10:31:13 UTC) was stopped by SIGINT during its baseline, before the
+    first mutant, because the probe code was about to change (exit 130, tree clean); it does not count.
+ G5 a first start of the probe at eca078d with the backend (10:48:52 UTC, the full suite of H1 beside it) ended when
+    the container was restarted, after M207/425 (all 207 KILLED, M01-M207 as in G6). The kill left the mutation of
+    M208 in its worktree (phase1_protocol_hex_v3.py, the union check of TestRefinementSensitivity set to
+    "if False:"; a hard kill skips the probe's finally). Found with git status, restored with git checkout of that
+    file, tree clean at eca078d again. That run does not count. (A left-over mutation the tests kill would also
+    turn the next baseline red, so an unrestored tree cannot pass unseen.)
+ G6 the probe of the final code, eca078d, neuraloperator 2.0.0 installed (11:32:13 - 12:46:42 UTC, 74m29.5s wall,
+    detached worktree, clean before and after, nothing else running on the machine):
+    [MUTATION-PROBE] baseline green | 425/425 killed | PASS, exit 0; no mutant SURVIVED, INVALID, STALE or
+    KILLED_ELSEWHERE; M418 KILLED by test_every_built_gino_refuses_data_parallel; the 19 mutants of v5 (M402-M420)
+    and the 5 of the baseline (M421-M425) each KILLED by their named tests; git status --porcelain after: 0 lines.
+    Log: results/2026-12-10_full-probe-e1d-pilot-v5.log. The commit of this log changes no file under src or scripts.
+
+H. Local gates and CI
+ environment as in the head of this log. Until 10:30 UTC the optional neuraloperator backend was not installed
+ (its 16 tests skipped as in the CI job tests (cpu); the CI job gate runs them); from 10:30 UTC
+ neuraloperator 2.0.0 from requirements-operator.txt (numpy 2.5.3 and torch 2.6.0+cu124 unchanged).
+ H0 at the working tree of the commit of this log (code of eca078d: git diff eca078d -- src scripts empty; README,
+    docs/ROADMAP.md and results changed), with the backend, alone on the machine (12:48:44 - 12:56:06 UTC):
+    python -m coverage run -m unittest discover -v -s src/toolkit -t src/toolkit -p "test_*.py"
+       -> Ran 1579 tests in 416.359s, OK (skipped=3), exit 0; 1581 discovered; skipped as in H1
+    python -m coverage report -> TOTAL 7875 345 2932 237 94% (fail_under = 87), exit 0
+    GINO gate -> Ran 69 tests in 17.925s, OK
+    python scripts/engine_gate.py     -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+    python scripts/verify_sources.py  -> [VERIFY-SOURCES] 67 Toolkit-Eintraege + 21 Spec-Eintraege + 25 Script-Eintraege | Dateiliste: git (113 Dateien) | PASS
+    ruff check src scripts -> All checks passed! (ruff 0.17.6); python -m compileall -q src scripts -> exit 0
+    TestDocsContract (README counters 1581 tests, 425/425 mutants) -> Ran 17 tests, OK
+ H1 at eca078d (the final code; detached worktree, clean before and after), with the backend:
+    python -m coverage run -m unittest discover -v -s src/toolkit -t src/toolkit -p "test_*.py"
+       -> Ran 1579 tests in 1396.267s, OK (skipped=3), exit 0 (10:48:52 - 11:13:53 UTC, beside the full probe on
+          the same 4 cores, hence 3x the time of H2); 1581 discovered (README counts discovered tests);
+          skipped: 2 "collective order is checked only under TORCH_DISTRIBUTED_DEBUG=DETAIL", 1 "needs CUDA"
+    python -m coverage report -> TOTAL 7875 345 2932 237 94% (fail_under = 87), exit 0
+    python -m unittest discover -s src/toolkit -t src/toolkit -p "test_gino_*_hex_v3.py" -v (the GINO gate of ci/gate)
+       -> Ran 69 tests in 95.695s, OK, exit 0
+    ruff check src scripts            -> All checks passed!  (ruff 0.17.6)
+    python -m compileall -q src scripts -> exit 0
+    python scripts/verify_sources.py  -> [VERIFY-SOURCES] 67 Toolkit-Eintraege + 21 Spec-Eintraege + 25 Script-Eintraege | Dateiliste: git (113 Dateien) | PASS
+    python scripts/engine_gate.py     -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+ H2 at 0b677a8 with the backend (10:31:13 - 10:39:32 UTC, detached worktree, clean before and after):
+       -> Ran 1576 tests in 469.820s, OK (skipped=3), exit 0; coverage TOTAL 7875 345 2932 237 94%;
+          GINO gate: Ran 69 tests in 20.485s, OK
+ H3 at 0b677a8 without the backend (clean tree; code = 07326c2):
+       -> Ran 1576 tests in 503.666s, OK (skipped=19), exit 0; 1578 discovered (README counts discovered tests)
+          skipped: 16 "optional neuraloperator backend not installed", 2 "collective order is checked only under
+          TORCH_DISTRIBUTED_DEBUG=DETAIL", 1 "needs CUDA"; coverage TOTAL 7875 345 2932 237 94% (fail_under = 87)
+    at the working tree of 07326c2 plus the uncommitted docs of 0b677a8, the same suite first:
+       -> Ran 1576 tests in 549 s, OK (skipped=24), exit 0. Five more skips than above: TestRealCommit
+          (test_r5_real_pr91_replay.py) needs the commit object of PR #91 (1a54cd8), absent in this shallow
+          clone. Fetched (git fetch origin 1a54cd8d...), the five ran (11/11 in that module, OK), then the
+          full run above.
+    python scripts/engine_gate.py -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+ GitHub Actions (tests (cpu), stacked tests (cpu), gate, stacked gate, real GINO forward and synthetic backward
+ optimizer smoke): all success at 2181705, 2fdbcc2, 5607db7, 07326c2, 0b677a8, eca078d and 2c71239. The commit
+ of this log: see the checks of PR #125.
+
+I. Scripts (scratch, run from the repository root, b3_compare.py next to b3_table.py; not part of the repository)
+ --- compare_runs.py ---
+ """The v4 runs of 2026-12-10 against the runs of 2026-12-04 with the same arguments: python compare_runs.py <results>
+
+ Per case: dataset digest and every error bit for bit, front blocks, median time 12-10 / 12-04 per point, and the
+ measured mean / median per point (all points; the two front points of each chord between blocks).
+ """
+ import json
+ import pathlib
+ import sys
+
+ R = pathlib.Path(sys.argv[1])
+ PAIRS = {"run-a": "2026-12-04_e1d-refinement-sensitivity-pilot.json", "seed1-rep2": "2026-12-04_e1d-pilot_seed1-rep2.json",
+          "seed2": "2026-12-04_e1d-pilot_seed2.json", "seed3": "2026-12-04_e1d-pilot_seed3.json"}
+ allr, allm, chordm, n_cases, same = [], [], [], 0, {"digest": 0, "errors": 0, "front": 0}
+ for run, old_name in PAIRS.items():
+     new_path = R / f"2026-12-10_e1d-pilot-v4_{run}.json"
+     if not new_path.exists():
+         print(f"== {run}: {new_path.name} not there")
+         continue
+     old, new = json.loads((R / old_name).read_text()), json.loads(new_path.read_text())
+     print(f"== {run}: {new_path.name} schema={new['schema']} passed={new['passed']} source={new['source']['git_sha'][:7]}"
+           f" dirty={new['source']['worktree_dirty']} bound={new['source']['bound']} seed={new['dataset_seed']} vs {old_name}")
+     assert old["dataset_seed"] == new["dataset_seed"] and len(old["cases"]) == len(new["cases"])
+     for a, b in zip(old["cases"], new["cases"]):
+         assert (a["domain"], a["n"]) == (b["domain"], b["n"])
+         n_cases += 1
+         d = a["dataset_sha256"] == b["dataset_sha256"]
+         e = [p["mean_rel_l2"] for p in a["points"]] == [p["mean_rel_l2"] for p in b["points"]]
+         f = a["front"]["front_blocks"] == b["front"]["front_blocks"]
+         same["digest"] += d; same["errors"] += e; same["front"] += f
+         ratio = [q["median_wall_time_s"] / p["median_wall_time_s"] for p, q in zip(a["points"], b["points"])]
+         mom = [q["mean_wall_time_s"] / q["median_wall_time_s"] for q in b["points"]]
+         allr += ratio; allm += mom
+         print(f"  {b['domain'][:8]:9s} N={b['n']:<3d} digest {d} errors {e} front {f} {b['front']['front_blocks']} "
+               f"| median 12-10/12-04 {min(ratio):.2f}-{max(ratio):.2f} | mean/median {min(mom):.3f}-{max(mom):.3f}")
+ print(f"cases {n_cases}: digest equal {same['digest']}, errors bit for bit {same['errors']}, front equal {same['front']}")
+ if allr:
+     print(f"median time 12-10 / 12-04 over all points {min(allr):.2f}-{max(allr):.2f}; "
+           f"mean / median over all points {min(allm):.3f}-{max(allm):.3f}")
+
+ --- b3_table.py ---
+ """B3 against mixtures: per curve, the share of the block-envelope band between blocks that lies above a mixture.
+
+ share(curve) = sum over chords between blocks of the part above / sum of the band area (as ADR-003, 2026-12-05).
+ Columns: f = 1 and the assumed factors (item 7), the measured means with the two neighbours (item 10) and with
+ the hull of all points (item 11). Then per domain ranges, and the replicate pairs (same dataset seed and N in two
+ files) as the run-to-run spread (Kalibera and Jones 2013: repeat where the variation arises).
+ """
+ import itertools
+ import json
+ import sys
+
+ FACTORS = ("1.05", "1.1", "1.25")
+
+
+ def curve_rows(paths):
+     out = []
+     for path in paths:
+         report = json.load(open(path, encoding="utf-8"))
+         for case in report["cases"]:
+             chords = [c for c in case["front"]["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
+             band = sum(c["block_envelope_band_area_decades2"] for c in chords)
+             mwt = case.get("mean_wall_times") or {}
+             row = {"file": path.rsplit("/", 1)[-1], "seed": report["dataset_seed"], "domain": case["domain"],
+                    "n": case["n"], "front": case["front"]["front_blocks"], "band": band, "chords": len(chords),
+                    "mom": (mwt.get("mean_over_median_min"), mwt.get("mean_over_median_max"))}
+             if band:
+                 row["f=1"] = sum(c["block_envelope_above_mixture_area_decades2"] for c in chords) / band
+                 for f in FACTORS:
+                     row[f] = sum(c["block_envelope_above_mixture_if_mean_over_median"][f] for c in chords) / band
+                 pair = [c.get("block_envelope_above_mixture_at_measured_means") for c in chords]
+                 if all(m is not None for m in pair):
+                     row["pair"] = sum(m["area_decades2"] for m in pair) / band
+                     row["ratios"] = [r for m in pair for r in m["mean_over_median"]]
+                     row["degenerate"] = sum(m["line_degenerate"] for m in pair)
+                     if all("mixture_below_registered_area_decades2" in m for m in pair):
+                         row["pair_below"] = sum(m["mixture_below_registered_area_decades2"] for m in pair)
+                 hull = [c.get("block_envelope_above_mixture_hull_at_measured_means_area_decades2") for c in chords]
+                 if all(h is not None for h in hull):
+                     row["hull"] = sum(hull) / band
+                 below = [c.get("mixture_hull_below_registered_at_measured_means_area_decades2") for c in chords]
+                 if all(b is not None for b in below):
+                     row["hull_below"] = sum(below)
+                 vertices = case["front"].get("mixture_hull_at_measured_means")
+                 if vertices is not None:
+                     row["hull_off_front"] = sum(not v["on_median_front"] for v in vertices)
+                     # median-front points the hull of the means skips (a front point above a mixture of others)
+                     row["front_skipped"] = len(case["front"]["front_blocks"]) - sum(v["on_median_front"] for v in vertices)
+             out.append(row)
+     return out
+
+
+ def pct(v):
+     return "  n/a " if v is None else f"{100 * v:5.1f}%"
+
+
+ def main(paths):
+     rows = curve_rows(paths)
+     keys = ("f=1", *FACTORS, "pair", "hull")
+     for r in rows:
+         ratios = " ".join(f"{x:.3f}" for x in r.get("ratios", []))
+         mom = "n/a" if r["mom"][0] is None else f"{r['mom'][0]:.3f}..{r['mom'][1]:.3f}"
+         print(f"{r['file']:48s} {r['domain'][:5]} N={r['n']:3d} {''.join(map(str, r['front']))} "
+               + " ".join(f"{k}:{pct(r.get(k))}" for k in keys)
+               + f" | front pts {ratios} | all {mom} | degenerate {r.get('degenerate')} off-front {r.get('hull_off_front')}"
+               f" skipped {r.get('front_skipped')} | below chord pair {r.get('pair_below')} hull {r.get('hull_below')}")
+     for domain in sorted({r["domain"] for r in rows}):
+         rs = [r for r in rows if r["domain"] == domain and r["band"]]
+         print(f"\n{domain}: {len(rs)} curves with a band between blocks")
+         for k in keys:
+             vals = [r[k] for r in rs if r.get(k) is not None]
+             if vals:
+                 print(f"  {k:5s} {100 * min(vals):5.1f}-{100 * max(vals):5.1f} %  below one half: "
+                       f"{sum(v < 0.5 for v in vals)}/{len(vals)}")
+         for k in ("pair_below", "hull_below"):
+             vals = [r[k] for r in rs if r.get(k) is not None]
+             if vals:
+                 print(f"  {k:10s} {min(vals):.2e}-{max(vals):.2e} square decades, > 1e-12 in {sum(v > 1e-12 for v in vals)}"
+                       f"/{len(vals)} curves")
+         ratios = [x for r in rs for x in r.get("ratios", [])]
+         if ratios:
+             print(f"  mean/median at the chords' front points {min(ratios):.3f}..{max(ratios):.3f}")
+         moms = [r["mom"] for r in rs if r["mom"][0] is not None]
+         if moms:
+             print(f"  mean/median over all points {min(m[0] for m in moms):.3f}..{max(m[1] for m in moms):.3f}")
+     # replicates: the same (seed, domain, N) in two files
+     groups = {}
+     for r in rows:
+         groups.setdefault((r["seed"], r["domain"], r["n"]), []).append(r)
+     pairs = [(a, b) for g in groups.values() for a, b in itertools.combinations(g, 2)]
+     if pairs:
+         print(f"\nreplicate pairs (same seed, domain, N): {len(pairs)}")
+         for k in ("f=1", "pair", "hull"):
+             diffs = [abs(a[k] - b[k]) for a, b in pairs if a.get(k) is not None and b.get(k) is not None]
+             if diffs:
+                 print(f"  {k:5s} |difference| max {100 * max(diffs):.1f} points, mean {100 * sum(diffs) / len(diffs):.1f}")
+         same = sum(a["front"] == b["front"] for a, b in pairs)
+         print(f"  front blocks equal in {same}/{len(pairs)} pairs")
+
+
+ if __name__ == "__main__":
+     main(sys.argv[1:])
+
+ --- b3_compare.py ---
+ """Per curve: the B3 share at mean = median on 2026-12-04 (v3 re-read) and on 2026-12-10 (v5), and the shift of the
+ measured-means reading against mean = median on the same run: python b3_compare.py <results>  (uses b3_table.py)"""
+ import pathlib
+ import statistics
+ import sys
+
+ from b3_table import curve_rows
+
+ R = pathlib.Path(sys.argv[1])
+ RUNS = ("run-a", "seed1-rep2", "seed2", "seed3")
+ new = curve_rows([str(R / f"2026-12-10_e1d-pilot-v5_{r}.json") for r in RUNS])
+ old = {(r["file"].split("v3_")[1], r["domain"], r["n"]): r
+        for r in curve_rows([str(R / f"2026-12-05_e1d-pilot-v3_{r}.json") for r in RUNS])}
+ shift, same_f1 = [], []
+ for r in new:
+     o = old[(r["file"].split("v5_")[1], r["domain"], r["n"])]
+     shift.append((r["domain"], r["pair"] - r["f=1"]))
+     same_f1.append(abs(r["f=1"] - o["f=1"]))
+     print(f"{r['file'].split('v5_')[1][:-5]:10s} {r['domain'][:5]} N={r['n']:3d} f=1: 12-04 {100 * o['f=1']:5.1f}% "
+           f"12-10 {100 * r['f=1']:5.1f}% | measured means {100 * r['pair']:5.1f}% ({100 * (r['pair'] - r['f=1']):+5.1f})")
+ print(f"f=1, 12-10 against 12-04 per curve: |difference| at most {100 * max(same_f1):.1f} points")
+ for domain in ("triangle_dirichlet", "torus_periodic"):
+     d = [x for dom, x in shift if dom == domain]
+     print(f"{domain}: measured means - (f=1) {100 * min(d):+.1f}..{100 * max(d):+.1f} points, median {100 * statistics.median(d):+.1f}")
+ d = [x for _, x in shift]
+ print(f"all 26: lower {sum(x < -5e-4 for x in d)}, higher {sum(x > 5e-4 for x in d)}, within 0.05 points {sum(abs(x) <= 5e-4 for x in d)}")
+
+J. Open, owner's decisions (nothing here decides them)
+ E1d: whether E1d stays at A (2026-12-05) or B3 is up for choice again (ADR-003 E1d, Nachtrag 2026-12-10, "Fuer den
+ Owner" (viii)-(xi)). At the measured means 49.4-61.8 % (triangle) and 59.9-75.0 % (torus) of the band B3 would
+ turn between the blocks lie above a mixture of the two neighbouring front points, in 25 of 26 curves more than
+ half: the same order as under mean = median, not the case f >= 1.10. Finer than "about half to three quarters"
+ the data do not carry it (run-to-run up to 11.3 points). It holds only if mean time is accepted as cost.
+ Optional for a next run: store the single times per timed call and measure more than one run per curve.
+ Also open: the 1-ulp clamp; E1b / E1c / E2; freeing the preregistration (DRAFT).

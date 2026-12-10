@@ -1,0 +1,466 @@
+# full mutation probe at eca078d (E1d pilot oracle v5 + probe baseline: catalogue 401 + 19 + 5 -> 425) -- finished 2026-12-10
+# tree: detached worktree at eca078d, clean before and after (git status --porcelain: 0 lines both times). The later
+#   commits 2c71239 and the commit of this log change README, docs and results only (git diff eca078d HEAD -- src
+#   scripts: empty).
+# Linux container (4 cores), Python 3.12.3, torch 2.6.0 (PyPI wheel 2.6.0+cu124 on the CPU), numpy 2.5.3,
+#   neuraloperator 2.0.0 (pip install -r requirements-operator.txt, as in the CI job gate): the 9 tests of
+#   TestRealBackend ran, so M418 could be killed by the test it names.
+# command: python scripts/mutation_probe.py (exit 0, 74m29.5s wall: 11:32:13 - 12:46:42 UTC); nothing else ran on the
+#   machine. No mutant INVALID, STALE, SURVIVED or KILLED_ELSEWHERE: the probe compares each kill with the tests named
+#   for the mutant (expect / killed_by below), so no kill came from somewhere else. The baseline of eca078d also
+#   reads which tests of each target class were skipped; it was green, so no expected test was skipped.
+# Earlier full runs of this catalogue that do not count:
+#   - 07326c2, WITHOUT the optional backend (09:05:40 - 10:29:35 UTC): 419/420, exit 1. The one survivor M418 expects
+#     TestRealBackend.test_every_built_gino_refuses_data_parallel, and that class is skipped without the backend; the
+#     old baseline counted it green. With the backend M418 alone was KILLED by that test (24.1 s). The finding led to
+#     the baseline check of eca078d. Log: results/2026-12-10_full-probe-e1d-pilot-v5_without-backend.log.
+#   - 0b677a8 with the backend (10:31 UTC): stopped by SIGINT during the baseline, before the first mutant, because
+#     the probe code was about to change (exit 130, tree clean).
+#   - eca078d with the backend (start 10:48:52 UTC, the full suite beside it): ended when the container was
+#     restarted, after M207/425 (all 207 KILLED, as below). The hard kill skipped the probe's finally and left the
+#     mutation of M208 in that worktree (phase1_protocol_hex_v3.py: the union check set to "if False:"). Found with
+#     git status, restored with git checkout of that file; the tree was clean at eca078d again before this run.
+# local gates at the tree of this commit: at the end of this file.
+
+M01 KILLED    checkpoint_integration_hex_v3.py -> TestNonMainRankStoresValidatedFloat
+M02 KILLED    checkpoint_integration_hex_v3.py -> TestDurabilityErrorAfterReplace
+M03 KILLED    checkpoint_integration_hex_v3.py -> TestBestGenerationPin
+M04 KILLED    checkpoint_integration_hex_v3.py -> TestResumeRestoresBestMetric
+M05 KILLED    resume_utils_hex_v3.py -> TestResumeEmaState
+M06 KILLED    resume_utils_hex_v3.py -> TestEmaDecayContract
+M07 KILLED    resume_utils_hex_v3.py -> TestEmaDecayContract
+M08 KILLED    resume_utils_hex_v3.py -> TestEmaDecayContract
+M09 KILLED    checkpoint_integration_hex_v3.py -> TestResumeRestoresBestMetric
+M10 KILLED    checkpoint_integration_hex_v3.py -> TestResumeRestoresBestMetric
+M11 KILLED    checkpoint_integration_hex_v3.py -> TestResumeRestoresBestMetric
+M12 KILLED    checkpoint_integration_hex_v3.py -> TestBestGenerationPin
+M13 KILLED    checkpoint_integration_hex_v3.py -> TestBestGenerationPin
+M14 KILLED    checkpoint_integration_hex_v3.py -> TestBestGenerationPin
+M15 KILLED    checkpoint_integration_hex_v3.py -> TestBestGenerationPin
+M16 KILLED    resume_utils_hex_v3.py -> TestAsStepCount
+M17 KILLED    resume_utils_hex_v3.py -> TestAsStepCount
+M18 KILLED    runner_hex_v3.py -> TestDetectorContract
+M19 KILLED    runner_hex_v3.py -> TestFullResumeEquivalence
+M20 KILLED    runner_hex_v3.py -> TestCheckpointSchedule
+M21 KILLED    runner_hex_v3.py -> TestEmptyValidationAndTrainEpoch
+M22 KILLED    dataset_split_hex_v3.py -> TestDtPrecisionSplitIssue42
+M23 KILLED    dataset_split_hex_v3.py -> TestTrajectoryIdContractIssue40
+M24 KILLED    dataset_split_hex_v3.py -> TestTrajectoryIdContractIssue40
+M25 KILLED    warmstart_utils_hex_v3.py -> TestPrefixTransforms
+M26 KILLED    ema_hex_v3.py -> TestDecayContract
+M27 KILLED    scripts/oracles/distributed_checkpoint_bundle_v1.py -> TestShardContentDurabilityIssue59
+M28 KILLED    scripts/oracles/distributed_checkpoint_bundle_v1.py -> TestShardContentDurabilityIssue59
+M29 KILLED    benchmark_hex_v3.py -> TestPublicApiMatchesMetricSpecV4
+M30 KILLED    dataset_split_hex_v3.py -> TestDtPrecisionSplitIssue42
+M31 KILLED    dataset_split_hex_v3.py -> TestDtPrecisionSplitIssue42
+M32 KILLED    hex_fv_solver_hex_v3.py -> TestLameModesAreExactDiscreteEigenvectors
+M33 KILLED    reference_case_hex_v3.py -> TestConvergenceAnalysis
+M34 KILLED    reference_case_hex_v3.py -> TestGateDiscrimination
+M35 KILLED    reference_case_hex_v3.py -> TestGateDiscrimination
+M36 KILLED    reference_case_hex_v3.py -> TestGateDiscrimination
+M37 KILLED    hex_fv_solver_hex_v3.py -> TestPositivityGateIssue60
+M38 KILLED    hex_fv_solver_hex_v3.py -> TestPositivityGateIssue60
+M39 KILLED    hex_fv_solver_hex_v3.py -> TestTorusLattice
+M40 KILLED    hex_fv_solver_hex_v3.py -> TestEdgeConductances
+M41 KILLED    hex_fv_solver_hex_v3.py -> TestEdgeConductances
+M42 KILLED    hex_fv_solver_hex_v3.py -> TestConjugateGradient
+M43 KILLED    hex_fv_solver_hex_v3.py -> TestSteadySolve
+M44 KILLED    reference_case_hex_v3.py -> TestHexMmsTriStudyGate
+M45 KILLED    reference_case_hex_v3.py -> TestMmsGateDiscrimination
+M46 KILLED    reference_case_hex_v3.py -> TestMmsGateDiscrimination
+M47 KILLED    reference_case_hex_v3.py -> TestHexHeatTorusStudyGate
+M48 KILLED    hex_fv_solver_hex_v3.py -> TestCrankNicolson
+M49 KILLED    hex_fv_solver_hex_v3.py -> TestConjugateGradient
+M50 KILLED    hex_fv_solver_hex_v3.py -> TestConjugateGradient
+M51 KILLED    heat_operator_task_hex_v3.py -> TestBasis
+M52 KILLED    heat_operator_task_hex_v3.py -> TestPriorAndTruth
+M53 KILLED    heat_operator_task_hex_v3.py -> TestManifest
+M54 KILLED    heat_operator_task_hex_v3.py -> TestMetrics
+M55 KILLED    heat_operator_task_hex_v3.py -> TestMetrics
+M56 KILLED    phase1_protocol_hex_v3.py -> TestDigestStringsAreWholeStrings
+M57 KILLED    phase1_protocol_hex_v3.py -> TestDigestStringsAreWholeStrings
+M58 KILLED    phase1_protocol_hex_v3.py -> TestBreakEvenRange
+M59 KILLED    ntk_trajectory_hex_v3.py -> TestFailClosed
+M60 KILLED    ntk_trajectory_hex_v3.py -> TestRepeatedStates
+M61 KILLED    ntk_trajectory_hex_v3.py -> TestRepeatedStates
+M62 KILLED    ntk_trajectory_hex_v3.py -> TestRepeatedStates
+M63 KILLED    ntk_trajectory_hex_v3.py -> TestRepeatedStates
+M64 KILLED    ntk_trajectory_hex_v3.py -> TestRecordCheck
+M65 KILLED    ntk_trajectory_hex_v3.py -> TestRecordCheck
+M66 KILLED    ntk_trajectory_hex_v3.py -> TestFailClosed
+M67 KILLED    ntk_trajectory_hex_v3.py -> TestFailClosed
+M68 KILLED    ntk_trajectory_hex_v3.py -> TestFailClosed
+M69 KILLED    ntk_trajectory_hex_v3.py -> TestClosedForms
+M70 KILLED    ntk_trajectory_hex_v3.py -> TestBinding
+M71 KILLED    ntk_trajectory_hex_v3.py -> TestClosedForms
+M72 KILLED    ntk_trajectory_hex_v3.py -> TestClosedForms
+M73 KILLED    ntk_trajectory_hex_v3.py -> TestClosedForms
+M74 KILLED    ntk_trajectory_hex_v3.py -> TestClosedForms
+M75 KILLED    ntk_trajectory_hex_v3.py -> TestBinding
+M76 KILLED    ntk_trajectory_hex_v3.py -> TestBinding
+M77 KILLED    ntk_trajectory_hex_v3.py -> TestConstructorMetadata
+M78 KILLED    ntk_trajectory_hex_v3.py -> TestPreflightBinding
+M79 KILLED    ntk_trajectory_hex_v3.py -> TestMetadataAliasing
+M80 KILLED    ntk_trajectory_hex_v3.py -> TestMetadataAliasing
+M81 KILLED    ntk_trajectory_hex_v3.py -> TestDriftRange
+M82 KILLED    ntk_trajectory_hex_v3.py -> TestDriftRange
+M83 KILLED    ntk_trajectory_hex_v3.py -> TestConstructorMetadata
+M84 KILLED    ntk_trajectory_hex_v3.py -> TestCrossFamilyR88R98
+M85 KILLED    ntk_trajectory_hex_v3.py -> TestCrossFamilyR88R98
+M86 KILLED    ntk_trajectory_hex_v3.py -> TestCrossFamilyR88R98
+M87 KILLED    ntk_trajectory_hex_v3.py -> TestCrossFamilyR88R98
+M88 KILLED    ntk_trajectory_hex_v3.py -> TestCrossFamilyR88R98
+M89 KILLED    ntk_trajectory_hex_v3.py -> TestCrossFamilyR88R98
+M90 KILLED    runner_hex_v3.py -> TestTwoRanks
+M91 KILLED    ddp_hex_v3.py -> TestTwoRanks
+M92 KILLED    ddp_hex_v3.py -> TestWorldSizeOne
+M93 KILLED    ddp_hex_v3.py -> TestWorldSizeOne
+M94 KILLED    ddp_hex_v3.py -> TestWorldSizeOne
+M95 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M96 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M97 KILLED    runner_hex_v3.py -> TestTwoRanks
+M98 KILLED    runner_hex_v3.py -> TestTwoRanks
+M99 KILLED    runner_hex_v3.py -> TestTwoRanks
+M100 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M101 KILLED    runner_hex_v3.py -> TestTwoRanks
+M102 KILLED    runner_hex_v3.py -> TestTwoRanks
+M103 KILLED    runner_hex_v3.py -> TestTwoRanks
+M104 KILLED    runner_hex_v3.py -> TestTwoRanks
+M105 KILLED    runner_hex_v3.py -> TestTwoRanks
+M106 KILLED    runner_hex_v3.py -> TestTwoRanks
+M107 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_resume_with_other_weights_on_one_rank_fails_both | killed_by test_ranks_applying_other_gradients_stop_before_any_checkpoint,test_resume_with_other_weights_on_one_rank_fails_both
+M108 KILLED    runner_hex_v3.py -> TestTwoRanks
+M109 KILLED    runner_hex_v3.py -> TestTwoRanks
+M110 KILLED    runner_hex_v3.py -> TestTwoRanks
+M111 KILLED    ddp_hex_v3.py -> TestTwoRanks
+M112 KILLED    ddp_hex_v3.py -> TestTwoRanks
+M113 KILLED    runner_hex_v3.py -> TestTwoRanks
+M114 KILLED    runner_hex_v3.py -> TestTwoRanks
+M115 KILLED    runner_hex_v3.py -> TestTwoRanks
+M116 KILLED    runner_hex_v3.py -> TestTwoRanks
+M117 KILLED    runner_hex_v3.py -> TestTwoRanks
+M118 KILLED    runner_hex_v3.py -> TestTwoRanks
+M119 KILLED    ddp_hex_v3.py -> TestTwoRanks
+M120 KILLED    ddp_hex_v3.py -> TestTwoRanks
+M121 KILLED    runner_hex_v3.py -> TestTwoRanks
+M122 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M123 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M124 KILLED    runner_hex_v3.py -> TestTwoRanks
+M125 KILLED    runner_hex_v3.py -> TestTwoRanks
+M126 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M127 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M128 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M129 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M130 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M131 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M132 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M133 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M134 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M135 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M136 KILLED    runner_hex_v3.py -> TestTwoRanks
+M137 KILLED    runner_hex_v3.py -> TestTwoRanks
+M138 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M139 KILLED    runner_hex_v3.py -> TestTwoRanks
+M140 KILLED    runner_hex_v3.py -> TestTwoRanks
+M141 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M142 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M143 KILLED    runner_hex_v3.py -> TestLoaderGeneratorResume
+M144 KILLED    runner_hex_v3.py -> TestMidEpochResume
+M145 KILLED    runner_hex_v3.py -> TestMidEpochRecord
+M146 KILLED    runner_hex_v3.py -> TestMidEpochRecord
+M147 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M148 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M149 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M150 KILLED    ddp_hex_v3.py -> TestRunnerWithoutProcessGroup
+M151 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M152 KILLED    runner_hex_v3.py -> TestRunnerWithoutProcessGroup
+M153 KILLED    ddp_hex_v3.py -> TestWorldSizeOne
+M154 KILLED    ddp_hex_v3.py -> TestWorldSizeOne
+M155 KILLED    ddp_hex_v3.py -> TestExactDistributedEvalSampler
+M156 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M157 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M158 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M159 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M160 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M161 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M162 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M163 KILLED    runner_hex_v3.py -> TestWorldSizeOne
+M164 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M165 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M166 KILLED    runner_hex_v3.py -> TestNonFiniteGradient
+M167 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M168 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M169 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M170 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M171 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M172 KILLED    runner_hex_v3.py -> TestTwoRanks
+M173 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M174 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M175 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M176 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M177 KILLED    runner_hex_v3.py -> TestConsecutiveSkips
+M178 KILLED    runner_hex_v3.py -> TestTwoRanks
+M179 KILLED    runner_hex_v3.py -> TestTwoRanks
+M180 KILLED    runner_hex_v3.py -> TestTwoRanks
+M181 KILLED    runner_hex_v3.py -> TestTwoRanks
+M182 KILLED    runner_hex_v3.py -> TestTwoRanks
+M183 KILLED    phase1_protocol_hex_v3.py -> TestIssue82Residuals
+M184 KILLED    phase1_protocol_hex_v3.py -> TestIssue82Residuals
+M185 KILLED    phase1_protocol_hex_v3.py -> TestIssue82Residuals
+M186 KILLED    phase1_protocol_hex_v3.py -> TestIssue82Residuals
+M187 KILLED    phase1_protocol_hex_v3.py -> TestIssue82Residuals
+M188 KILLED    hex_fv_solver_hex_v3.py -> TestNestedNodeIndex
+M189 KILLED    hex_fv_solver_hex_v3.py -> TestNestedNodeIndex
+M190 KILLED    phase1_protocol_hex_v3.py -> TestRefinedBaselineCurve
+M191 KILLED    phase1_protocol_hex_v3.py -> TestRefinedBaselineCurve
+M192 KILLED    phase1_protocol_hex_v3.py -> TestRefinedBaselineCurve
+M193 KILLED    phase1_protocol_hex_v3.py -> TestRefinedCurveInTheDecision
+M194 KILLED    hex_fv_solver_hex_v3.py -> TestProlongateLinear
+M195 KILLED    hex_fv_solver_hex_v3.py -> TestProlongateLinear
+M196 KILLED    phase1_protocol_hex_v3.py -> TestFairRefinementAndRichardson
+M197 KILLED    phase1_protocol_hex_v3.py -> TestFairRefinementAndRichardson
+M198 KILLED    phase1_protocol_hex_v3.py -> TestRefinedCurveInTheDecision
+M199 KILLED    phase1_protocol_hex_v3.py -> TestRefinedCurveInTheDecision
+M200 KILLED    phase1_protocol_hex_v3.py -> TestRegisteredBaselineCurve | expect test_every_registered_setting_is_pinned_and_none_is_a_parameter,test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not | killed_by test_every_registered_setting_is_pinned_and_none_is_a_parameter,test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not
+M201 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_a_dominated_block_changes_nothing,test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported,test_the_mirror_case_needs_the_guard_over_every_front,test_the_readings_are_ordered_from_strictest_to_most_lenient,test_the_same_point_dominated_or_below_the_chord_leaves_every_reading_at_h0
+M202 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_guard_keeps_what_e1_is_for | killed_by test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_the_guard_keeps_what_e1_is_for
+M203 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_guarded_reading_is_never_weaker_than_the_registered_decision | killed_by test_a_dominated_block_changes_nothing,test_a_guarded_reading_is_never_weaker_than_the_registered_decision,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported,test_the_mirror_case_needs_the_guard_over_every_front,test_the_readings_are_ordered_from_strictest_to_most_lenient,test_the_same_point_dominated_or_below_the_chord_leaves_every_reading_at_h0
+M204 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_chord_lift_is_the_exact_maximum | killed_by test_a_point_on_the_chord_up_to_rounding_is_no_lift,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported,test_extreme_ratios_stay_strict_json,test_the_chord_lift_is_the_exact_maximum,test_the_mirror_case_needs_the_guard_over_every_front
+M205 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_point_on_the_chord_up_to_rounding_is_no_lift | killed_by test_a_point_on_the_chord_up_to_rounding_is_no_lift
+M206 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_an_all_zero_error_table_is_reported | killed_by test_an_all_zero_error_table_is_reported
+M207 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_a_dominated_block_changes_nothing,test_a_front_of_all_blocks_that_differs_from_the_record_is_refused,test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_a_refined_point_above_the_chord_flips_the_registered_verdict_and_is_reported,test_the_guard_keeps_what_e1_is_for,test_the_mirror_case_needs_the_guard_over_every_front,test_the_same_point_dominated_or_below_the_chord_leaves_every_reading_at_h0
+M208 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_front_of_all_blocks_that_differs_from_the_record_is_refused | killed_by test_a_front_of_all_blocks_that_differs_from_the_record_is_refused
+M209 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_mirror_case_needs_the_guard_over_every_front | killed_by test_a_dominated_block_changes_nothing,test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_the_mirror_case_needs_the_guard_over_every_front,test_the_report_is_a_diagnostic_json_record_bound_to_the_decision
+M210 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_a_guarded_reading_is_never_weaker_than_the_registered_decision | killed_by test_a_guard_refuses_where_the_registered_rule_is_not_evaluable,test_a_guarded_reading_is_never_weaker_than_the_registered_decision
+M211 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks,test_the_readings_are_ordered_from_strictest_to_most_lenient
+M212 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule,test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks,test_the_readings_are_ordered_from_strictest_to_most_lenient
+M213 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_readings_are_ordered_from_strictest_to_most_lenient | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_exact_ties_keep_the_strict_inequality_of_the_rule,test_the_block_envelope_holds_a_blocks_floor_and_never_interpolates_across_blocks,test_the_readings_are_ordered_from_strictest_to_most_lenient
+M214 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_readings_are_ordered_from_strictest_to_most_lenient | killed_by test_the_readings_are_ordered_from_strictest_to_most_lenient
+M215 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run
+M216 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_mirror_case_needs_the_guard_over_every_front | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_the_mirror_case_needs_the_guard_over_every_front
+M217 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_the_reading_core_is_the_report_without_the_decision | killed_by test_a_chord_between_two_blocks_is_reported_as_stricter_than_any_run,test_the_mirror_case_needs_the_guard_over_every_front,test_the_reading_core_is_the_report_without_the_decision
+M218 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_a_front_of_all_blocks_that_differs_from_the_record_is_refused | killed_by test_a_front_of_all_blocks_that_differs_from_the_record_is_refused
+M219 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_chord_between_two_blocks_against_its_closed_form | killed_by test_the_chord_between_two_blocks_against_its_closed_form
+M220 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_chord_between_two_blocks_against_its_closed_form | killed_by test_the_chord_between_two_blocks_against_its_closed_form,test_the_envelope_band_above_the_mixture_line,test_the_hull_reaches_below_the_neighbours_line,test_the_line_at_the_measured_mean_times,test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians,test_two_different_ratios_and_a_mean_below_the_median
+M221 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_a_guard_that_strikes_the_f3_claim_is_counted_as_removing,test_a_context_reading_that_turns_h0_is_counted_as_adding | killed_by test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check,test_a_context_reading_that_turns_h0_is_counted_as_adding,test_a_guard_that_strikes_the_f3_claim_is_counted_as_removing,test_a_step_inside_one_block_is_counted_there,test_the_envelope_with_its_own_domain_adds_the_two_extrapolations
+M222 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestTimePerturbation | expect test_a_dominated_block_needs_a_factor_above_root_two | killed_by test_a_dominated_block_needs_a_factor_above_root_two
+M223 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestPilotR2CrossCheck | expect test_a_missing_reference_fails_instead_of_skipping | killed_by test_a_missing_reference_fails_instead_of_skipping
+M224 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestPilotR2CrossCheck | expect test_another_dataset_or_another_error_fails | killed_by test_another_dataset_or_another_error_fails
+M225 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestReread | expect test_a_stored_reading_that_differs_is_not_reproduced | killed_by test_a_stored_reading_that_differs_is_not_reproduced
+M226 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_refused_arguments | killed_by test_refused_arguments
+M227 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_an_empty_report_does_not_pass | killed_by test_an_empty_report_does_not_pass
+M228 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_another_seed_is_another_dataset | killed_by test_another_seed_is_another_dataset
+M229 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_exit_zero_needs_the_checks_and_a_bound_source | killed_by test_exit_zero_needs_the_checks_and_a_bound_source
+M230 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_chord_between_two_blocks_against_its_closed_form,test_a_front_of_one_block_has_no_area_between_blocks | killed_by test_a_front_of_one_block_has_no_area_between_blocks,test_a_front_that_changes_block_at_every_point,test_the_chord_between_two_blocks_against_its_closed_form,test_the_mixture_area_is_split_by_chord_type_and_free_of_units
+M231 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_a_step_inside_one_block_is_counted_there,test_a_context_reading_that_turns_h0_is_counted_as_adding | killed_by test_a_context_reading_that_turns_h0_is_counted_as_adding,test_a_guard_that_strikes_the_f3_claim_is_counted_as_removing,test_a_step_inside_one_block_is_counted_there
+M232 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_chord_between_two_blocks_against_its_closed_form | killed_by test_the_chord_between_two_blocks_against_its_closed_form
+M233 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestTimePerturbation | expect test_a_lift_that_is_measured_stays_under_negligible_noise,test_a_dominated_block_needs_a_factor_above_root_two | killed_by test_a_dominated_block_needs_a_factor_above_root_two,test_a_lift_that_is_measured_stays_under_negligible_noise
+M234 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_only_the_five_preregistered_pairs_are_registered | killed_by test_only_the_five_preregistered_pairs_are_registered
+M235 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_mixture_chord_against_its_closed_form | killed_by test_a_front_that_changes_block_at_every_point,test_the_envelope_band_above_the_mixture_line,test_the_hull_reaches_below_the_neighbours_line,test_the_line_at_the_measured_mean_times,test_the_mixture_area_is_split_by_chord_type_and_free_of_units,test_the_mixture_chord_against_its_closed_form
+M236 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_mixture_chord_against_its_closed_form | killed_by test_the_mixture_chord_against_its_closed_form
+M237 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_mixture_area_is_split_by_chord_type_and_free_of_units | killed_by test_a_front_that_changes_block_at_every_point,test_the_mixture_area_is_split_by_chord_type_and_free_of_units
+M238 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_envelope_band_above_the_mixture_line | killed_by test_the_envelope_band_above_the_mixture_line
+M239 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_envelope_band_above_the_mixture_line | killed_by test_the_envelope_band_above_the_mixture_line,test_the_hull_reaches_below_the_neighbours_line,test_the_line_at_the_measured_mean_times,test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians
+M240 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_the_envelope_with_its_own_domain_adds_the_two_extrapolations,test_one_cell_of_each_extrapolation | killed_by test_one_cell_of_each_extrapolation,test_the_envelope_with_its_own_domain_adds_the_two_extrapolations
+M241 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_the_envelope_with_its_own_domain_adds_the_two_extrapolations,test_one_cell_of_each_extrapolation | killed_by test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check,test_one_cell_of_each_extrapolation,test_the_envelope_with_its_own_domain_adds_the_two_extrapolations
+M242 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_the_envelope_with_its_own_domain_adds_the_two_extrapolations,test_one_cell_of_each_extrapolation | killed_by test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check,test_one_cell_of_each_extrapolation,test_the_envelope_with_its_own_domain_adds_the_two_extrapolations
+M243 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_the_envelope_with_its_own_domain_adds_the_two_extrapolations,test_one_cell_of_each_extrapolation | killed_by test_one_cell_of_each_extrapolation,test_the_envelope_with_its_own_domain_adds_the_two_extrapolations
+M244 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_one_cell_of_each_extrapolation | killed_by test_one_cell_of_each_extrapolation
+M245 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check | killed_by test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check
+M246 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap | expect test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check | killed_by test_a_claim_the_two_extrapolations_do_not_explain_fails_the_check
+M247 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_the_first_factor_against_its_closed_form | killed_by test_a_dearer_block_can_lift_over_the_other_front,test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit,test_the_first_factor_against_its_closed_form
+M248 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_the_first_factor_against_its_closed_form | killed_by test_a_dearer_block_can_lift_over_the_other_front,test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit,test_the_first_factor_against_its_closed_form
+M249 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_the_first_factor_against_its_closed_form | killed_by test_the_first_factor_against_its_closed_form
+M250 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit | killed_by test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit
+M251 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit | killed_by test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit
+M252 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit | killed_by test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit
+M253 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_a_dearer_block_can_lift_over_the_other_front | killed_by test_a_dearer_block_can_lift_over_the_other_front
+M254 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_a_dearer_block_can_lift_over_the_other_front | killed_by test_a_dearer_block_can_lift_over_the_other_front,test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit
+M255 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians | killed_by test_the_line_at_the_measured_mean_times,test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians
+M256 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians | killed_by test_the_line_at_the_measured_mean_times,test_the_part_above_the_line_shrinks_when_mean_times_exceed_the_medians
+M257 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_a_block_that_never_lifts_says_none | killed_by test_a_block_that_never_lifts_says_none,test_a_measured_lift_is_said_and_the_ladder_ends_at_its_limit
+M258 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestLiftMargin | expect test_the_first_factor_against_its_closed_form | killed_by test_the_first_factor_against_its_closed_form
+M259 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_exit_zero_needs_the_checks_and_a_bound_source | killed_by test_exit_zero_needs_the_checks_and_a_bound_source
+M260 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_line_at_the_measured_mean_times | killed_by test_the_hull_reaches_below_the_neighbours_line,test_the_line_at_the_measured_mean_times,test_two_different_ratios_and_a_mean_below_the_median
+M261 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_two_different_ratios_and_a_mean_below_the_median | killed_by test_the_hull_reaches_below_the_neighbours_line,test_two_different_ratios_and_a_mean_below_the_median
+M262 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestReread | expect test_the_closed_set_is_the_committed_measurements_without_means | killed_by test_the_closed_set_is_the_committed_measurements_without_means
+M263 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_forged_exemptions_fail,test_the_mean_requirement_follows_the_measurement | killed_by test_a_real_measurement_and_its_rereads_keep_the_mean_check,test_forged_exemptions_fail,test_the_mean_requirement_follows_the_measurement
+M264 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_forged_exemptions_fail | killed_by test_forged_exemptions_fail
+M265 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_forged_exemptions_fail | killed_by test_forged_exemptions_fail
+M266 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not | killed_by test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not
+M267 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_hull_reaches_below_the_neighbours_line | killed_by test_the_hull_reaches_below_the_neighbours_line
+M268 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_mixture_hull_of_all_points | killed_by test_the_mixture_hull_of_all_points
+M269 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_mixture_hull_of_all_points | killed_by test_the_hull_reaches_below_the_neighbours_line,test_the_mixture_hull_of_all_points,test_two_different_ratios_and_a_mean_below_the_median
+M270 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_hull_reaches_below_the_neighbours_line | killed_by test_the_hull_reaches_below_the_neighbours_line
+M271 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_two_different_ratios_and_a_mean_below_the_median | killed_by test_the_hull_reaches_below_the_neighbours_line,test_two_different_ratios_and_a_mean_below_the_median
+M272 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_forged_exemptions_fail | killed_by test_forged_exemptions_fail
+M273 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not | killed_by test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not
+M274 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not | killed_by test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not
+M275 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun | expect test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not | killed_by test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not
+M276 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_two_different_ratios_and_a_mean_below_the_median,test_the_hull_reaches_below_the_neighbours_line | killed_by test_the_hull_reaches_below_the_neighbours_line,test_two_different_ratios_and_a_mean_below_the_median
+M277 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_the_line_at_the_measured_mean_times,test_two_different_ratios_and_a_mean_below_the_median | killed_by test_the_hull_reaches_below_the_neighbours_line,test_the_line_at_the_measured_mean_times,test_the_mixture_hull_of_all_points,test_two_different_ratios_and_a_mean_below_the_median
+M278 KILLED    scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestFront | expect test_two_different_ratios_and_a_mean_below_the_median | killed_by test_the_hull_reaches_below_the_neighbours_line,test_the_line_at_the_measured_mean_times,test_the_mixture_hull_of_all_points,test_two_different_ratios_and_a_mean_below_the_median
+M279 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+M280 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+M281 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+M282 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+M283 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_exact_ties_keep_the_strict_inequality_of_the_rule | killed_by test_exact_ties_keep_the_strict_inequality_of_the_rule
+M284 KILLED    phase1_protocol_hex_v3.py -> TestRefinementSensitivity | expect test_extreme_ratios_stay_strict_json | killed_by test_extreme_ratios_stay_strict_json
+M285 KILLED    phase1_protocol_hex_v3.py -> TestExactLinearMap
+M286 KILLED    phase1_protocol_hex_v3.py -> TestLinearComparatorPoint
+M287 KILLED    linear_baseline_hex_v3.py -> TestViewsAndInvariance
+M288 KILLED    phase1_protocol_hex_v3.py -> TestLinearComparatorPoint
+M289 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M290 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M291 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M292 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M293 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M294 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M295 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe
+M296 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_training_order_does_not_depend_on_the_operators_units | killed_by test_training_order_does_not_depend_on_the_operators_units
+M297 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_training_order_keeps_the_cross_terms_of_unbalanced_factors | killed_by test_training_order_does_not_depend_on_the_operators_units,test_training_order_is_measured_without_the_dense_operator,test_training_order_keeps_the_cross_terms_of_unbalanced_factors
+M298 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_training_order_does_not_depend_on_the_operators_units | killed_by test_training_order_does_not_depend_on_the_operators_units,test_training_order_is_measured_without_the_dense_operator
+M299 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_replacement_shift_unit_keeps_every_step_finite_and_distinct | killed_by test_replacement_shift_unit_keeps_every_step_finite_and_distinct
+M300 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_training_order_is_measured_without_the_dense_operator | killed_by test_clean_split_passes_every_relation,test_training_order_is_measured_without_the_dense_operator
+M301 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_replacement_shifts_move_every_row_and_always_find_a_free_one | killed_by test_replacement_shift_unit_keeps_every_step_finite_and_distinct,test_replacement_shifts_move_every_row_and_always_find_a_free_one
+M302 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_replacement_shifts_move_every_row_and_always_find_a_free_one | killed_by test_replacement_shifts_move_every_row_and_always_find_a_free_one
+M303 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_replacement_inputs_never_reproduce_a_training_row | killed_by test_antisymmetric_targets_still_get_other_targets,test_replacement_inputs_never_reproduce_a_training_row,test_replacement_shifts_move_every_row_and_always_find_a_free_one
+M304 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_replacement_inputs_stay_finite | killed_by test_replacement_inputs_stay_finite,test_replacement_shifts_move_every_row_and_always_find_a_free_one
+M305 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_antisymmetric_targets_still_get_other_targets | killed_by test_antisymmetric_targets_still_get_other_targets,test_substitute_targets_prefer_the_exact_swap
+M306 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_substituted_targets_keep_the_numerators_finite | killed_by test_substituted_targets_keep_the_numerators_finite
+M307 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_substitute_targets_prefer_the_exact_swap | killed_by test_substitute_targets_prefer_the_exact_swap
+M308 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_target_independent_predictions_are_no_separation_failure | killed_by test_target_independent_predictions_are_no_separation_failure,test_training_order_does_not_depend_on_the_operators_units
+M309 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red | killed_by test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red,test_antisymmetric_targets_still_get_other_targets
+M310 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_a_replaced_test_set_outside_the_metrics_domain_is_reported | killed_by test_a_replaced_test_set_outside_the_metrics_domain_is_reported,test_targets_relation_reports_instead_of_raising
+M311 KILLED    phase1_protocol_hex_v3.py -> TestComparatorSplitProbe | expect test_targets_relation_reports_instead_of_raising | killed_by test_targets_relation_reports_instead_of_raising
+M312 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_resume_with_other_shared_state_on_one_rank_fails_both,test_other_optimizer_or_scheduler_at_construction_fails_both | killed_by test_other_optimizer_or_scheduler_at_construction_fails_both,test_resume_with_other_shared_state_on_one_rank_fails_both
+M313 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_resume_with_other_shared_state_on_one_rank_fails_both | killed_by test_resume_with_other_shared_state_on_one_rank_fails_both
+M314 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_resume_with_other_shared_state_on_one_rank_fails_both | killed_by test_resume_with_other_shared_state_on_one_rank_fails_both
+M315 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_resume_with_other_shared_state_on_one_rank_fails_both,test_other_optimizer_or_scheduler_at_construction_fails_both,test_resume_with_other_weights_on_one_rank_fails_both | killed_by test_other_optimizer_or_scheduler_at_construction_fails_both,test_ranks_applying_other_gradients_stop_before_any_checkpoint,test_resume_with_other_shared_state_on_one_rank_fails_both,test_resume_with_other_weights_on_one_rank_fails_both
+M316 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_other_optimizer_or_scheduler_at_construction_fails_both | killed_by test_other_optimizer_or_scheduler_at_construction_fails_both,test_state_digest_error_on_one_rank_is_agreed,test_untrusted_scheduler_is_refused_on_both_ranks
+M317 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_resume_with_other_shared_state_on_one_rank_fails_both,test_resume_with_other_weights_on_one_rank_fails_both | killed_by test_resume_with_other_shared_state_on_one_rank_fails_both,test_resume_with_other_weights_on_one_rank_fails_both
+M318 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_every_value_change_is_seen | killed_by test_every_value_change_is_seen
+M319 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_equal_state_gives_equal_digest_independent_of_dict_order | killed_by test_equal_state_gives_equal_digest_independent_of_dict_order
+M320 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_opaque_state_values_are_refused_not_named | killed_by test_module_extra_state_is_digested_and_opaque_extra_state_refused,test_opaque_state_values_are_refused_not_named
+M321 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_every_value_change_is_seen | killed_by test_every_value_change_is_seen
+M322 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_state_digest_error_on_one_rank_is_agreed | killed_by test_amp_grad_scaler_under_ddp_reproduces_the_single_process_run,test_amp_nan_gradient_on_one_rank_backs_off_on_both,test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step,test_consecutive_skip_limit_stops_both_ranks_alike,test_error_after_backward_on_one_rank_fails_both,test_error_recording_a_skipped_update_on_one_rank_fails_both,test_non_finite_gradient_skips_on_both_and_a_split_stops_both,test_ranks_applying_other_gradients_stop_before_any_checkpoint,test_scheduler_patch_on_one_rank_is_refused_before_scheduler_step,test_state_digest_error_on_one_rank_is_agreed,test_untrusted_scheduler_is_refused_on_both_ranks
+M323 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_sparse_tensors_digest_canonically | killed_by test_sparse_tensors_digest_canonically
+M324 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_sparse_tensors_digest_canonically | killed_by test_sparse_tensors_digest_canonically
+M325 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_sparse_tensors_digest_canonically | killed_by test_sparse_tensors_digest_canonically
+M326 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_numpy_bytes_sets_and_complex_values_are_seen | killed_by test_dtype_metadata_is_refused,test_non_string_field_title_is_refused,test_numpy_bytes_sets_and_complex_values_are_seen,test_structured_dtypes_are_digested_by_their_schema
+M327 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_numpy_bytes_sets_and_complex_values_are_seen | killed_by test_numpy_bytes_sets_and_complex_values_are_seen,test_structured_dtypes_are_digested_by_their_schema
+M328 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_numpy_bytes_sets_and_complex_values_are_seen | killed_by test_numpy_bytes_sets_and_complex_values_are_seen
+M329 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_set_digest_is_independent_of_the_ranks_hash_seed | killed_by test_set_digest_is_independent_of_the_ranks_hash_seed
+M330 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_numpy_bytes_sets_and_complex_values_are_seen | killed_by test_numpy_bytes_sets_and_complex_values_are_seen,test_opaque_state_values_are_refused_not_named
+M331 KILLED    gino_adapter_hex_v3.py -> TestGinoPhase1Adapter | expect test_unbound_model_is_refused_unless_explicitly_allowed | killed_by test_unbound_model_is_refused_unless_explicitly_allowed
+M332 KILLED    gino_adapter_hex_v3.py -> TestGinoPhase1Adapter | expect test_unbound_model_is_refused_unless_explicitly_allowed | killed_by test_unbound_model_is_refused_unless_explicitly_allowed
+M333 KILLED    gino_adapter_hex_v3.py -> TestGinoPhase1Adapter | expect test_unbound_model_is_refused_unless_explicitly_allowed | killed_by test_unbound_model_is_refused_unless_explicitly_allowed
+M334 KILLED    scripts/oracles/distributed_checkpoint_bundle_v1.py -> TestValidateBundle | expect test_source_binding_must_be_stated | killed_by test_source_binding_must_be_stated
+M335 KILLED    scripts/mutation_probe.py -> TestMutationProbeKilledBy | expect test_verdicts | killed_by test_every_mutation_site_occurs_exactly_once,test_verdicts
+M336 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_numpy_bytes_sets_and_complex_values_are_seen | killed_by test_numpy_bytes_sets_and_complex_values_are_seen
+M337 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_opaque_state_values_are_refused_not_named | killed_by test_opaque_state_values_are_refused_not_named
+M338 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_opaque_state_values_are_refused_not_named | killed_by test_opaque_state_values_are_refused_not_named
+M339 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_module_extra_state_is_digested_and_opaque_extra_state_refused | killed_by test_module_extra_state_is_digested_and_opaque_extra_state_refused
+M340 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_module_extra_state_is_digested_and_opaque_extra_state_refused | killed_by test_module_extra_state_is_digested_and_opaque_extra_state_refused
+M341 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_module_extra_state_is_digested_and_opaque_extra_state_refused | killed_by test_module_extra_state_is_digested_and_opaque_extra_state_refused
+M342 KILLED    runner_hex_v3.py -> TestComparableState | expect test_forged_scheduler_class_is_refused,test_lambda_multiplicative_and_custom_cyclic_lr_are_refused,test_forged_optimizer_and_grad_scaler_are_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused,test_forged_optimizer_and_grad_scaler_are_refused,test_forged_scheduler_class_is_refused,test_lambda_multiplicative_and_custom_cyclic_lr_are_refused
+M343 KILLED    runner_hex_v3.py -> TestComparableState | expect test_forged_scheduler_class_is_refused,test_forged_optimizer_and_grad_scaler_are_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused,test_forged_optimizer_and_grad_scaler_are_refused,test_forged_scheduler_class_is_refused
+M344 KILLED    runner_hex_v3.py -> TestComparableState | expect test_forged_scheduler_class_is_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused,test_forged_optimizer_and_grad_scaler_are_refused,test_forged_scheduler_class_is_refused
+M345 KILLED    runner_hex_v3.py -> TestComparableState | expect test_forged_scheduler_class_is_refused | killed_by test_forged_scheduler_class_is_refused
+M346 KILLED    runner_hex_v3.py -> TestComparableState | expect test_instance_override_of_state_export_or_behaviour_is_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused,test_forged_optimizer_and_grad_scaler_are_refused,test_instance_override_of_state_export_or_behaviour_is_refused
+M347 KILLED    runner_hex_v3.py -> TestComparableState | expect test_instance_override_of_state_export_or_behaviour_is_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused,test_forged_optimizer_and_grad_scaler_are_refused,test_instance_override_of_state_export_or_behaviour_is_refused
+M348 KILLED    runner_hex_v3.py -> TestComparableState | expect test_every_trusted_component_is_compared | killed_by test_every_trusted_component_is_compared
+M349 KILLED    runner_hex_v3.py -> TestComparableState | expect test_instance_override_of_state_export_or_behaviour_is_refused | killed_by test_instance_override_of_state_export_or_behaviour_is_refused,test_optimizer_load_state_dict_hook_is_refused
+M350 KILLED    runner_hex_v3.py -> TestComparableState | expect test_instance_override_of_state_export_or_behaviour_is_refused | killed_by test_instance_override_of_state_export_or_behaviour_is_refused
+M351 KILLED    runner_hex_v3.py -> TestComparableState | expect test_optimizer_load_state_dict_hook_is_refused | killed_by test_optimizer_load_state_dict_hook_is_refused
+M352 KILLED    runner_hex_v3.py -> TestComparableState | expect test_instance_override_of_state_export_or_behaviour_is_refused | killed_by test_instance_override_of_state_export_or_behaviour_is_refused,test_optimizer_load_state_dict_hook_is_refused
+M353 KILLED    runner_hex_v3.py -> TestComparableState | expect test_composite_scheduler_with_forged_or_overridden_child_is_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused
+M354 KILLED    runner_hex_v3.py -> TestComparableState | expect test_composite_scheduler_with_forged_or_overridden_child_is_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused
+M355 KILLED    runner_hex_v3.py -> TestComparableState | expect test_composite_scheduler_with_forged_or_overridden_child_is_refused | killed_by test_composite_scheduler_with_forged_or_overridden_child_is_refused
+M356 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler | killed_by test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler
+M357 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler | killed_by test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler
+M358 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_untrusted_scheduler_is_refused_on_both_ranks | killed_by test_state_digest_error_on_one_rank_is_agreed,test_untrusted_scheduler_is_refused_on_both_ranks
+M359 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler | killed_by test_shared_state_refuses_untrusted_optimizer_scheduler_and_scaler
+M360 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_structured_dtypes_are_digested_by_their_schema | killed_by test_dtype_metadata_is_refused,test_non_string_field_title_is_refused,test_structured_dtypes_are_digested_by_their_schema
+M361 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_structured_dtypes_are_digested_by_their_schema | killed_by test_structured_dtypes_are_digested_by_their_schema
+M362 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_structured_dtypes_are_digested_by_their_schema | killed_by test_structured_dtypes_are_digested_by_their_schema
+M363 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_dtype_metadata_is_refused | killed_by test_dtype_metadata_is_refused
+M364 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_digest_carries_the_schema_version | killed_by test_digest_carries_the_schema_version
+M365 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step | killed_by test_amp_grad_scaler_under_ddp_reproduces_the_single_process_run,test_amp_nan_gradient_on_one_rank_backs_off_on_both,test_another_mid_epoch_position_on_rank1_fails_both,test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step,test_bn_buffers_agree_and_the_metric_is_rank0s_model,test_bn_resume_reproduces_the_uninterrupted_run,test_buffer_shape_mismatch_fails_both_instead_of_aborting,test_checkpoint_write_failure_on_rank0_fails_both,test_consecutive_skip_limit_stops_both_ranks_alike,test_decisions_survive_rank_dependent_allreduce_rounding,test_error_after_backward_on_one_rank_fails_both,test_error_recording_a_skipped_update_on_one_rank_fails_both,test_lying_len_fails_both,test_mid_epoch_resume_reproduces_the_uninterrupted_run,test_nan_on_one_rank_skips_the_step_everywhere,test_nan_skip_under_find_unused_parameters_and_static_graph,test_non_finite_gradient_skips_on_both_and_a_split_stops_both,test_padded_validation_sampler_fails_on_both_ranks,test_ranks_applying_other_gradients_stop_before_any_checkpoint,test_resume_continues_each_ranks_loader_generator,test_resume_continues_each_ranks_own_rng_stream,test_resume_file_missing_on_one_rank_fails_both,test_resume_reproduces_the_uninterrupted_run,test_resume_with_equal_scaler_state_runs,test_resume_with_other_shared_state_on_one_rank_fails_both,test_resume_with_other_weights_on_one_rank_fails_both,test_scheduler_patch_on_one_rank_is_refused_before_scheduler_step,test_state_digest_error_on_one_rank_is_agreed,test_two_ranks_reproduce_the_single_process_run
+M366 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_unscale_error_is_agreed_before_the_step | killed_by test_failure_of_the_pre_step_collective_is_raised_not_held,test_grad_scaler_is_checked_when_the_step_is_skipped_too,test_patch_after_construction_is_refused_before_the_step,test_unscale_error_is_agreed_before_the_step
+M367 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_unscale_error_is_agreed_before_the_step | killed_by test_failure_of_the_pre_step_collective_is_raised_not_held,test_grad_scaler_is_checked_when_the_step_is_skipped_too,test_unscale_error_is_agreed_before_the_step
+M368 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step | killed_by test_behaviour_patch_on_one_rank_stops_every_rank_before_any_step
+M369 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_scheduler_patch_on_one_rank_is_refused_before_scheduler_step | killed_by test_scheduler_patch_on_one_rank_is_refused_before_scheduler_step
+M370 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_non_finite_gradient_skips_on_both_and_a_split_stops_both | killed_by test_non_finite_gradient_skips_on_both_and_a_split_stops_both
+M371 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_failure_of_the_pre_step_collective_is_raised_not_held | killed_by test_failure_of_the_pre_step_collective_is_raised_not_held,test_grad_scaler_is_checked_when_the_step_is_skipped_too,test_unscale_error_is_agreed_before_the_step
+M372 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_grad_scaler_is_checked_when_the_step_is_skipped_too | killed_by test_grad_scaler_is_checked_when_the_step_is_skipped_too
+M373 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_ranks_applying_other_gradients_stop_before_any_checkpoint | killed_by test_ranks_applying_other_gradients_stop_before_any_checkpoint
+M374 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_ranks_applying_other_gradients_stop_before_any_checkpoint | killed_by test_ranks_applying_other_gradients_stop_before_any_checkpoint
+M375 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_mid_epoch_resume_reproduces_the_uninterrupted_run | killed_by test_another_mid_epoch_position_on_rank1_fails_both,test_mid_epoch_resume_reproduces_the_uninterrupted_run
+M376 KILLED    runner_hex_v3.py -> TestTwoRanks | expect test_ranks_applying_other_gradients_stop_before_any_checkpoint | killed_by test_ranks_applying_other_gradients_stop_before_any_checkpoint
+M377 KILLED    runner_hex_v3.py -> TestBehaviourGuardR12 | expect test_wrapper_with_foreign_builtins_is_refused | killed_by test_wrapper_with_foreign_builtins_is_refused
+M378 KILLED    runner_hex_v3.py -> TestResumeStateDigest | expect test_non_string_field_title_is_refused | killed_by test_non_string_field_title_is_refused
+M379 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_buffer_aliases_are_left_out_of_the_buffer_free_digest | killed_by test_buffer_aliases_are_left_out_of_the_buffer_free_digest
+M380 KILLED    runner_hex_v3.py -> TestWorldSizeOne | expect test_buffer_aliases_are_left_out_of_the_buffer_free_digest | killed_by test_buffer_aliases_are_left_out_of_the_buffer_free_digest
+M381 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_partial_function_replaced_in_place_is_a_change,test_partialmethod_parts_rebound_are_a_change | killed_by test_class_drift_reports_a_partial_changed_in_place,test_partial_function_replaced_in_place_is_a_change,test_partialmethod_parts_rebound_are_a_change
+M382 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_partial_arguments_replaced_in_place_are_a_change | killed_by test_partial_arguments_replaced_in_place_are_a_change,test_partialmethod_parts_rebound_are_a_change
+M383 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_partial_keywords_changed_in_place_are_a_change | killed_by test_partial_keywords_changed_in_place_are_a_change,test_partialmethod_parts_rebound_are_a_change
+M384 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_partial_keywords_changed_in_place_are_a_change | killed_by test_partial_keywords_changed_in_place_are_a_change,test_partialmethod_parts_rebound_are_a_change
+M385 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_function_carried_by_a_partial_changed_in_place_is_a_change,test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change | killed_by test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change,test_function_carried_by_a_partial_changed_in_place_is_a_change
+M386 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_function_carried_by_a_partial_changed_in_place_is_a_change | killed_by test_function_carried_by_a_partial_changed_in_place_is_a_change
+M387 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not | killed_by test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not
+M388 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not | killed_by test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not
+M389 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not | killed_by test_unknown_carrier_kinds_are_listed_and_opaque_kinds_are_not
+M390 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_unheld_carrier_refuses_every_admission | killed_by test_unheld_carrier_refuses_every_admission
+M391 KILLED    runner_hex_v3.py -> TestCarriersWP3 | expect test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change,test_real_graph_holds_every_carrier_and_has_none_unheld | killed_by test_function_behind_an_lru_cache_wrapper_changed_in_place_is_a_change,test_real_graph_holds_every_carrier_and_has_none_unheld
+M392 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_backend_state_holds_a_function_and_the_module_state_does_not | killed_by test_backend_state_holds_a_function_and_the_module_state_does_not,test_load_checks_the_config_binding,test_state_inside_a_wrapper_keeps_the_prefix_and_drops_the_metadata,test_state_is_loadable_with_weights_only,test_weights_move_between_lattices_and_the_geometry_is_not_saved
+M393 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_metadata_of_another_module_in_the_destination_is_kept | killed_by test_metadata_of_another_module_in_the_destination_is_kept
+M394 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_other_non_tensor_backend_state_is_refused | killed_by test_other_non_tensor_backend_state_is_refused
+M395 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_backend_state_holds_a_function_and_the_module_state_does_not | killed_by test_backend_state_holds_a_function_and_the_module_state_does_not,test_load_checks_the_config_binding,test_metadata_of_another_module_in_the_destination_is_kept,test_state_inside_a_wrapper_keeps_the_prefix_and_drops_the_metadata,test_weights_move_between_lattices_and_the_geometry_is_not_saved
+M396 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_load_checks_the_config_binding | killed_by test_load_checks_the_config_binding,test_state_inside_a_wrapper_keeps_the_prefix_and_drops_the_metadata
+M397 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_load_checks_the_config_binding | killed_by test_load_checks_the_config_binding
+M398 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_load_checks_the_config_binding | killed_by test_load_checks_the_config_binding
+M399 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_forward_is_predict_gino_and_refuses_other_inputs | killed_by test_forward_is_predict_gino_and_refuses_other_inputs
+M400 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_predict_runs_in_eval_mode_and_restores_the_mode | killed_by test_predict_runs_in_eval_mode_and_restores_the_mode
+M401 KILLED    gino_training_hex_v3.py -> TestGinoRunnerModule | expect test_predict_runs_in_eval_mode_and_restores_the_mode | killed_by test_predict_runs_in_eval_mode_and_restores_the_mode
+M402 KILLED    gino_training_hex_v3.py -> TestRelativeL2Loss | expect test_gradient_and_refusals | killed_by test_gradient_and_refusals
+M403 KILLED    gino_training_hex_v3.py -> TestRelativeL2Loss | expect test_equals_the_task_metric | killed_by test_equals_the_task_metric
+M404 KILLED    gino_training_hex_v3.py -> TestRunnerPairDataset | expect test_lossy_or_malformed_fields_are_refused | killed_by test_lossy_or_malformed_fields_are_refused
+M405 KILLED    gino_training_hex_v3.py -> TestRunnerPairDataset | expect test_lossy_or_malformed_fields_are_refused | killed_by test_lossy_or_malformed_fields_are_refused
+M406 KILLED    gino_training_hex_v3.py -> TestMeanRelL2 | expect test_mode_is_restored_and_inputs_are_checked | killed_by test_mode_is_restored_and_inputs_are_checked
+M407 KILLED    gino_training_hex_v3.py -> TestMeanRelL2 | expect test_is_the_mean_of_the_per_sample_metric | killed_by test_is_the_mean_of_the_per_sample_metric
+M408 KILLED    gino_training_hex_v3.py -> TestBuildPhase1Runner | expect test_runner_is_built_from_the_recipe_alone | killed_by test_runner_is_built_from_the_recipe_alone
+M409 KILLED    gino_training_hex_v3.py -> TestBuildPhase1Runner | expect test_runner_is_built_from_the_recipe_alone | killed_by test_runner_is_built_from_the_recipe_alone
+M410 KILLED    gino_training_hex_v3.py -> TestBuildPhase1Runner | expect test_the_seed_fixes_the_run | killed_by test_resume_at_an_epoch_boundary_is_bitwise,test_resume_inside_an_epoch_is_bitwise,test_the_seed_fixes_the_run
+M411 KILLED    gino_training_hex_v3.py -> TestBuildPhase1Runner | expect test_learning_rate_follows_the_cosine_per_epoch | killed_by test_learning_rate_follows_the_cosine_per_epoch,test_runner_is_built_from_the_recipe_alone
+M412 KILLED    gino_training_hex_v3.py -> TestBuildPhase1Runner | expect test_inputs_are_checked | killed_by test_inputs_are_checked
+M413 KILLED    gino_training_hex_v3.py -> TestPhase1TrainingRecipe | expect test_digest_binds_every_setting | killed_by test_digest_binds_every_setting
+M414 KILLED    ddp_hex_v3.py -> TestRunnerWithoutProcessGroup | expect test_refuse_data_parallel_reads_the_mark_on_any_submodule | killed_by test_refuse_data_parallel_reads_the_mark_on_any_submodule
+M415 KILLED    runner_hex_v3.py -> TestNeverDataParallel | expect test_runner_refuses_gino_inside_ddp_in_a_gloo_group | killed_by test_runner_refuses_gino_inside_ddp_in_a_gloo_group
+M416 KILLED    runner_hex_v3.py -> TestNeverDataParallel | expect test_distributed_runner_refuses_gino_without_a_process_group | killed_by test_distributed_runner_refuses_gino_without_a_process_group
+M417 KILLED    runner_hex_v3.py -> TestNeverDataParallel | expect test_runner_refuses_gino_inside_ddp_in_a_gloo_group | killed_by test_runner_refuses_gino_inside_ddp_in_a_gloo_group
+M418 KILLED    gino_adapter_hex_v3.py -> TestRealBackend | expect test_every_built_gino_refuses_data_parallel | killed_by test_every_built_gino_refuses_data_parallel
+M419 KILLED    gino_training_hex_v3.py -> TestNeverDataParallel | expect test_the_module_class_carries_the_refusal | killed_by test_distributed_runner_refuses_gino_without_a_process_group,test_runner_refuses_gino_inside_ddp_in_a_gloo_group,test_the_module_class_carries_the_refusal
+M420 KILLED    gino_training_hex_v3.py -> TestBuildPhase1Runner | expect test_numpy_integer_settings_build_the_run_of_their_python_ints | killed_by test_numpy_integer_settings_build_the_run_of_their_python_ints
+M421 KILLED    scripts/mutation_probe.py -> TestMutationProbeBaseline | expect test_baseline_verdicts,test_the_baseline_run_names_whole_skips | killed_by test_baseline_verdicts,test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class,test_the_baseline_run_names_whole_skips
+M422 KILLED    scripts/mutation_probe.py -> TestMutationProbeBaseline | expect test_baseline_verdicts,test_the_baseline_run_names_whole_skips | killed_by test_baseline_verdicts,test_the_baseline_run_names_whole_skips
+M423 KILLED    scripts/mutation_probe.py -> TestMutationProbeBaseline | expect test_baseline_verdicts,test_the_baseline_run_names_whole_skips | killed_by test_baseline_verdicts,test_the_baseline_run_names_whole_skips
+M424 KILLED    scripts/mutation_probe.py -> TestMutationProbeBaseline | expect test_the_baseline_run_names_whole_skips | killed_by test_the_baseline_run_names_whole_skips
+M425 KILLED    scripts/mutation_probe.py -> TestMutationProbeBaseline | expect test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class | killed_by test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class
+[MUTATION-PROBE] baseline green | 425/425 killed | PASS
+exit 0
+
+# local gates at the working tree of the commit of this log (code of eca078d: git diff eca078d -- src scripts empty;
+#   README, docs/ROADMAP.md and this file changed), 2026-12-10 12:48:44 - 12:56:06 UTC, same environment, backend installed:
+#   python -m coverage run -m unittest discover -v -s src/toolkit -t src/toolkit -p "test_*.py"
+#                                    -> Ran 1579 tests in 416.359s, OK (skipped=3), exit 0; 1581 discovered
+#                                       (skipped: 2 "collective order is checked only under TORCH_DISTRIBUTED_DEBUG=DETAIL",
+#                                       1 "needs CUDA")
+#   python -m coverage report        -> TOTAL 7875 345 2932 237 94% (fail_under = 87), exit 0
+#   python -m unittest discover -s src/toolkit -t src/toolkit -p "test_gino_*_hex_v3.py" -v
+#                                    -> Ran 69 tests in 17.925s, OK
+#   python scripts/engine_gate.py    -> [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS, exit 0
+#   python scripts/verify_sources.py -> [VERIFY-SOURCES] 67 Toolkit-Eintraege + 21 Spec-Eintraege + 25 Script-Eintraege | Dateiliste: git (113 Dateien) | PASS
+#   ruff check src scripts           -> All checks passed! (ruff 0.17.6)
+#   python -m compileall -q src scripts -> exit 0
+#   GitHub Actions: see results/2026-12-10_e1d-pilot-v5_local-gate.log, section H

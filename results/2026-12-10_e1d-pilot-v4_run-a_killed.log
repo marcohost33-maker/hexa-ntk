@@ -1,0 +1,7 @@
+[E1D-PILOT] triangle_dirichlet N=16: curve 12.4 s; front blocks [1, 1, 1, 2, 2, 2, 2]
+[E1D-PILOT] triangle_dirichlet N=32: curve 37.6 s; front blocks [1, 1, 1, 1, 2, 2, 2]
+[E1D-PILOT] triangle_dirichlet N=64: curve 202.4 s; front blocks [1, 1, 1, 1, 1, 2, 2]
+[E1D-PILOT] triangle_dirichlet N=128: curve 1992.5 s; front blocks [1, 1, 1, 1, 1, 1, 2]
+[E1D-PILOT] torus_periodic N=16: curve 20.4 s; front blocks [1, 1, 1, 2, 2, 2, 2, 2]
+[E1D-PILOT] torus_periodic N=32: curve 72.4 s; front blocks [1, 1, 1, 1, 2, 2, 2]
+[E1D-PILOT] torus_periodic N=64: curve 457.0 s; front blocks [1, 1, 1, 1, 1, 2, 2]

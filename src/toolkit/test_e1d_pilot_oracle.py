@@ -306,6 +306,214 @@ class TestFront(unittest.TestCase):
             self.assertTrue(0.0 < shifted[str(f)] < previous, f)
             previous = shifted[str(f)]
 
+    @staticmethod
+    def _with_means(rows, ratio):
+        """The rows with a mean time per point: ``ratio(point)`` times its median."""
+        return [{**p, "mean_wall_time_s": p["median_wall_time_s"] * ratio(p)} for p in rows]
+
+    @staticmethod
+    def _band_on_cross_block(reach, start, below=False):
+        """Items 10 and 11 on _cross_block by a quadrature of their own: the part of the band between the
+        registered chord (4 s, 0.1) -- (9 s, 0.05) and the envelope that lies above ``reach(x)``, from ``start``
+        on; with ``below`` the log-log area where ``reach`` lies below the registered chord instead."""
+        x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
+        envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
+        registered = 0.1 * (x / 4.0) ** (math.log(0.5) / math.log(2.25))
+        r = reach(x)
+        gap = np.log(registered / r) if below else np.log(envelope / np.maximum(r, registered))
+        gap = np.where(x >= start, np.maximum(gap, 0.0), 0.0)
+        return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+
+    @classmethod
+    def _above_line_at_means(cls, m0, m1, below=False):
+        """Item 10: the best mixture of (m0, 0.1) and (m1, 0.05) with mean time at most x -- the line between
+        them, 0.05 behind m1, nothing before m0; for m1 <= m0 the point (m1, 0.05) alone, from m1 on."""
+        if m1 > m0:
+            return cls._band_on_cross_block(lambda x: 0.1 - 0.05 * (np.clip(x, m0, m1) - m0) / (m1 - m0), m0, below)
+        return cls._band_on_cross_block(lambda x: np.full_like(x, 0.05), m1, below)
+
+    def test_the_line_at_the_measured_mean_times(self):
+        # Item 10 (v5). Every mean f x its median is item 7's assumption at f: the same number, and at f = 1
+        # the part above the line at the medians. Without means there is nothing to read.
+        (plain,) = oracle._front(_cross_block(), 8)["chords_between_blocks"]
+        self.assertIsNone(plain["block_envelope_above_mixture_at_measured_means"])
+        for f in (1.0, *oracle.MIXTURE_MEAN_OVER_MEDIAN):
+            (chord,) = oracle._front(self._with_means(_cross_block(), lambda p, f=f: f), 8)["chords_between_blocks"]
+            measured = chord["block_envelope_above_mixture_at_measured_means"]
+            with self.subTest(f=f):
+                self.assertEqual(measured["line_degenerate"], False)
+                self.assertEqual([round(r, 12) for r in measured["mean_over_median"]], [f, f])
+                expected = (chord["block_envelope_above_mixture_area_decades2"] if f == 1.0
+                            else chord["block_envelope_above_mixture_if_mean_over_median"][str(f)])
+                # the same number up to the quadrature where the budget starts (f * 4 s): item 7 drops the
+                # abscissae before it, items 10 and 11 insert the start as a node (an O(h^2) difference)
+                self.assertAlmostEqual(measured["area_decades2"], expected, delta=1e-12 if f == 1.0 else 1e-7)
+                self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * f, 9.0 * f),
+                                       delta=2e-6)
+                # a line with f >= 1 never lies below the registered chord (only rounding at the chord's ends)
+                self.assertLess(measured["mixture_below_registered_area_decades2"], 1e-15)
+        # Other items do not move with the means: they read medians.
+        with_means = oracle._front(self._with_means(_cross_block(), lambda p: 1.3), 8)
+        without = oracle._front(_cross_block(), 8)
+        for key in ("front_blocks", "chord_lifts", "attained_band_area_decades2", "mixture_band_area_decades2"):
+            self.assertEqual(with_means[key], without[key], key)
+
+    def test_two_different_ratios_and_a_mean_below_the_median(self):
+        # The k = 1 front point (4 s) costs 1.05 x its median on average, the k = 2 point (9 s) 1.1 x: the line
+        # runs from (4.2, 0.1) to (9.9, 0.05), and left of 4.2 s no mixture of the two has so small a mean time.
+        # A mean below the median (0.95 x) moves the line left: it ends at 8.55 s, and behind it the k = 2 point
+        # alone (0.05) is the best within the budget. (1.25, 0.98) failed the first draft in CI: it cut the band
+        # off at 8.82 s, a jump the 2000 sampled abscissae missed by 2.3e-6; the budget has no jump there.
+        for r0, r1 in ((1.05, 1.1), (0.95, 0.95), (1.25, 0.98)):
+            rows = self._with_means(_cross_block(), lambda p: r0 if p["n_solve"] == 8 else r1)
+            (chord,) = oracle._front(rows, 8)["chords_between_blocks"]
+            measured = chord["block_envelope_above_mixture_at_measured_means"]
+            with self.subTest(r0=r0, r1=r1):
+                self.assertTrue(math.isfinite(measured["area_decades2"]))
+                # a float, not a numpy scalar: the start inside a cell printed as np.float64(...) in the log
+                self.assertIs(type(measured["area_decades2"]), float)
+                self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * r0, 9.0 * r1),
+                                       delta=2e-6)
+                self.assertGreater(measured["area_decades2"], 0.0)
+                self.assertLessEqual(measured["area_decades2"], chord["block_envelope_band_area_decades2"] + 1e-12)
+                # a mean below its median moves the line left, and there it can cross the registered chord
+                below = measured["mixture_below_registered_area_decades2"]
+                self.assertAlmostEqual(below, self._above_line_at_means(4.0 * r0, 9.0 * r1, below=True), delta=2e-6)
+                if r0 >= 1.0 and r1 >= 1.0:
+                    self.assertLess(below, 1e-15)
+                else:
+                    self.assertGreater(below, 1e-5)          # 5.3e-5 for (1.25, 0.98): 0.05 behind 8.82 s
+        # No line through the points: the slower front point costs as much or less on average than the faster,
+        # so it alone (0.05) is the best mixture from its mean time on -- here on the whole chord.
+        areas = []
+        for mean in (4.0, 3.0):
+            rows = self._with_means(_cross_block(), lambda p: 1.0)
+            for p in rows:
+                if p["median_wall_time_s"] == 9.0:
+                    p["mean_wall_time_s"] = mean
+            (chord,) = oracle._front(rows, 8)["chords_between_blocks"]
+            measured = chord["block_envelope_above_mixture_at_measured_means"]
+            with self.subTest(mean=mean):
+                self.assertEqual((measured["mean_over_median"], measured["line_degenerate"]),
+                                 ([1.0, mean / 9.0], True))
+                self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0, mean), delta=2e-6)
+                areas.append(measured["area_decades2"])
+        self.assertEqual(areas[0], areas[1])
+        # 0.05 lies below the registered chord all along it: the whole band lies above the mixture, and the depth
+        # below the chord is the log-log triangle ln(9 / 4) ln(0.1 / 0.05) / 2, apart (the first v5 draft added
+        # it to the band and gave more than the band)
+        self.assertAlmostEqual(areas[0], chord["block_envelope_band_area_decades2"], delta=1e-10)
+        self.assertAlmostEqual(measured["mixture_below_registered_area_decades2"],
+                               math.log(9.0 / 4.0) * math.log(2.0) / 2.0 / math.log(10.0) ** 2, delta=1e-12)
+
+    def test_the_mixture_hull_of_all_points(self):
+        # Item 11: indices of the lower convex hull from the fastest point to the most accurate one.
+        hull = oracle._mixture_hull
+        self.assertEqual(hull([1.0, 2.0, 4.0], [1.0, 0.5, 0.3]), [0, 1, 2])          # convex, all kept
+        self.assertEqual(hull([1.0, 2.0, 3.0], [1.0, 0.8, 0.2]), [0, 2])             # above the chord: dropped
+        self.assertEqual(hull([1.0, 2.0, 3.0], [0.9, 0.6, 0.3]), [0, 2])             # on the chord: no vertex
+        self.assertEqual(hull([1.0, 2.0, 3.0], [1.0, 0.5, 0.6]), [0, 1])             # behind the most accurate
+        self.assertEqual(hull([2.0, 1.0, 1.0], [0.5, 1.0, 2.0]), [1, 0])             # unsorted, a tie in time
+        self.assertEqual(hull([3.0], [0.1]), [0])
+        # On _cross_block with mean = median the hull is the median front, and every vertex says so.
+        rows = self._with_means(_cross_block(), lambda p: 1.0)
+        front = oracle._front(rows, 8)
+        vertices = front["mixture_hull_at_measured_means"]
+        self.assertEqual([(v["k"], v["mean_wall_time_s"], v["rel_l2"]) for v in vertices],
+                         [(1, 0.25, 1.6), (1, 0.5, 0.8), (1, 1.0, 0.4), (1, 2.0, 0.2), (1, 4.0, 0.1), (2, 9.0, 0.05),
+                          (2, 17.0, 0.02), (2, 33.0, 0.015)])
+        self.assertTrue(all(v["on_median_front"] for v in vertices))
+        self.assertEqual([v["steps"] for v in vertices], [1, 2, 4, 8, 16, 16, 32, 64])
+        (chord,) = front["chords_between_blocks"]
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
+                               chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"], delta=1e-12)
+        self.assertLess(chord["mixture_hull_below_registered_at_measured_means_area_decades2"], 1e-15)
+        plain = oracle._front(_cross_block(), 8)
+        self.assertIsNone(plain["mixture_hull_at_measured_means"])
+        for key in ("block_envelope_above_mixture_hull_at_measured_means_area_decades2",
+                    "mixture_hull_below_registered_at_measured_means_area_decades2"):
+            self.assertIsNone(plain["chords_between_blocks"][0][key])
+
+    @classmethod
+    def _above_hull(cls, vertices, below=False):
+        """Item 11: the hull through ``vertices``, flat behind the last one, nothing before the first."""
+        return cls._band_on_cross_block(lambda x: np.interp(x, [v[0] for v in vertices], [v[1] for v in vertices]),
+                                        vertices[0][0], below)
+
+    def test_the_hull_reaches_below_the_neighbours_line(self):
+        # The k = 2 point of 17 s (error 0.02) costs 8 s on average: by medians it is the front point after the
+        # chord, by means it lies before the chord's end, and the hull (4, 0.1) -- (8, 0.02) -- (33, 0.015) runs
+        # far below the line of the chord's two points (4, 0.1) -- (9, 0.05).
+        rows = self._with_means(_cross_block(), lambda p: 1.0)
+        for p in rows:
+            if p["median_wall_time_s"] == 17.0:
+                p["mean_wall_time_s"] = 8.0
+        front = oracle._front(rows, 8)
+        (chord,) = front["chords_between_blocks"]
+        hull_area = chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"]
+        neighbours = chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"]
+        self.assertAlmostEqual(neighbours, chord["block_envelope_above_mixture_area_decades2"], delta=1e-12)
+        vertices = [(0.25, 1.6), (0.5, 0.8), (1.0, 0.4), (2.0, 0.2), (4.0, 0.1), (8.0, 0.02), (33.0, 0.015)]
+        self.assertEqual([(v["mean_wall_time_s"], v["rel_l2"]) for v in front["mixture_hull_at_measured_means"]],
+                         vertices)
+        self.assertEqual([v["on_median_front"] for v in front["mixture_hull_at_measured_means"]], [True] * 7)
+        self.assertAlmostEqual(hull_area, self._above_hull(vertices), delta=2e-6)
+        # The hull falls below the registered chord just behind 4 s: all of the band but a sliver near 4 s lies
+        # above it (99.98 %), against 70 % for the neighbours' line; the depth below the chord is apart. The
+        # first v5 draft counted that depth into the band and gave 2.2 times the band here.
+        band = chord["block_envelope_band_area_decades2"]
+        self.assertTrue(0.999 * band < hull_area <= band + 1e-12, (hull_area, band))
+        self.assertTrue(0.69 * band < neighbours < 0.71 * band, (neighbours, band))
+        self.assertAlmostEqual(chord["mixture_hull_below_registered_at_measured_means_area_decades2"],
+                               self._above_hull(vertices, below=True), delta=2e-6)
+        self.assertGreater(chord["mixture_hull_below_registered_at_measured_means_area_decades2"], 1e-3)
+        # A hull that starts behind the chord's start: only the accurate k = 2 points are cheap on average
+        # (9, 17, 33 s cost 7, 17, 33 s), everything else 100 s. Left of 7 s no mixture has that mean time:
+        # nothing is counted there, although the hull's first error (0.05) lies far below the envelope.
+        rows = self._with_means(_cross_block(), lambda p: 1.0)
+        for p in rows:
+            p["mean_wall_time_s"] = {9.0: 7.0, 17.0: 17.0, 33.0: 33.0}.get(p["median_wall_time_s"], 100.0)
+        front = oracle._front(rows, 8)
+        (chord,) = front["chords_between_blocks"]
+        hull = front["mixture_hull_at_measured_means"]
+        self.assertEqual([(v["mean_wall_time_s"], v["on_median_front"]) for v in hull],
+                         [(7.0, True), (17.0, True), (33.0, True)])
+        self.assertTrue(chord["block_envelope_above_mixture_at_measured_means"]["line_degenerate"])   # 100 s, then 7 s
+        # the pair alone: (7 s, 0.05) from 7 s on; the hull reaches lower, on the line towards (17 s, 0.02)
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"],
+                               self._above_hull([(7.0, 0.05)]), delta=2e-6)
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
+                               self._above_hull([(7.0, 0.05), (17.0, 0.02), (33.0, 0.015)]), delta=2e-6)
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_at_measured_means"]
+                               ["mixture_below_registered_area_decades2"],
+                               self._above_hull([(7.0, 0.05)], below=True), delta=2e-6)
+        self.assertAlmostEqual(chord["mixture_hull_below_registered_at_measured_means_area_decades2"],
+                               self._above_hull([(7.0, 0.05), (17.0, 0.02), (33.0, 0.015)], below=True), delta=2e-6)
+        # Never below the neighbours' part: the hull lies under every mixture of two points (seeded draws). Exact
+        # also for the quadrature where the pair's line exists (mean1 > mean0): its integrand is 0 before mean0.
+        # Where it does not, both are O(h^2) quadratures of a jump at different places; the tests above pin those.
+        rng = np.random.default_rng(20261210)
+        compared = 0
+        for fixture, draws in ((_cross_block, 25), (_f3, 25), (_alternating, 4)):     # 13 chords each: few draws
+            for _ in range(draws):
+                ratios = rng.uniform(0.8, 1.5, size=14)
+                rows = [{**p, "mean_wall_time_s": p["median_wall_time_s"] * r} for p, r in zip(fixture(), ratios)]
+                for chord in oracle._front(rows, 8)["chords_between_blocks"]:
+                    pair = chord["block_envelope_above_mixture_at_measured_means"]
+                    hull_band = chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"]
+                    if fixture is _cross_block:
+                        # no part of the band is larger than the band (same abscissae). Only where the envelope
+                        # never lies below the registered chord: on _f3 and _alternating it does on some chords,
+                        # their band's signed area is negative there (none of the 44 measured chords, 2026-12-10)
+                        self.assertLessEqual(hull_band, chord["block_envelope_band_area_decades2"] + 1e-12)
+                    if not pair["line_degenerate"]:
+                        compared += 1
+                        self.assertGreaterEqual(hull_band, pair["area_decades2"] - 1e-12)
+                        self.assertGreaterEqual(
+                            chord["mixture_hull_below_registered_at_measured_means_area_decades2"],
+                            pair["mixture_below_registered_area_decades2"] - 1e-12)
+        self.assertGreater(compared, 60)
+
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
         self.assertEqual(area["between_blocks"], 0.0)
@@ -619,12 +827,60 @@ class TestReread(unittest.TestCase):
         lifted["front"]["chord_lifts"]["k=1"]["lifted"] = True
         self.assertFalse(oracle._reproduces(lifted, stored))
 
+    def test_the_closed_set_is_the_committed_measurements_without_means(self):
+        # Item 9 (v5): the table names exactly the committed measurements of a medians-only schema, by the
+        # sha256 of their LF bytes; every committed re-read of them is exempt through its verified chain, and
+        # every committed measurement of a later schema needs its means.
+        reports = {}
+        for path in sorted((_REPO / "results").glob("*.json")):
+            raw = path.read_bytes()
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                continue
+            if isinstance(body, dict) and body.get("schema") in oracle._REREADABLE:
+                reports[path.relative_to(_REPO).as_posix()] = (body, oracle._lf_sha256(raw))
+        measured = {digest: name for name, (body, digest) in reports.items()
+                    if body.get("reread_of") is None and body["schema"] in oracle._MEDIANS_ONLY}
+        self.assertEqual(measured, oracle._MEDIANS_ONLY_MEASUREMENTS)
+        self.assertGreaterEqual(len(reports), 9)                 # four runs of 2026-12-04, five re-reads of them
+        for name, (body, digest) in reports.items():
+            with self.subTest(name):
+                legacy = body["schema"] in oracle._MEDIANS_ONLY or body.get("mean_wall_times_required") is False
+                self.assertIs(oracle._means_required(body, digest), not legacy)
+
+    def test_the_committed_v5_rereads_come_back_from_their_points(self):
+        # The B3 re-assessment of 2026-12-10 (ADR-003 E1d, follow-up of decision A): oracle v5 read the four v4
+        # measurements with mean times. Each re-read names its measurement through a verified chain, needs its
+        # means, and its fronts -- items 2, 7, 10 and 11 included -- come back from the stored points.
+        paths = sorted((_REPO / "results").glob("2026-12-10_e1d-pilot-v5_*.json"))
+        self.assertEqual([p.name for p in paths], [f"2026-12-10_e1d-pilot-v5_{run}.json"
+                                                   for run in ("run-a", "seed1-rep2", "seed2", "seed3")])
+        curves = 0
+        for path in paths:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(path.name):
+                self.assertEqual((report["schema"], report["passed"], report["source"]["bound"]),
+                                 (oracle.SCHEMA, True, True))
+                origin = oracle._resolve_origin(report)
+                self.assertIsNotNone(origin)
+                self.assertEqual((origin[0]["schema"], origin[0]["reread_of"]),
+                                 ("hexantk_e1d_refinement_sensitivity_pilot_v4", None))
+                self.assertIs(oracle._means_required(report, oracle._lf_sha256(path.read_bytes())), True)
+            for case in report["cases"]:
+                with self.subTest(path.name, domain=case["domain"], n=case["n"]):
+                    self.assertTrue(case["mean_wall_times"]["stored"])
+                    self.assertIsNone(_differs(oracle._front(case["points"], case["n"]), case["front"]))
+                    curves += 1
+        self.assertEqual(curves, 26)
+
     def test_only_a_report_of_this_script_on_the_same_grid_is_reread(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
             path.write_bytes(_COMMITTED.read_bytes())
-            _, origin = oracle._load_reread(path)
+            _, origin, digest = oracle._load_reread(path)
             self.assertEqual(origin["sha256"], hashlib.sha256(_COMMITTED.read_bytes()).hexdigest())
+            self.assertEqual(oracle._MEDIANS_ONLY_MEASUREMENTS[digest], _COMMITTED.relative_to(_REPO).as_posix())
             self.assertEqual((origin["schema"], origin["source"]), (self.report["schema"], self.report["source"]))
             for change in ({"schema": "hexantk_t1_baseline_refinement_pilot_v2"}, {"chord_abscissae": 1000},
                            {"map_grid": {**self.report["map_grid"], "latencies_s": [1e-4, 10.0, 26]}}):
@@ -785,9 +1041,10 @@ class TestRun(unittest.TestCase):
             self.assertEqual(read["checks"]["mean_wall_time_stored"], False)
             self.assertNotIn("mean_wall_time_stored", oracle._reread_case(gone, 1, means_required=False)["checks"])
 
-    def test_the_schema_decides_whether_a_reread_needs_the_means(self):
-        # Through the command path: a v4 report with every mean stripped fails its re-read; the same points
-        # under a v3 label (medians only) are re-read without the mean check.
+    def test_the_label_no_longer_decides_whether_a_reread_needs_the_means(self):
+        # Cross-family review 1e3fa243, part 3 (v5): through the command path, a measurement with every mean
+        # stripped fails its re-read under its own label and relabelled v3 alike, and claiming that the means
+        # are not required changes nothing. The schemas without means stay listed for the closed-set test.
         self.assertEqual(oracle._MEDIANS_ONLY, ("hexantk_e1d_refinement_sensitivity_pilot_v1",
                                                 "hexantk_e1d_refinement_sensitivity_pilot_v2",
                                                 "hexantk_e1d_refinement_sensitivity_pilot_v3"))
@@ -802,51 +1059,68 @@ class TestRun(unittest.TestCase):
                 del p["mean_wall_time_s"]
             results = {}
             with tempfile.TemporaryDirectory() as tmp:
-                for label in (oracle.SCHEMA, "hexantk_e1d_refinement_sensitivity_pilot_v3"):
-                    path = Path(tmp) / "report.json"
-                    path.write_text(json.dumps({**stripped, "schema": label}), encoding="utf-8")
-                    results[label] = oracle.build_report(self.args(reread=path))
-        v4, v3 = results[oracle.SCHEMA], results["hexantk_e1d_refinement_sensitivity_pilot_v3"]
+                for label in (oracle.SCHEMA, "hexantk_e1d_refinement_sensitivity_pilot_v4",
+                              "hexantk_e1d_refinement_sensitivity_pilot_v3"):
+                    for claim in (True, False):
+                        path = Path(tmp) / "report.json"
+                        path.write_text(json.dumps({**stripped, "schema": label, "mean_wall_times_required": claim}),
+                                        encoding="utf-8")
+                        results[label, claim] = oracle.build_report(self.args(reread=path))
         self.assertTrue(report["passed"])
-        self.assertEqual(v4["cases"][0]["checks"]["mean_wall_time_stored"], False)
-        self.assertFalse(v4["passed"])
-        self.assertNotIn("mean_wall_time_stored", v3["cases"][0]["checks"])
-        self.assertTrue(v3["passed"])
+        for key, out in results.items():
+            with self.subTest(key):
+                self.assertIs(out["mean_wall_times_required"], True)
+                self.assertEqual(out["cases"][0]["checks"]["mean_wall_time_stored"], False)
+                self.assertFalse(out["passed"])
 
     def test_the_mean_requirement_follows_the_measurement(self):
-        v3, v4 = "hexantk_e1d_refinement_sensitivity_pilot_v3", oracle.SCHEMA
+        # _means_required(stored, digest): only the digest of a closed-set measurement, or a chain verified
+        # down to one, says no. What the report says of itself is never read.
+        v3, v5 = "hexantk_e1d_refinement_sensitivity_pilot_v3", oracle.SCHEMA
+        known = next(iter(oracle._MEDIANS_ONLY_MEASUREMENTS))
+        unknown = "0" * 64
+        link = {"path": "results/does-not-exist.json", "sha256": known, "schema": v3}
         table = (
-            ({"schema": v3}, False),                                                   # medians only
-            ({"schema": v3, "mean_wall_times_required": True}, False),
-            ({"schema": v4, "reread_of": None}, True),                                 # a measurement
-            ({"schema": v4, "reread_of": None, "mean_wall_times_required": False}, True),   # cannot opt out
-            ({"schema": v4}, True),
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": False}, False),
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": True}, True),
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": 0}, True),  # only False
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": None}, True),
-            ({"schema": v4, "reread_of": {"schema": v3}}, False),                      # output of 3f078c1
-            ({"schema": v4, "reread_of": {"schema": v4}}, True),
-            ({"schema": v4, "reread_of": "not a provenance"}, True),
+            ({"schema": v5}, known, False),                                            # the digest decides
+            ({"schema": v3, "reread_of": None}, unknown, True),                        # a relabelled measurement
+            ({"schema": v3, "reread_of": None, "mean_wall_times_required": False}, unknown, True),
+            ({"schema": v5, "reread_of": None}, unknown, True),
+            ({"schema": v5}, unknown, True),
+            # GPT62's case: a self-claim with a non-empty reread_of that names no verifiable file
+            ({"schema": v5, "reread_of": {"schema": v3}, "mean_wall_times_required": False}, unknown, True),
+            ({"schema": v5, "reread_of": {"schema": v3, "path": None, "sha256": known}}, unknown, True),
+            ({"schema": v5, "reread_of": link, "mean_wall_times_required": False}, unknown, True),
+            ({"schema": v5, "reread_of": {**link, "path": "/etc/hostname"}}, unknown, True),
+            ({"schema": v5, "reread_of": {**link, "path": "../../etc/hostname"}}, unknown, True),
+            ({"schema": v5, "reread_of": "not a provenance"}, unknown, True),
         )
-        for stored, expected in table:
-            with self.subTest(stored=stored):
-                self.assertIs(oracle._means_required(stored), expected)
+        for stored, digest, expected in table:
+            with self.subTest(stored=stored, digest=digest[:4]):
+                self.assertIs(oracle._means_required(stored, digest), expected)
 
-    def test_a_legacy_reread_stays_rereadable(self):
-        # Codex P2 on #122: the re-read of a v3 report is labelled v4 but holds no means; saved and re-read
-        # again it must still pass. A v4 measurement without means keeps failing, also when it claims the
-        # means are not required, and so does the re-read output of a real v4 measurement.
+    def test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not(self):
+        # Codex P2 on #122 (v4) and cross-family review 1e3fa243, part 3 (v5). In a repository of its own (a
+        # temporary directory as _REPO) a medians-only measurement is put in the closed set; its re-reads and
+        # the re-reads of those pass without means, chained and with CRLF line ends. Every other way to say
+        # "no means needed" fails: a claim, a link to another measurement, a link whose file changed, a link
+        # out of the repository, a chain longer than the limit.
         v3 = "hexantk_e1d_refinement_sensitivity_pilot_v3"
         with contextlib.ExitStack() as stack:
             for patch in self.small():
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
-            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            outer = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            repo = outer / "repo"
+            repo.mkdir()
+            stack.enter_context(mock.patch.object(oracle, "_REPO", repo))
 
-            def reread(body, name):
-                path = tmp / name
-                path.write_text(json.dumps(body), encoding="utf-8")
+            def save(body, name, newline="\n"):
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((json.dumps(body, indent=2) + "\n").replace("\n", newline).encode("utf-8"))
+                return path
+
+            def reread(path):
                 return oracle.build_report(self.args(reread=path))
 
             def without_means(body):
@@ -857,27 +1131,115 @@ class TestRun(unittest.TestCase):
                 return out
 
             report = oracle.build_report(self.args())
-            stripped = without_means(report)
-            legacy = {k: v for k, v in stripped.items() if k != "mean_wall_times_required"}
-            first = reread({**legacy, "schema": v3}, "v3.json")
-            second = reread(first, "first.json")
-            third = reread(second, "second.json")
-            fallback = reread({k: v for k, v in first.items() if k != "mean_wall_times_required"}, "old.json")
-            forged = reread({**stripped, "mean_wall_times_required": False}, "forged.json")
-            real = reread(report, "real.json")
-            real_stripped = reread(without_means(real), "real-stripped.json")
-        self.assertIs(report["mean_wall_times_required"], True)
-        for name, out in (("first", first), ("second", second), ("third", third), ("fallback", fallback)):
+            legacy = {**without_means(report), "schema": v3}
+            del legacy["mean_wall_times_required"]
+            origin = save(legacy, "v3.json", "\r\n")                   # a Windows checkout
+            stack.enter_context(mock.patch.object(
+                oracle, "_MEDIANS_ONLY_MEASUREMENTS", {oracle._lf_sha256(origin.read_bytes()): "v3.json"}))
+            first = reread(origin)
+            second = reread(save(first, "results/first.json"))
+            third = reread(save(second, "second.json", "\r\n"))
+            # the same link as a re-read on Windows writes it (backslashes) still resolves on any system
+            windows = reread(save({**second, "reread_of": {**second["reread_of"], "path": "results\\first.json"}},
+                                  "second-windows.json"))
+            # the origin checked out again with LF: the link recorded the CRLF bytes and still holds
+            origin.write_bytes(origin.read_bytes().replace(b"\r\n", b"\n"))
+            fourth = reread(save(second, "second-lf.json"))
+            stack.enter_context(mock.patch.object(oracle, "_CHAIN_LIMIT", 1))
+            too_long = reread(save(second, "second-limit.json"))
+        for name, out in (("first", first), ("second", second), ("third", third), ("fourth", fourth),
+                          ("windows", windows)):
             with self.subTest(name):
                 self.assertTrue(out["passed"])                       # the Codex case: pass must stay pass
                 self.assertEqual(out["schema"], oracle.SCHEMA)
                 self.assertIs(out["mean_wall_times_required"], False)
                 self.assertNotIn("mean_wall_time_stored", out["cases"][0]["checks"])
-        self.assertIs(forged["mean_wall_times_required"], True)
-        self.assertEqual(forged["cases"][0]["checks"]["mean_wall_time_stored"], False)
-        self.assertFalse(forged["passed"])
+        self.assertEqual(first["reread_of"]["path"], "v3.json")
+        self.assertEqual(second["reread_of"]["path"], "results/first.json")      # POSIX form on every system
+        self.assertIs(too_long["mean_wall_times_required"], True)
+        self.assertFalse(too_long["passed"])
+
+    def test_forged_exemptions_fail(self):
+        v3 = "hexantk_e1d_refinement_sensitivity_pilot_v3"
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            outer = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            repo = outer / "repo"
+            repo.mkdir()
+            stack.enter_context(mock.patch.object(oracle, "_REPO", repo))
+
+            def save(body, name, where=repo):
+                path = where / name
+                path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+                return path
+
+            def stripped(body):
+                out = copy.deepcopy(body)
+                for case in out["cases"]:
+                    for p in case["points"]:
+                        del p["mean_wall_time_s"]
+                return out
+
+            report = oracle.build_report(self.args())
+            other = stripped(oracle.build_report(self.args(dataset_seed=2)))   # another measurement
+            legacy = {**stripped(report), "schema": v3}
+            origin = save(legacy, "v3.json")
+            digest = oracle._lf_sha256(origin.read_bytes())
+            stack.enter_context(mock.patch.object(oracle, "_MEDIANS_ONLY_MEASUREMENTS", {digest: "v3.json"}))
+            genuine = oracle.build_report(self.args(reread=origin))
+            link = genuine["reread_of"]
+            outside = save(legacy, "v3.json", outer)
+            forged = {
+                # GPT62: another measurement names the real file and claims the exemption
+                "another measurement": {**other, "reread_of": link, "mean_wall_times_required": False},
+                "claim only": {**stripped(report), "mean_wall_times_required": False},
+                "wrong digest": {**genuine, "reread_of": {**link, "sha256": "0" * 64}},
+                "missing file": {**genuine, "reread_of": {**link, "path": "gone.json"}},
+                "outside the repository": {**genuine, "reread_of": {**link, "path": "../v3.json"}},
+                "absolute path": {**genuine, "reread_of": {**link, "path": str(outside)}},
+            }
+            # a symlink inside the repository to a byte-identical copy outside it, and one to nothing
+            for name, target in (("symlink out of the repository", outside), ("dangling symlink", outer / "gone")):
+                link_path = repo / f"{name.split()[0]}-{len(forged)}.json"
+                try:
+                    link_path.symlink_to(target)
+                except OSError:                     # no symlink privilege (Windows): the case cannot arise there
+                    continue
+                forged[name] = {**genuine, "reread_of": {**link, "path": link_path.name}}
+            outcomes = {name: oracle.build_report(self.args(reread=save(body, "forged.json")))
+                        for name, body in forged.items()}
+            # the linked file changed after the link was made
+            save({**legacy, "dataset_seed": 1, "note": "edited"}, "v3.json")
+            outcomes["origin edited"] = oracle.build_report(self.args(reread=save(genuine, "forged.json")))
+        self.assertTrue(genuine["passed"])
+        self.assertIs(genuine["mean_wall_times_required"], False)
+        for name, out in outcomes.items():
+            with self.subTest(name):
+                self.assertIs(out["mean_wall_times_required"], True)
+                self.assertEqual(out["cases"][0]["checks"]["mean_wall_time_stored"], False)
+                self.assertFalse(out["passed"])
+
+    def test_a_real_measurement_and_its_rereads_keep_the_mean_check(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            report = oracle.build_report(self.args())
+            path = tmp / "real.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            real = oracle.build_report(self.args(reread=path))
+            stripped = copy.deepcopy(real)
+            for p in stripped["cases"][0]["points"]:
+                del p["mean_wall_time_s"]
+            path.write_text(json.dumps(stripped), encoding="utf-8")
+            real_stripped = oracle.build_report(self.args(reread=path))
+        self.assertIs(report["mean_wall_times_required"], True)
         self.assertTrue(real["passed"])
         self.assertIs(real["mean_wall_times_required"], True)
+        self.assertEqual(real["cases"][0]["checks"]["mean_wall_time_stored"], True)
         self.assertEqual(real_stripped["cases"][0]["checks"]["mean_wall_time_stored"], False)
         self.assertFalse(real_stripped["passed"])
 
@@ -921,7 +1283,8 @@ class TestRun(unittest.TestCase):
                 "decision_map": {"counts": {}, "per_reading": {}, "block_envelope_own_domain": {}},
                 "time_perturbation": {"largest_factor_without_lift": 4.0, "smallest_factor_with_lift": None},
                 "lift_margin": {"k2_cheaper_first_factor_with_lift": None,
-                                "cost_ratio_k2_over_k1_at_equal_steps": None}}
+                                "cost_ratio_k2_over_k1_at_equal_steps": None},
+                "mean_wall_times": {"stored": False, "mean_over_median_min": None, "mean_over_median_max": None}}
         bound = {"git_sha": "a" * 40, "github_sha": None, "worktree_dirty": False, "bound": True}
         outcomes = {}
         for name, passed, source in (("ok", True, bound), ("check failed", False, bound),
