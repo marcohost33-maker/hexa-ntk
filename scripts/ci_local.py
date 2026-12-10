@@ -24,13 +24,18 @@ ist ein ``WorkflowParseError``: der Waechter wird rot, statt eine Zeile zu
 uebersehen oder ihre Semantik falsch zu lesen. PyYAML ist in der CI nicht
 installiert; wo es lokal da ist, vergleicht ein Test den Leser mit ihm.
 
-Zeilen: mehrzeilige ``run: |``-Bloecke werden in logische Befehle zerlegt
-(``logical_lines``: Kommentar weg, ``\\``-Fortsetzungen verbunden; dieselbe Funktion
-nutzt der numpy-Pin-Waechter in test_hex_timestep_contract.py). Verglichen wird
-``shell_key``: Kommentar nur, wo bash ihn sieht (``#`` am Wortanfang ausserhalb von
-Anfuehrungszeichen), Leerraum ausserhalb von Anfuehrungszeichen zusammengefasst.
-Zum Schluessel gehoeren Arbeitsverzeichnis, Umgebung und die Werte der
-Matrix-Variablen, die der Befehl benutzt. Nicht modelliert und darum abgelehnt:
+Befehle: ``shell_units`` zerlegt jeden run-Text so, wie bash ihn liest -- Kommentar
+nur, wo bash ihn sieht (``#`` am Wortanfang ausserhalb von Anfuehrungszeichen),
+``\\``-Fortsetzungen verbunden, Leerraum ausserhalb von Anfuehrungszeichen
+zusammengefasst. Text in Anfuehrungszeichen (auch mehrzeilig, ``python -c "..."``) und
+Heredoc-Inhalte bleiben byte-treu; was der Leser nicht sicher zerlegen kann, ist ein
+``WorkflowParseError`` (Codex P2 auf #128). Zum Schluessel gehoeren Arbeitsverzeichnis,
+Umgebung und die Werte der Matrix-Variablen, die der Befehl benutzt.
+
+Gruppen (Codex P2 auf #128): jeder Job gehoert in ``JOB_GROUPS`` genau einer Gruppe,
+und jeder seiner Befehle muss in einem Schritt DIESER Gruppe stehen -- jede Gruppe
+traegt sich allein (``--group gino`` laeuft den GINO-Test selbst, statt sich auf die
+required-Gruppe zu verlassen). Ein Job ohne Gruppe ist ein Befund. Nicht modelliert und darum abgelehnt:
 lokale Actions (``uses: ./...``, deren eigene run-Zeilen) und die Kanaele
 ``GITHUB_ENV``/``GITHUB_PATH``/``GITHUB_OUTPUT``/``GITHUB_STEP_SUMMARY``.
 
@@ -86,9 +91,8 @@ def logical_lines(text: str, strip: Callable[[str], str] = _cut_at_hash) -> List
 
     Uebernommen aus TestDocsContract._numpy_specs (Codex P2 auf #127, 01f658d):
     ``pip install \\`` + ``numpy`` in der Folgezeile ist EIN Befehl. Vorgabe wie dort:
-    alles ab dem ersten ``#`` weg. Der Paritaetswaechter nimmt ``shell_key``, das ein
-    ``#`` in Anfuehrungszeichen stehen laesst (sonst waeren ``echo "#1"; a`` und
-    ``echo "#2"; b`` derselbe Befehl).
+    alles ab dem ersten ``#`` weg. Der Paritaetswaechter nimmt NICHT diese Funktion,
+    sondern ``shell_units`` (Anfuehrungszeichen und Heredocs byte-treu).
     """
     logical: List[Tuple[int, str]] = []
     pending, start = "", 0
@@ -106,42 +110,116 @@ def logical_lines(text: str, strip: Callable[[str], str] = _cut_at_hash) -> List
     return logical
 
 
-def shell_key(line: str) -> str:
-    """The line as bash reads its words: a ``#`` that starts a word outside quotes ends it,
-    whitespace runs outside quotes count as one blank, quoted text stays byte for byte."""
-    out: List[str] = []
-    quote: Optional[str] = None
-    word_start = True
+_HEREDOC = re.compile(r"""<<(?P<dash>-?)[ \t]*(?P<q>['"]?)(?P<word>[A-Za-z_][A-Za-z0-9_]*)(?P=q)""")
+# what may follow a heredoc delimiter word; anything else (``<<EOF"x"``) changes the word
+_AFTER_DELIMITER = " \t;&|<>)"
+
+
+def shell_units(script: str) -> List[Tuple[int, str]]:
+    """(Startzeile, Einheit) eines run-Textes, so wie bash ihn in Befehle zerlegt.
+
+    Ausserhalb von Anfuehrungszeichen: ``#`` am Wortanfang beginnt einen Kommentar,
+    Leerraum zaehlt als ein Blank, ``\\`` + Zeilenende verbindet die Zeilen (beide
+    entfernt, wie bash). Wo Leerraum Bedeutung traegt, bleibt der Text BYTE-TREU
+    (Codex P2 auf #128, c4c8dd8): Text in Anfuehrungszeichen, auch ueber Zeilen hinweg
+    (``python -c "..."`` mit Einrueckung), und der Inhalt jedes Heredocs
+    (``python - <<'PY'`` ... ``PY``), der samt Endmarke an seinen Befehl angehaengt
+    wird. Was dieser Leser nicht sicher zerlegen kann, ist ein ``WorkflowParseError``
+    statt einer stillen Normalisierung: ``$'...'``; ``$(``, Backtick oder ``${...}`` mit
+    Anfuehrungszeichen innerhalb doppelter Anfuehrungszeichen (verschachtelte Quotes);
+    ein Heredoc ohne einfache Endmarke oder ohne Endzeile; ein offenes
+    Anfuehrungszeichen am Textende.
+    """
+    lines = script.split("\n")
+    units: List[Tuple[int, str]] = []
     i = 0
-    while i < len(line):
-        ch = line[i]
-        if quote is not None:
-            out.append(ch)
-            if ch == "\\" and quote == '"' and i + 1 < len(line):
-                out.append(line[i + 1])
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            word_start = False
-        elif ch in " \t":
-            if not word_start:
-                out.append(" ")
-            word_start = True
-        elif ch == "#" and word_start:
-            break
-        else:
-            if ch == "\\" and i + 1 < len(line):
-                out.extend((ch, line[i + 1]))
-                i += 2
+    while i < len(lines):
+        start = i + 1
+        out: List[str] = []
+        quote: Optional[str] = None
+        word_start = True
+        heredocs: List[Tuple[str, bool]] = []
+        while True:  # the physical lines of one command
+            line = lines[i]
+            i += 1
+            j = 0
+            continued = False
+            while j < len(line):
+                ch = line[j]
+                if quote is not None:
+                    if quote == '"':
+                        if ch == "`" or line.startswith("$(", j):
+                            raise WorkflowParseError(f"command substitution inside double quotes: {line!r}")
+                        if line.startswith("${", j) and not line.startswith("${{", j):
+                            end = line.find("}", j)
+                            if any(q in line[j:end if end != -1 else len(line)] for q in "'\""):
+                                raise WorkflowParseError(f"quotes inside a quoted ${{...}}: {line!r}")
+                    out.append(ch)
+                    if ch == "\\" and quote == '"' and j + 1 < len(line):
+                        out.append(line[j + 1])
+                        j += 2
+                        continue
+                    if ch == quote:
+                        quote = None
+                    j += 1
+                    continue
+                if ch in " \t":
+                    if not word_start:
+                        out.append(" ")
+                    word_start = True
+                    j += 1
+                    continue
+                if ch == "#" and word_start:
+                    break  # comment up to the end of this physical line
+                if ch == "\\" and j + 1 == len(line):
+                    continued = True  # word state carries over: "a \" + "  b" is "a b"
+                    break
                 word_start = False
+                if ch == "\\":
+                    out.append(line[j:j + 2])
+                    j += 2
+                    continue
+                if ch == "$" and line.startswith("'", j + 1):
+                    raise WorkflowParseError(f"ANSI-C quoting $'...' is not supported: {line!r}")
+                if line.startswith("<<<", j):
+                    out.append("<<<")  # here-string: no heredoc body follows
+                    j += 3
+                    continue
+                if line.startswith("<<", j):
+                    m = _HEREDOC.match(line, j)
+                    if not m or (m.end() < len(line) and line[m.end()] not in _AFTER_DELIMITER):
+                        raise WorkflowParseError(f"heredoc without a plain delimiter word: {line!r}")
+                    heredocs.append((m.group("word"), bool(m.group("dash"))))
+                    out.append(m.group(0))
+                    j = m.end()
+                    continue
+                if ch in "'\"":
+                    quote = ch
+                out.append(ch)
+                j += 1
+            if quote is not None:
+                if i >= len(lines):
+                    raise WorkflowParseError(f"unterminated {quote} quote in {script!r}")
+                out.append("\n")  # a line break inside quotes is part of the text
                 continue
-            if ch in "'\"":
-                quote = ch
-            out.append(ch)
-            word_start = False
-        i += 1
-    return "".join(out).strip()
+            if continued and i < len(lines):
+                continue  # backslash-newline: bash drops both and reads on
+            break
+        unit = "".join(out).strip()
+        for word, dash in heredocs:
+            body: List[str] = []
+            while True:
+                if i >= len(lines):
+                    raise WorkflowParseError(f"heredoc {word!r} has no end line in {script!r}")
+                raw = lines[i]
+                i += 1
+                if (raw.lstrip("\t") if dash else raw) == word:
+                    break
+                body.append(raw)
+            unit += "\n" + "\n".join(body + [word])  # payload byte for byte, then its end marker
+        if unit:
+            units.append((start, unit))
+    return units
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +241,11 @@ def _indent(line: str) -> int:
 
 class _Reader:
     def __init__(self, text: str, name: str) -> None:
+        # str.splitlines also breaks at \v, \f, \x1c-\x1e, \x85, U+2028/9: YAML (and bash) see
+        # those inside a line, so splitting there would rewrite a run text -- fail closed
+        odd = sorted({ch for ch in text if ch in "\v\f\x1c\x1d\x1e\x85  "})
+        if odd:
+            raise WorkflowParseError(f"{name}: line separator {odd[0]!r} other than \\n/\\r\\n")
         self.lines = text.splitlines()
         self.name = name
         self.i = 0
@@ -294,16 +377,27 @@ class _Reader:
     def block_scalar(self, ind: int, header: re.Match) -> str:
         body: List[str] = []
         content_indent: Optional[int] = None
+        leading_blank = 0  # widest whitespace-only line before the first content line
         while self.i < len(self.lines):
             raw = self.lines[self.i]
             if raw.strip() == "":
-                body.append("")
+                # spaces beyond the block's indentation are CONTENT in YAML (a heredoc line of
+                # blanks stays one); a tab there is not modelled -- fail closed (Codex P2, #128)
+                if "\t" in raw:
+                    raise self.fail("tab in a whitespace-only block scalar line")
+                if content_indent is None:
+                    leading_blank = max(leading_blank, len(raw))
+                    body.append("")
+                else:
+                    body.append(raw[content_indent:])
                 self.i += 1
                 continue
             here = _indent(raw)
             if here <= ind:
                 break
             if content_indent is None:
+                if leading_blank > here:
+                    raise self.fail("leading whitespace-only line wider than the block's indentation")
                 content_indent = here
             if here < content_indent:
                 raise self.fail("block scalar line less indented than its first line")
@@ -487,15 +581,25 @@ done
          " test_ddp_hex_v3.TestThreeRanks test_ddp_hex_v3.TestCollectiveOrderCheck"
          " test_ddp_hex_v3.TestCollectiveOrderCheckThreeRanks",
          working_directory="src/toolkit", env=(("TORCH_DISTRIBUTED_DEBUG", "DETAIL"),)),
-    # gino-smoke.yml job "gino-smoke" (its test command is the one of the gate step above;
-    # "stacked gate"/"stacked tests" repeat ci.yml commands and are covered by them)
+    # gino-smoke.yml job "gino-smoke". Its jobs "gate"/"tests" ("stacked gate"/"stacked tests")
+    # repeat ci.yml commands and belong to the required group (JOB_GROUPS). The GINO test runs
+    # here AND in the required gate step: every group carries its own commands (Codex P2 on
+    # #128 -- "--group gino" alone must run the smoke), so "--group all" runs it twice.
     Step("gino-smoke: install optional backend", "gino", """\
 python -m pip install --upgrade pip
 pip install "numpy==2.5.3"
 pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements-operator.txt
 """),
-    # distributed-checkpoint-evidence.yml (install lines = the cpu install above)
+    Step("gino-smoke: real GINO forward and synthetic backward optimizer smoke", "gino",
+         'python -m unittest discover -s src/toolkit -t src/toolkit -p "test_gino_*_hex_v3.py" -v'),
+    # distributed-checkpoint-evidence.yml: its own install step, so "--group evidence" checks
+    # the pins of this job, too, not only those of the stateful-loader job
+    Step("dcp: install canonical torch", "evidence", """\
+python -m pip install --upgrade pip
+pip install "numpy==2.5.3"
+pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
+"""),
     Step("dcp: 2-rank DDP DCP next-step differential", "evidence", "python scripts/oracles/dcp_2rank_gloo_oracle.py"),
     Step("dcp: topology-change control", "evidence", "python scripts/oracles/dcp_worldsize_change_oracle.py"),
     Step("dcp: bundle commit and digest protocol", "evidence", "python scripts/oracles/dcp_bundle_2rank_oracle.py"),
@@ -530,6 +634,17 @@ EXCEPTIONS: Dict[str, str] = {}
 
 GROUPS = ("required", "gino", "evidence")
 
+# (workflow file, job id) -> the group that has to run every command of that job by itself
+JOB_GROUPS: Dict[Tuple[str, str], str] = {
+    ("ci.yml", "gate"): "required",
+    ("ci.yml", "tests"): "required",
+    ("gino-smoke.yml", "gate"): "required",
+    ("gino-smoke.yml", "tests"): "required",
+    ("gino-smoke.yml", "gino-smoke"): "gino",
+    ("distributed-checkpoint-evidence.yml", "distributed-checkpoint-cpu"): "evidence",
+    ("stateful-loader-evidence.yml", "stateful-loader-cpu"): "evidence",
+}
+
 # (command, working directory, env, values of the matrix variables the command uses)
 _Key = Tuple[str, str, Tuple[Tuple[str, str], ...], Tuple[Tuple[str, Tuple[str, ...]], ...]]
 _MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
@@ -538,10 +653,7 @@ _MATRIX_REF = re.compile(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}")
 def _keys(script: str, wd: str, env: Tuple[Tuple[str, str], ...],
           matrix: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()) -> Iterable[Tuple[int, _Key]]:
     values = dict(matrix)
-    for number, command in logical_lines(script, strip=shell_key):
-        cmd = shell_key(command)
-        if not cmd:
-            continue
+    for number, cmd in shell_units(script):
         used = sorted(set(_MATRIX_REF.findall(cmd)))
         unknown = [name for name in used if name not in values]
         if unknown:
@@ -555,32 +667,69 @@ def _show(key: _Key) -> str:
     return f"{key[0]!r} (cwd {key[1]}, env {dict(key[2])}{matrix})"
 
 
-def workflow_commands(workflow_dir: Path = WORKFLOWS) -> List[Tuple[str, _Key]]:
-    found: List[Tuple[str, _Key]] = []
+def _workflow_entries(workflow_dir: Path) -> List[Tuple[str, _Key, Tuple[str, str]]]:
+    found: List[Tuple[str, _Key, Tuple[str, str]]] = []
     workflows = sorted(workflow_dir.glob("*.y*ml"))
     if not workflows:
         raise WorkflowParseError(f"no workflow under {workflow_dir}")
     for workflow in workflows:
         for block in run_blocks(workflow):
             for number, key in _keys(block.script, block.working_directory, block.env, block.matrix):
-                found.append((f"{block.workflow}:{block.line + number} ({block.job})", key))
+                found.append((f"{block.workflow}:{block.line + number} ({block.job})", key,
+                              (block.workflow, block.job)))
     return found
 
 
+def workflow_commands(workflow_dir: Path = WORKFLOWS) -> List[Tuple[str, _Key]]:
+    return [(where, key) for where, key, _ in _workflow_entries(workflow_dir)]
+
+
 def parity_report(workflow_dir: Path = WORKFLOWS, chain: Iterable[Step] = CHAIN,
-                  exceptions: Optional[Dict[str, str]] = None) -> Dict[str, list]:
+                  exceptions: Optional[Dict[str, str]] = None,
+                  job_groups: Optional[Dict[Tuple[str, str], str]] = None) -> Dict[str, list]:
+    """Findings per kind; all lists empty = parity.
+
+    ``missing``: a workflow command that no step OF ITS JOB'S GROUP runs (and no exception
+    names) -- also when another group has it, because then the group alone would skip it.
+    ``stale``: a chain command no job of its group has. ``unattributed_jobs``: a job with run
+    lines but no entry in ``job_groups``; ``stale_attributions``: an entry without such a job.
+    """
     exceptions = EXCEPTIONS if exceptions is None else exceptions
-    commands = workflow_commands(workflow_dir)
-    chain_keys = {key for step in chain
-                  for _, key in _keys(step.run, step.working_directory, step.env, step.matrix)}
-    seen = {key for _, key in commands}
-    missing = [f"{where}: {_show(key)}"
-               for where, key in commands if key not in chain_keys and key[0] not in exceptions]
-    stale = sorted(_show(key) for key in chain_keys - seen)
-    unused = sorted(cmd for cmd in exceptions if cmd not in {key[0] for key in seen})
+    job_groups = JOB_GROUPS if job_groups is None else job_groups
+    bad_groups = sorted({group for group in job_groups.values() if group not in GROUPS})
+    if bad_groups:
+        raise ValueError(f"job_groups names unknown group(s) {bad_groups}; known: {GROUPS}")
+    entries = _workflow_entries(workflow_dir)
+    by_group: Dict[str, set] = {}
+    for step in chain:
+        if step.group not in GROUPS:
+            raise ValueError(f"step {step.name!r} has unknown group {step.group!r}")
+        by_group.setdefault(step.group, set()).update(
+            key for _, key in _keys(step.run, step.working_directory, step.env, step.matrix))
+    jobs = {job for _, _, job in entries}
+    unattributed = sorted(f"{wf} job {job}" for wf, job in jobs - set(job_groups))
+    stale_attr = sorted(f"{wf} job {job} -> {group}" for (wf, job), group in job_groups.items()
+                        if (wf, job) not in jobs)
+    missing: List[str] = []
+    seen: Dict[str, set] = {}
+    for where, key, job in entries:
+        group = job_groups.get(job)
+        if group is None:
+            continue  # reported once as unattributed_jobs
+        seen.setdefault(group, set()).add(key)
+        if key in by_group.get(group, set()) or key[0] in exceptions:
+            continue
+        elsewhere = sorted(g for g, keys in by_group.items() if key in keys)
+        hint = f" -- only in group(s) {', '.join(elsewhere)}" if elsewhere else ""
+        missing.append(f"{where} [group {group}]: {_show(key)}{hint}")
+    stale = sorted(f"[group {group}] {_show(key)}" for group, keys in by_group.items()
+                   for key in keys - seen.get(group, set()))
+    all_seen = {key[0] for _, key, _ in entries}
+    unused = sorted(cmd for cmd in exceptions if cmd not in all_seen)
     unreasoned = sorted(cmd for cmd, why in exceptions.items() if not str(why).strip())
     return {"missing": missing, "stale": stale, "unused_exceptions": unused,
-            "unreasoned_exceptions": unreasoned}
+            "unreasoned_exceptions": unreasoned, "unattributed_jobs": unattributed,
+            "stale_attributions": stale_attr}
 
 
 # ---------------------------------------------------------------------------
@@ -784,9 +933,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="run the pip installs instead of verifying the pins (throwaway env only)")
     parser.add_argument("--python", default=sys.executable, help="interpreter of the chain (default: this one)")
     parser.add_argument("--check-parity", action="store_true", help="only compare workflows and chain")
+    parser.add_argument("--workflows", type=Path, default=WORKFLOWS, metavar="DIR",
+                        help="workflow directory for --check-parity (default: this repo's)")
     parser.add_argument("--list", action="store_true", help="list the steps")
     parser.add_argument("--only", metavar="TEXT", help="iteration aid: run only steps whose name contains TEXT")
     args = parser.parse_args(argv)
+    if args.workflows != WORKFLOWS and not args.check_parity:
+        parser.error("--workflows only applies to --check-parity (a run always checks this repo)")
     groups = set(args.group or ["required"])
     if "all" in groups:
         groups = set(GROUPS)
@@ -796,8 +949,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print(f"{step.group:9} {step.working_directory:12} {step.name}")
             return 0
         if args.check_parity:
-            report = parity_report()
-            total = len(workflow_commands())
+            report = parity_report(args.workflows)
+            total = len(workflow_commands(args.workflows))
             for kind, lines in report.items():
                 for line in lines:
                     print(f"{kind}: {line}")
