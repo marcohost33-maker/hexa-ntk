@@ -532,5 +532,93 @@ class TestMutationProbeKilledBy(unittest.TestCase):
         self.assertGreater(checked, 0)
 
 
+class TestMutationProbeBaseline(unittest.TestCase):
+    """Baseline of scripts/mutation_probe.py (2026-12-10): a skipped test passes, so a mutant
+    whose expected test is skipped ended SURVIVED only after the whole probe (M418 without the
+    optional neuraloperator backend). The baseline names such skips before the first mutant."""
+
+    @staticmethod
+    def _report(ran: int, ok: bool = True, skipped: tuple = ()) -> str:
+        body = json.dumps({"ran": ran, "ok": ok, "skipped": [list(s) for s in skipped]})
+        return "output of a test without a newline\n" + body + "\n"
+
+    def test_baseline_verdicts(self) -> None:
+        red = _load_mutation_probe().baseline_red
+        self.assertIsNone(red(0, self._report(3)))
+        # a skip the mutants do not rely on leaves the baseline green
+        self.assertIsNone(red(0, self._report(3, skipped=(("test_c", "no CUDA"),)), frozenset({"test_a"})))
+        self.assertEqual(red(0, self._report(3, skipped=(("test_c", "no backend"),)), frozenset({"test_a", "test_c"})),
+                         "expected tests skipped, their mutants could not be killed here: test_c (no backend)")
+        self.assertEqual(red(0, self._report(2, skipped=(("test_a", "x"), ("test_b", "x")))), "all 2 tests skipped (x)")
+        self.assertEqual(red(0, self._report(0)), "no test ran")
+        self.assertEqual(red(0, self._report(3, ok=False)), "a test failed or errored")
+        self.assertEqual(red(1, self._report(3)), "a test failed or errored")
+        for crashed in ("Traceback (most recent call last):\nImportError: boom\n", ""):
+            self.assertEqual(red(1, crashed), "no report: the run ended before its result")
+
+    _FIXTURE = (
+        "import unittest\n\n\n"
+        "class C(unittest.TestCase):\n"
+        "    def test_runs(self):\n"
+        "        print('output without a newline', end='')\n\n"
+        "    @unittest.skip('optional backend not installed')\n"
+        "    def test_needs_backend(self):\n"
+        "        pass\n\n"
+        "    def test_one_subtest_skips(self):\n"
+        "        for k in range(3):\n"
+        "            with self.subTest(k=k):\n"
+        "                if k:\n"
+        "                    self.skipTest('only k = 0 here')\n\n\n"
+        "class D(unittest.TestCase):\n"
+        "    def test_fails(self):\n"
+        "        self.fail('red')\n\n\n"
+        "@unittest.skipUnless(False, 'class skipped')\n"
+        "class E(unittest.TestCase):\n"
+        "    def test_x(self):\n"
+        "        pass\n\n"
+        "    def test_y(self):\n"
+        "        pass\n"
+    )
+
+    def test_the_baseline_run_names_whole_skips(self) -> None:
+        # the real unittest run of the probe's baseline, on a fixture module
+        import tempfile
+        probe = _load_mutation_probe()
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "hx_probe_baseline_fixture.py").write_text(self._FIXTURE, encoding="utf-8")
+
+            def run(name: str, expect: frozenset[str] = frozenset()) -> str | None:
+                result = probe._run_baseline(f"hx_probe_baseline_fixture.{name}", Path(tmp))
+                return probe.baseline_red(result.returncode, result.stdout, expect)
+
+            # skips inside subtests leave the test able to fail: not listed, and not counted
+            # (two of them would else make the 1 skip of C look like all 3 tests skipped)
+            self.assertIsNone(run("C", frozenset({"test_runs", "test_one_subtest_skips"})))
+            self.assertEqual(run("C", frozenset({"test_runs", "test_needs_backend"})),
+                             "expected tests skipped, their mutants could not be killed here: "
+                             "test_needs_backend (optional backend not installed)")
+            self.assertEqual(run("D"), "a test failed or errored")
+            self.assertEqual(run("E"), "all 2 tests skipped (class skipped)")
+            self.assertEqual(run("NoSuchClass"), "a test failed or errored")
+
+    def test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class(self) -> None:
+        import subprocess
+        probe = _load_mutation_probe()
+        report = self._report(3, skipped=(("test_c", "no backend"),))
+        probe.MUTANTS = (probe.Mutant("m.py", "a\n", "b\n", "hx.C", expect=("test_a",)),
+                         probe.Mutant("m.py", "c\n", "d\n", "hx.C", expect=("test_c",)),
+                         probe.Mutant("m.py", "e\n", "f\n", "hx.D"))
+        runs = []
+
+        def fake_run(test: str) -> subprocess.CompletedProcess:
+            runs.append(test)
+            return subprocess.CompletedProcess([], 0, report, "")
+
+        probe._run_baseline = fake_run
+        self.assertEqual(probe.check_baseline(),
+                         ["hx.C: expected tests skipped, their mutants could not be killed here: test_c (no backend)"])
+        self.assertEqual(runs, ["hx.C", "hx.D"])
+
+
 if __name__ == "__main__":
     unittest.main()

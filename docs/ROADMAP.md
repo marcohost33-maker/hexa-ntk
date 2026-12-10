@@ -22,6 +22,20 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Mutationsprobe: Baseline meldet uebersprungene Zieltests (2026-12-10, Befund aus der vollen Probe des
+  Orakels v5).** Ein uebersprungener Test besteht. Die volle Probe an 07326c2 lief ohne das optionale Backend
+  `neuraloperator` 84 Minuten und meldete dann M418 SURVIVED (419/420, exit 1): sein erwarteter Test
+  `TestRealBackend.test_every_built_gino_refuses_data_parallel` wurde nie ausgefuehrt; mit Backend 2.0.0 (wie im
+  CI-Job `gate`) war derselbe Mutant einzeln KILLED durch genau diesen Test. Jetzt liest `check_baseline` je
+  Zielklasse den Lauf mit dem TestProgram von `python -m unittest` und eine JSON-Zeile mit den ganz
+  uebersprungenen Tests und ihren Gruenden (`baseline_red`): rot, wenn ein erwarteter Test eines Mutanten
+  uebersprungen wurde, alle Tests einer Klasse uebersprungen wurden, ein Test rot war (der Lauf endet dort
+  immer mit exit 0) oder der Bericht fehlt; ein Skip in einem einzelnen Subtest zaehlt nicht. Ohne Backend
+  gemessen: `TestRealBackend` rot mit dem Grund aus dem Skip, exit 3 vor dem ersten Mutanten statt eines
+  falschen SURVIVED; mit Backend gruen. +3 Tests in `test_hex_timestep_contract.py`, +5 Mutanten (je einer pro
+  Waechter, je einzeln KILLED durch ihre benannten Tests), Katalog 425. Volle Probe und lokales Gate:
+  `results/2026-12-10_e1d-pilot-v5_local-gate.log`, PR #125.
+
 - [x] **ADR-003 E1d, Folgepunkt des Entscheids A erledigt (2026-12-10): Messlauf mit mittleren Zeiten, Orakel v5
   (keine Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert; B3 neu bewerten bleibt beim Owner,
   offener Punkt unten).** Die vier Laeufe vom 2026-12-04 mit denselben Argumenten noch einmal gemessen, jetzt mit
