@@ -338,7 +338,9 @@ class TestFront(unittest.TestCase):
                 self.assertEqual([round(r, 12) for r in measured["mean_over_median"]], [f, f])
                 expected = (chord["block_envelope_above_mixture_area_decades2"] if f == 1.0
                             else chord["block_envelope_above_mixture_if_mean_over_median"][str(f)])
-                self.assertAlmostEqual(measured["area_decades2"], expected, delta=1e-12)
+                # the same number up to the quadrature where the budget starts (f * 4 s): item 7 drops the
+                # abscissae before it, items 10 and 11 insert the start as a node (an O(h^2) difference)
+                self.assertAlmostEqual(measured["area_decades2"], expected, delta=1e-12 if f == 1.0 else 1e-7)
                 self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * f, 9.0 * f),
                                        delta=2e-6)
         # Other items do not move with the means: they read medians.
@@ -451,17 +453,23 @@ class TestFront(unittest.TestCase):
                                self._above_hull([(7.0, 0.05)]), delta=2e-6)
         self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
                                self._above_hull([(7.0, 0.05), (17.0, 0.02), (33.0, 0.015)]), delta=2e-6)
-        # Never below the neighbours' part: the hull lies under every mixture of two points (seeded draws).
+        # Never below the neighbours' part: the hull lies under every mixture of two points (seeded draws). Exact
+        # also for the quadrature where the pair's line exists (mean1 > mean0): its integrand is 0 before mean0.
+        # Where it does not, both are O(h^2) quadratures of a jump at different places; the tests above pin those.
         rng = np.random.default_rng(20261210)
-        for fixture in (_cross_block, _f3, _alternating):
-            for _ in range(25):
+        compared = 0
+        for fixture, draws in ((_cross_block, 25), (_f3, 25), (_alternating, 4)):     # 13 chords each: few draws
+            for _ in range(draws):
                 ratios = rng.uniform(0.8, 1.5, size=14)
                 rows = [{**p, "mean_wall_time_s": p["median_wall_time_s"] * r} for p, r in zip(fixture(), ratios)]
                 for chord in oracle._front(rows, 8)["chords_between_blocks"]:
-                    pair = chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"]
-                    if pair is not None:
+                    pair = chord["block_envelope_above_mixture_at_measured_means"]
+                    if not pair["line_degenerate"]:
+                        compared += 1
                         self.assertGreaterEqual(
-                            chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"], pair - 1e-15)
+                            chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
+                            pair["area_decades2"] - 1e-12)
+        self.assertGreater(compared, 60)
 
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]

@@ -260,17 +260,36 @@ def _mixture_hull(times: list, errors: list) -> list:
     return hull[:best + 1]
 
 
-def _area_above_reach(x, envelope_log, times: list, errors: list, t0: float, t1: float) -> float:
+def _integral_from(u, g, start: float) -> float:
+    """Integral of ``g`` over ``u >= start``, ``g`` linear between the ascending nodes ``u``.
+
+    The start may fall between two nodes: it is inserted as a node, ``g`` there interpolated from its
+    neighbours, so a jump of the integrand at the start costs no error of the order of the node spacing.
+    """
+    if start <= u[0]:
+        return float(((g[1:] + g[:-1]) / 2.0 * numpy.diff(u)).sum())
+    if start >= u[-1]:
+        return 0.0
+    j = int(numpy.searchsorted(u, start, side="right")) - 1
+    at_start = g[j] + (g[j + 1] - g[j]) * (start - u[j]) / (u[j + 1] - u[j])
+    rest = float(((g[j + 2:] + g[j + 1:-1]) / 2.0 * numpy.diff(u[j + 1:])).sum())
+    return (u[j + 1] - start) * (at_start + g[j + 1]) / 2.0 + rest
+
+
+def _area_above_reach(x, envelope_log, times: list, errors: list) -> float:
     """Items 10 and 11: log-log area where the block envelope lies above the best mixture of these points.
 
     The best mixture with mean time at most ``x`` reaches their hull (``_mixture_hull``) at ``x``: flat behind
     the most accurate vertex, nothing before the fastest one (there no mixture has so small a mean time).
-    ``x`` are the chord's sampled abscissae, ``envelope_log`` the log of the envelope there.
+    ``x`` are the chord's 2001 log-spaced abscissae with both ends, ``envelope_log`` the log of the envelope
+    there. Trapezoid rule over all of them: unlike items 2 and 7, whose integrand vanishes at the chord's
+    ends, a mixture can reach below a front point's error (the first draft summed the interior abscissae
+    only and missed its own quadrature by 3e-5 in CI).
     """
     hull = _mixture_hull(times, errors)
     reach = numpy.log(numpy.interp(x, [times[i] for i in hull], [errors[i] for i in hull]))
-    part = numpy.where(x >= times[hull[0]], numpy.maximum(envelope_log - reach, 0.0), 0.0)
-    return math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
+    gap = numpy.maximum(envelope_log - reach, 0.0)
+    return _integral_from(numpy.log(x), gap, math.log(times[hull[0]])) / _LN10 ** 2
 
 
 def _front(points: list, n: int) -> dict:
@@ -315,15 +334,20 @@ def _front(points: list, n: int) -> dict:
             shifted[str(f)] = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
         measured = hull_area = None
         if means is not None:
-            envelope_log = numpy.asarray(log_ratio) + registered_log
+            # the envelope at the chord's two ends too: there the mixtures of items 10 and 11 can lie below it
+            ends = [min(v for v in (pp._block_envelope_values(bt, be, 1.0, edge)[0] for bt, be in blocks.values())
+                        if v is not None) for edge in (t0, t1)]
+            grid = numpy.concatenate(([t0], mix_x, [t1]))
+            envelope_log = numpy.concatenate(([math.log(ends[0])], numpy.asarray(log_ratio) + registered_log,
+                                              [math.log(ends[1])]))
             # item 10: the best mixture of the two front points at their measured mean times (mean time <= t):
             # the line from (mean0, e0) to (mean1, e1), e1 behind mean1; where the slower front point costs no
             # more on average (mean1 <= mean0) it alone, from mean1 on
             m0, m1 = means[index[a]], means[index[a + 1]]
             measured = {"mean_over_median": [m0 / t0, m1 / t1], "line_degenerate": not m1 > m0,
-                        "area_decades2": _area_above_reach(mix_x, envelope_log, [m0, m1], [e0, e1], t0, t1)}
+                        "area_decades2": _area_above_reach(grid, envelope_log, [m0, m1], [e0, e1])}
             # item 11: the best mixture of all points (their hull)
-            hull_area = _area_above_reach(mix_x, envelope_log, means, errors, t0, t1)
+            hull_area = _area_above_reach(grid, envelope_log, means, errors)
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
