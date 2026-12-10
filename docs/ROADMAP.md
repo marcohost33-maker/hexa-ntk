@@ -39,7 +39,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   `results/2026-12-10_e1d-pilot-v5_local-gate.log`, PR #125.
 
 - [x] **ADR-003 E1d, Folgepunkt des Entscheids A erledigt (2026-12-10): Messlauf mit mittleren Zeiten, Orakel v5
-  (keine Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert; B3 neu bewerten bleibt beim Owner,
+  (keine Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert; B3 neu bewerten blieb beim Owner -- seit
+  E1210-01 vom 2026-12-10 entschieden: E1d bleibt A, Punkt weiter unten --,
   offener Punkt unten).** Die vier Laeufe vom 2026-12-04 mit denselben Argumenten noch einmal gemessen, jetzt mit
   `mean_wall_time_s` je Punkt (Orakel v4 an `main` b447e39, gebunden, 26 Kurven, alle `passed`,
   `results/2026-12-10_e1d-pilot-v4_*.json`); Datensatz-Digests, jeder Fehler bitgleich und die Fronten gleich wie
@@ -992,14 +993,19 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   neben den Medianen speichern (Orakel-Erweiterung, nur additiv), dann B3 neu bewerten. Keine Regel- oder
   Schwellenaenderung; eine andere Regel braeuchte einen datierten Abweichungsvermerk vor ungesehenen Daten.~~
   Messteil erledigt 2026-12-10 (oben unter Erledigt, PR #125); die Neubewertung selbst ist der naechste Punkt.
-- [ ] **ADR-003 E1d: B3 neu bewerten (Owner).** Die Zahlen liegen vor (ADR-003 E1d, Nachtrag 2026-12-10, Punkte
+- [x] ~~**ADR-003 E1d: B3 neu bewerten (Owner).** Die Zahlen liegen vor (ADR-003 E1d, Nachtrag 2026-12-10, Punkte
   4-5 und "Fuer den Owner"): bei gemessenen Mitteln liegen 49.4-61.8 % (Dreieck) und 59.9-75.0 % (Torus) des
   B3-Bands zwischen den Bloecken ueber einer Mischung der zwei Nachbarpunkte (25 von 26 Kurven ueber der Haelfte),
   sofern die mittlere Zeit als Kosten gilt; zwischen zwei Laeufen derselben Kurve wandert der Wert um bis zu 11
   Prozentpunkte. Zu entscheiden: ob E1d bei A bleibt (Stand 2026-12-05) oder B3 erneut zur Wahl steht. Eine andere
   Regel braucht einen datierten Abweichungsvermerk in der Vorregistrierung vor ungesehenen Daten. Optional fuer
   den naechsten Messlauf: Einzelzeiten je getimtem Aufruf speichern und mehr als einen Lauf je Kurve messen, damit
-  das Mittel ein Intervall bekommt (Kalibera und Jones 2013, Hoefler und Belli 2015).
+  das Mittel ein Intervall bekommt (Kalibera und Jones 2013, Hoefler und Belli 2015).~~
+  **Entschieden 2026-12-10, Owner-Entscheid E1210-01: E1d bleibt bei A**, B3 wird nicht erneut zur Wahl gestellt,
+  ein Abweichungsvermerk in der Vorregistrierung entfaellt (Kommentar des Owner-Kontos in PR #125,
+  2026-12-10T15:17:08Z; Wortlaut und Folgen in ADR-003 E1d, Punkt "Entscheid 2026-12-10 (E1210-01)"). Keine
+  Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert. Der optionale Messausbau (Einzelzeiten,
+  mehrere Laeufe je Kurve) ist damit kein Folgepunkt; er wird erst gebraucht, wenn E1d neu geoeffnet wird.
 - [x] ~~**ReferenceSpec v1 (#33), Review-Befund.** `ConvergenceStudy.observed_order` wird nur auf
   endlich/positiv geprueft, nicht gegen die Werte der Levels nachgerechnet.~~ Ueberholt (Hinweis
   cross-family GPT-6 R88/R91-09, nachgemessen 2026-10-26): seit #61 (2c82d77) rechnet
