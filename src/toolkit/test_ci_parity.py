@@ -165,7 +165,8 @@ class TestParity(unittest.TestCase):
             ("escaped hash", "echo \\# not a comment", [(1, "echo \\# not a comment")]),
             ("continuation", "pip install \\\n    numpy\necho b", [(1, "pip install numpy"), (3, "echo b")]),
             ("continuation glues", "a\\\nb", [(1, "ab")]),
-            ("multi-line -c", "python -c \"\nimport x\n  y  # kept\n\"", [(1, "python -c \"\nimport x\n  y  # kept\n\"")]),
+            ("multi-line -c", "python -c \"\nimport x\n  y  # kept\n\"",
+             [(1, "python -c \"\nimport x\n  y  # kept\n\"")]),
             ("heredoc", "cat <<'E'\n  x  # c\nE\necho z", [(1, "cat <<'E'\n  x  # c\nE"), (4, "echo z")]),
             ("dash heredoc", "cat <<-E\n\t x\n\tE", [(1, "cat <<-E\n\t x\nE")]),
             ("here-string", "cat <<<'a  b'", [(1, "cat <<<'a  b'")]),
@@ -241,7 +242,8 @@ class TestGroupsSelfContained(unittest.TestCase):
         extra = "      - name: extra\n        run: python -m compileall src\n"
         for label, name, anchor in (
                 ("gino", "gino-smoke.yml",
-                 '        run: python -m unittest discover -s src/toolkit -t src/toolkit -p "test_gino_*_hex_v3.py" -v\n'),
+                 '        run: python -m unittest discover -s src/toolkit -t src/toolkit'
+                 ' -p "test_gino_*_hex_v3.py" -v\n'),
                 ("evidence", "distributed-checkpoint-evidence.yml",
                  "        run: python scripts/oracles/dcp_bundle_2rank_oracle.py\n")):
             with self.subTest(label), _WorkflowCopy() as wf:
