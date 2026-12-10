@@ -941,6 +941,43 @@ the decision by `decision_record_sha256`) holds:
     finite positive mean in every point fails its checks; reports of v1 to v3
     are re-read without that check. B3 is re-assessed on such a run, by the
     owner, not by the oracle.
+    Amendment 2026-12-10 (ADR-003 E1d, follow-up of decision A; oracle v5;
+    no rule, threshold or registered value changed): the four runs of
+    2026-12-04 were measured again with the same arguments and mean times
+    (`results/2026-12-10_e1d-pilot-v4_*.json`, oracle v4 bound to b447e39,
+    26 curves; dataset digests and every error bit for bit those of
+    2026-12-04, fronts equal; a first attempt of run (a) was stopped by a
+    job time limit and measured again in full, its log kept) and read with
+    oracle v5 at one commit (`results/2026-12-10_e1d-pilot-v5_*.json`).
+    Mean over median per point 0.926-1.160 (triangle) and 0.968-1.118
+    (torus); at the two front points of a chord between the blocks
+    0.956-1.089 and 0.974-1.054. v5 adds two readings: (4) the mixture line
+    through the two neighbouring front points at their measured mean times,
+    read as a time budget (the best mixture with mean time at most t;
+    nothing counted before the first mean); with every mean f times its
+    median it equals reading (2) at f; (5) the lower convex hull of all 14
+    points at their mean times (every mixture of any measured configurations
+    lies on or above it). Each gives the part of the block-envelope band
+    above the mixture, clipped at the registered chord, and apart the area
+    where the mixture lies below the registered chord (the registered rule
+    already says `advantage` there). Of the band a block envelope would turn
+    between the blocks, 49.4-61.8 % (triangle, below one half in 1 of 13
+    curves) and 59.9-75.0 % (torus, 0 of 13) lie above the line at the
+    measured means, against 55.3-61.7 % and 60.5-78.0 % if mean equals
+    median on the same runs; the hull gives the same except where the front
+    is not convex (torus 16 with seed 3: 100 % of a band of 0.0005 square
+    decades). Seed 1 measured twice on 2026-12-10 (6 curves): the share at
+    the measured means moves by up to 11.3 points between the two runs, at
+    mean = median by up to 2.2, because mean over median wanders between
+    runs. Only the mixture is read at mean times; the envelope and the
+    registered chord stay at median times. The comparison holds only if mean
+    time is accepted as cost; the registered statistic is a median. v5 also
+    decides which stored reports may lack mean times by a closed set, the
+    four measurements of 2026-12-04 (sha256 of their LF bytes), and a
+    `reread_of` chain verified link by link against the files of this
+    repository, no longer by the report's schema label or its own
+    `mean_wall_times_required` (cross-family review 1e3fa243, part 3). B3 is
+    re-assessed by the owner; these numbers are context, not a rule.
 
 **Limits.** The report shows whether a verdict depends on the reading between
 measured points; it does not say which reading is right. The registered rule

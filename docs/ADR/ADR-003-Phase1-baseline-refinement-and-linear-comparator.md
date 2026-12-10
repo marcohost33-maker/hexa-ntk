@@ -1,6 +1,6 @@
 # ADR-003 — Phase-1-Baseline: Raumverfeinerung (D-T1-2) und linearer Vergleichsmassstab (D-T1-1) (E1 entschieden, Rest offen)
 
-**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d); E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
+**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d; Folgepunkt mittlere Zeiten 2026-12-10 erledigt, B3 neu bewerten offen beim Owner); E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
 (ENTSCHEIDE_LOG E1108-01, Wortlaut: "#98 ADR-003 E1 Option A (faire lineare Prolongation k in (1,2))
 -> PENDING-ACTION Welle 2 (Statuszeile spec, Survey-Rerun D5 vor erstem Fit)"). Umsetzung
 2026-11-30 (437f627): `_REGISTERED_REFINEMENTS = (1, 2)`, `decide_preregistered` verlangt 14 Punkte
@@ -151,8 +151,9 @@ bandbegrenzte Eingaben schliessen. Ob ein solcher Loeser als "Praktiker-Methode"
 Fairness-Entscheid; das Instrument ist nicht gebaut.
 
 **E1d (Owner-Notiz 2026-12-02, PROPOSED, keine Regel geaendert): ein `k = 2`-Punkt kann die Baseline schwaechen.**
-- **Entschieden 2026-12-05: A** (Wortlaut und Folgen im letzten Punkt dieses Abschnitts, "Entscheid 2026-12-05").
-  Die Punkte bis dorthin stehen auf dem Stand vor dem Entscheid.
+- **Entschieden 2026-12-05: A** (Wortlaut und Folgen im Punkt "Entscheid 2026-12-05" weiter unten; sein Folgepunkt,
+  die mittleren Zeiten, ist im "Nachtrag 2026-12-10" danach erledigt, B3 neu bewerten liegt beim Owner).
+  Die Punkte bis zum Entscheid stehen auf dem Stand vor dem Entscheid.
 - **Mechanismus.** Zwischen zwei gemessenen Punkten gilt die gerade log-log-Linie (Sehne). Ein `k = 2`-Punkt,
   der nicht dominiert ist, aber ueber der Sehne der `k = 1`-Punkte liegt, kommt auf die Front und hebt sie an.
 - **Nachgestellt** mit `decide_preregistered` (`results/2026-12-02_e1-chord-lift.log`): `k = 1`-Fehler `0.4 / t`,
@@ -488,6 +489,111 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   gespeicherte Median-Zeit" aus Punkt 3 des Nachtrags 2026-12-05 ungemessen. Eine spaeter gewaehlte andere Regel
   braucht, wie oben, einen datierten Abweichungsvermerk in der Vorregistrierung, bevor ungesehene Daten entstehen.
   (4) Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und die Freigabe der Vorregistrierung.
+- **Nachtrag 2026-12-10: Folgepunkt des Entscheids A erledigt -- Messlauf mit mittleren Zeiten, Orakel v5 (keine
+  Regel, keine Schwelle, kein registrierter Wert und keine Zeile der Vorregistrierung geaendert; B3 neu bewerten
+  bleibt beim Owner).** PR #125; Auswertung, Skripte und Ausgaben im Gate-Log
+  `results/2026-12-10_e1d-pilot-v5_local-gate.log`.
+  1. **Messung.** Die vier Laeufe vom 2026-12-04 mit denselben Argumenten noch einmal gemessen, jetzt mit der
+     mittleren Zeit je Punkt neben dem Median (Orakel v4 an `main` b447e39, Quelle gebunden, alle `passed`;
+     `results/2026-12-10_e1d-pilot-v4_{run-a,seed1-rep2,seed2,seed3}.json`, 26 Kurven). Datensatz-Digests,
+     **jeder Fehler bitgleich** und die Fronten gleich wie am 2026-12-04, in allen 26 Kurven. Die Kurvenzeiten
+     liegen beim 1.20- bis 1.44-fachen derer vom 2026-12-04 (Container derselben Art, anderer Tag), je Lauf
+     gleichmaessig. **Offenlegung:** der erste Versuch von Lauf (a) wurde um 07:26 UTC vom Zeitlimit des
+     Hintergrund-Jobs beendet (Torus 128, keine JSON) und lief teilweise neben einfaedigen Nebenarbeiten mit
+     Leerlauf-Prioritaet (Dreieck 128 dabei 1.70-fach statt rund 1.3-fach); er zaehlt nicht, sein Log bleibt als
+     Beleg (`results/2026-12-10_e1d-pilot-v4_run-a_killed.log`). Lauf (a) ist danach **ganz** neu gemessen, vom
+     Job-Limit geloest und ohne jede Nebenarbeit (07:27-09:00 UTC; alle acht Kurven 1.20-1.30-fach). Neben
+     Seed 3, Torus 16 und 32 lief eine Minute lang ein einfaediger Testlauf; deren Kurvenzeiten (19.9 / 67.1 s)
+     liegen zwischen denen der anderen Seeds (19.3-19.7 / 65.7-70.4 s).
+  2. **Mittel gegen Median (gemessen statt angenommen).** Mittlere Zeit / Median je Punkt 0.926-1.160 (Dreieck)
+     und 0.968-1.118 (Torus); an den zwei Frontpunkten der Sehnen zwischen den Bloecken, auf die es fuer B3
+     ankommt, 0.956-1.089 und 0.974-1.054. Die Bedingung "mittlere Zeit = gespeicherte Median-Zeit" aus Punkt 3
+     des Nachtrags 2026-12-05 trifft also auf wenige Prozent zu, aber nicht mit einem gemeinsamen Faktor: das
+     Verhaeltnis liegt auch unter 1, und sein Niveau wechselt zwischen Laeufen (Dreieck, Seed 1: an den
+     Frontpunkten 0.960-1.042 in Lauf (a), 1.024-1.089 in der Wiederholung desselben Tags). Werte von 1.10 oder
+     1.25, bei denen "mehr als die Haelfte" auf dem Dreieck kippen wuerde, kommen an keinem Frontpunkt dieser
+     Sehnen vor.
+  3. **Orakel v5: zwei Lesungen bei gemessenen Mitteln.** Item 10 legt die Mischungslinie durch die zwei
+     benachbarten Frontpunkte bei ihren gemessenen Mitteln und liest sie als Zeitbudget (die beste Mischung mit
+     mittlerer Zeit <= t; vor dem ersten Mittel wird nichts gezaehlt); ist jedes Mittel `f` x Median, gibt sie
+     genau die Lesung mit Faktor `f` (Test). Item 11 nimmt statt der zwei Nachbarn die untere konvexe Huelle aller
+     14 Punkte bei ihren Mitteln: jede Mischung beliebiger gemessener Konfigurationen liegt auf oder ueber ihr
+     (die ROC-Konvexhuelle, Quellen unten). Beide geben je Sehne zwischen den Bloecken den Teil des B3-Bands
+     (registrierte Sehne bis Huellkurve) **ueber** der Mischung, an der registrierten Sehne gekappt, und
+     **getrennt** die Flaeche, auf der die Mischung **unter** der registrierten Sehne liegt; diese Tiefe gehoert
+     nicht zum Band, denn dort sagt schon die registrierte Regel `advantage`. Ausserdem (Gegenpruefung 1e3fa243,
+     Teil 3, P2 auf #122): ob ein Bericht ohne Mittel gelesen werden darf, entscheidet eine geschlossene Menge, die
+     vier Messungen vom 2026-12-04 (sha256 ihrer LF-Bytes), und eine Glied fuer Glied gegen die Dateien dieses
+     Repositorys verifizierte `reread_of`-Kette, nicht mehr das Schema-Etikett oder `mean_wall_times_required` im
+     Bericht selbst. **Korrektur vor dem Merge (eigener Fehler):** ein erster v5-Entwurf zaehlte die Tiefe mit
+     und kam bei Seed 3, Torus 16 auf das 6.4-fache des Bands; aufgefallen in einer Probe-Wieder-Lesung, behoben
+     in 2181705. Die vier Messungen sind danach an einem Commit (5607db7) mit v5 gelesen
+     (`results/2026-12-10_e1d-pilot-v5_*.json`, gebunden, alle `passed`; ein Test liest sie bei jedem Lauf nach).
+  4. **B3 gegen die Mischung.** Anteil des B3-Bands zwischen den Bloecken, der ueber der Mischung liegt, je Kurve
+     wie am 2026-12-05 (Teil ueber der Mischung / Bandflaeche; jede Kurve hat eine Sehne zwischen den Bloecken);
+     Spannen ueber die Kurven, in Klammern die Zahl der Kurven unter der Haelfte:
+
+     | Lesung (Laeufe vom 2026-12-10) | Dreieck (13 Kurven) | Torus (13 Kurven) |
+     |---|---|---|
+     | Annahme: mittlere Zeit = Median | 55.3-61.7 % (0) | 60.5-78.0 % (0) |
+     | Annahme: beide Mittel 1.05 x Median | 47.9-56.2 % (3) | 56.3-71.0 % (0) |
+     | Annahme: 1.10 | 39.9-51.4 % (11) | 52.6-64.8 % (0) |
+     | Annahme: 1.25 | 22.2-41.0 % (13) | 42.9-49.6 % (13) |
+     | **gemessene Mittel, Nachbarpunkte (Item 10)** | **49.4-61.8 % (1)** | **59.9-75.0 % (0)** |
+     | gemessene Mittel, Huelle aller Punkte (Item 11) | 49.4-61.8 % (1) | 59.9-100.0 % (0) |
+
+     Die Zeile "mittlere Zeit = Median" gleicht je Kurve der vom 2026-12-05 bis auf 3.3 Prozentpunkte (dort
+     54.7-61.6 % und 59.0-77.7 %). Gegen sie verschieben die gemessenen Mittel den Anteil je Kurve um -9.1 bis
+     +4.4 Prozentpunkte auf dem Dreieck und -5.4 bis +0.9 auf dem Torus (Median je -0.9 und -1.0; 16 Kurven
+     tiefer, 6 hoeher, 4 gleich). Die eine Kurve unter der Haelfte ist Dreieck 16 der Wiederholung (49.4 %).
+  5. **Wiederholung, Huelle, Tiefe.** Lauf (a) und die Wiederholung messen Seed 1, `N` = 16-64, am selben Tag im
+     selben Container (6 Kurvenpaare, Fronten 6/6 gleich): unter der Annahme `f = 1` weicht der Anteil um
+     hoechstens 2.2 Prozentpunkte ab (im Mittel 0.7), **bei gemessenen Mitteln um hoechstens 11.3 (im Mittel
+     5.1)**: Dreieck 16 60.7 % gegen 49.4 %, Dreieck 32 61.8 % gegen 51.9 %, weil das Verhaeltnis Mittel / Median
+     an den Frontpunkten zwischen den Laeufen wandert (Punkt 2). Die Streuung von Lauf zu Lauf ist damit so gross
+     wie die ganze Verschiebung gegen `f = 1` (Punkt 4); zehn getimte Proben je Punkt bestimmen das Mittel nicht
+     feiner. Die Huelle aller Punkte gleicht der Nachbarlinie in 24 von 26 Kurven; groesser ist sie bei Seed 3,
+     Torus 16 (100 % gegen 74.6 %: das Band ist dort nur 0.0005 Quadratdekaden breit, und eine Mischung nicht
+     benachbarter Punkte liegt auf 0.0026 Quadratdekaden unter der registrierten Sehne, wie 2026-12-05 bei
+     Median-Zeiten schon 0.0039) und Seed 3, Torus 64 (63.7 % gegen 62.4 %). Bei den Mitteln ueberspringt die
+     Huelle einen Frontpunkt in Torus 16 von Lauf (a), Wiederholung und Seed 3 (wie 2026-12-05) und neu in
+     Seed 3, Torus 64. Die Mischung der Nachbarpunkte liegt in 13 der 26 Kurven irgendwo unter der registrierten
+     Sehne, auf hoechstens 0.12 % der Bandflaeche (5.6e-5 Quadratdekaden, Dreieck 16 von Lauf (a)).
+
+  **Grenzen.** Die Mischung gilt fuer **Mittelwerte**; die registrierte Zeitstatistik ist der Median, und unter ihr
+  ist eine Mischung kein sinnvoller Vergleich (Nachtrag 2026-12-05, Grenzen). Wie dort in Punkt 3 steht nur die
+  Mischung bei mittleren Zeiten, die Huellkurve und die registrierte Sehne bleiben bei Median-Zeiten; der Anteil
+  misst deshalb auch das Niveau Mittel / Median des Laufs, das zwischen Laeufen wandert (Punkt 5). Eine Lesung
+  ganz in mittleren Zeiten (auch Sehne und Huellkurve) ist nicht gerechnet: sie waere eine neue Lesart nach
+  Ansicht dieser Daten. Gemessen ist jetzt, wie weit Mittel und Median auseinanderliegen, nicht, ob die mittlere
+  Zeit das richtige Kostenmass ist; das bleibt eine Wahl. Gespeichert sind Median und Mittel je Punkt, nicht die
+  zehn Einzelzeiten: ein Konfidenzintervall des Mittels traegt der Bericht nicht, die Streuung zeigt nur die
+  Wiederholung, und die nur fuer Seed 1. Eine Mischung haelt eine Latenz nur im Mittel ein, nicht je Probe.
+  Sonst wie oben: Pilot-Ids, 50 Proben, Zeiten dieses Containers, Raster statt GINO-Modell, kein
+  Phase-1-Ergebnis.
+
+  **Fuer den Owner (Neubewertung B3).** (viii) Der Einwand gegen B3 aus Punkt 3 des Nachtrags 2026-12-05 haengt
+  nicht mehr an einer ungemessenen Annahme ueber Mittel und Median: bei den gemessenen Mitteln liegen 49.4-61.8 %
+  (Dreieck) und 59.9-75.0 % (Torus) des Bands, das B3 zwischen den Bloecken wendet, ueber einer Mischung der zwei
+  benachbarten Frontpunkte, in 25 von 26 Kurven mehr als die Haelfte. Das ist dieselbe Groessenordnung wie unter
+  der Annahme `f = 1` (rund die Haelfte bis drei Viertel), nicht der Fall `f` >= 1.10, in dem der Einwand auf dem
+  Dreieck zerfiele. Feiner als "rund die Haelfte bis drei Viertel" tragen die Daten den Wert nicht (Punkt 5). Er
+  bleibt bedingt: nur wenn man die mittlere Zeit als Kosten gelten laesst. (ix) Die Huelle aller Punkte aendert
+  das Bild nur dort, wo die Front nicht konvex ist (Seed 3, Torus 16; dort ist das Band sehr schmal). (x) Zwischen
+  A, B1 und B2 entscheidet auch diese Lesung nichts. Eine andere Regel als A braucht weiter einen datierten
+  Abweichungsvermerk in der Vorregistrierung, bevor ungesehene Daten entstehen. (xi) Soll B3 feiner bewertet
+  werden: beim naechsten Messlauf die Einzelzeiten je getimtem Aufruf speichern und mehr als einen Lauf je Kurve
+  messen, damit das Mittel ein Intervall bekommt (Quellen unten); kein Teil dieses Nachtrags.
+
+  **Quellen (wie 2026-12-05 nur ueber Bibliographie und Zusammenfassung belegt, Volltexte nicht gelesen).**
+  Provost und Fawcett, "Robust Classification for Imprecise Environments", Machine Learning 42, 203-231 (2001),
+  DOI 10.1023/A:1007601015854 (ROC-Konvexhuelle, durch Zufallsmischung zweier Klassifikatoren erreichbar);
+  Kalibera und Jones, "Rigorous Benchmarking in Reasonable Time", ISMM 2013, DOI 10.1145/2464157.2464160
+  (Wiederholungen auf der Ebene ansetzen, auf der die Streuung entsteht, auch zwischen Laeufen); Hoefler und
+  Belli, "Scientific Benchmarking of Parallel Computing Systems", SC15, DOI 10.1145/2807591.2807644 (Kosten wie
+  Zeit mit dem arithmetischen Mittel zusammenfassen, nichtdeterministische Messungen mit ihrer Unsicherheit
+  berichten). Die Uebertragung auf Zeit-Fehler-Kurven ist eine eigene und im Test gegen geschlossene Formen
+  gerechnet.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem

@@ -22,6 +22,27 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **ADR-003 E1d, Folgepunkt des Entscheids A erledigt (2026-12-10): Messlauf mit mittleren Zeiten, Orakel v5
+  (keine Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert; B3 neu bewerten bleibt beim Owner,
+  offener Punkt unten).** Die vier Laeufe vom 2026-12-04 mit denselben Argumenten noch einmal gemessen, jetzt mit
+  `mean_wall_time_s` je Punkt (Orakel v4 an `main` b447e39, gebunden, 26 Kurven, alle `passed`,
+  `results/2026-12-10_e1d-pilot-v4_*.json`); Datensatz-Digests, jeder Fehler bitgleich und die Fronten gleich wie
+  am 2026-12-04. Der erste Versuch von Lauf (a) endete am Job-Zeitlimit und lief teils neben Nebenarbeiten; er
+  zaehlt nicht (Log behalten), Lauf (a) ist ungestoert ganz neu gemessen. Mittel/Median je Punkt 0.926-1.160,
+  an den Frontpunkten der Sehnen zwischen den Bloecken 0.956-1.089. Orakel v5
+  (`results/2026-12-10_e1d-pilot-v5_*.json`, alle an 5607db7 gelesen): B3 gegen die beste Mischung der zwei
+  Nachbarpunkte bei ihren gemessenen Mitteln (Item 10, Zeitbudget) und gegen die konvexe Huelle aller 14 Punkte
+  (Item 11), je als Teil des B3-Bands, an der registrierten Sehne gekappt, die Tiefe darunter getrennt.
+  Ergebnis: 49.4-61.8 % (Dreieck) und 59.9-75.0 % (Torus) des Bands liegen ueber der Mischung der Nachbarpunkte
+  (Annahme Mittel = Median auf denselben Laeufen: 55.3-61.7 / 60.5-78.0 %); Seed 1 zweimal gemessen: bei
+  gemessenen Mitteln bis 11.3 Prozentpunkte Unterschied, bei Mittel = Median bis 2.2. Ausserdem CF-P2 (Review
+  1e3fa243 Teil 3): ob ein Bericht ohne Mittel gelesen werden darf, entscheidet eine geschlossene Menge der vier
+  Messungen vom 2026-12-04 (sha256 der LF-Bytes) und eine Glied fuer Glied verifizierte `reread_of`-Kette, nicht
+  mehr das Schema-Etikett. Eigene Fehler vor dem Merge korrigiert (zwei CI-Runden; Bandanteil ungekappt: das
+  6.4-fache des Bands bei Seed 3, Torus 16). Tests 1578, Mutanten 420 (volle Probe im Gate-Log), lokales Gate
+  und CI im Gate-Log. Evidenz: `results/2026-12-10_e1d-pilot-v5_local-gate.log`, ADR-003 E1d (Nachtrag
+  2026-12-10), `spec/PHASE1_PROTOCOL_v1.md` 5b (Amendment 2026-12-10), PR #125.
+
 - [x] **ADR-003 E1d, Folgepunkt des Entscheids A (2026-12-05): mittlere Zeiten neben den Medianen (Instrument,
   nichts neu gemessen, keine Regel geaendert).** `CostAccuracyPoint` traegt jetzt `mean_wall_time_s`, das
   arithmetische Mittel ueber dieselben getimten Aufrufe wie `median_wall_time_s` (ohne Default, wie die Felder
@@ -949,11 +970,20 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik
   nicht `val_nrmse` des Runners ist -- vor der Freigabe zu benennen (Spec Abschnitt 7).
-- [ ] **ADR-003 E1d, Folgepunkt aus dem Entscheid A (2026-12-05): mittlere Zeiten mitspeichern, dann B3 neu
+- [x] ~~**ADR-003 E1d, Folgepunkt aus dem Entscheid A (2026-12-05): mittlere Zeiten mitspeichern, dann B3 neu
   bewerten.** Die Messpunkte tragen bisher nur Median-Zeiten; die B3-Lesung gegen die Mischungslinie (ADR-003 E1d,
   Nachtrag 2026-12-05, Punkt 3) setzt mittlere Zeit = Median voraus. Beim naechsten Messlauf die mittleren Zeiten
   neben den Medianen speichern (Orakel-Erweiterung, nur additiv), dann B3 neu bewerten. Keine Regel- oder
-  Schwellenaenderung; eine andere Regel braeuchte einen datierten Abweichungsvermerk vor ungesehenen Daten.
+  Schwellenaenderung; eine andere Regel braeuchte einen datierten Abweichungsvermerk vor ungesehenen Daten.~~
+  Messteil erledigt 2026-12-10 (oben unter Erledigt, PR #125); die Neubewertung selbst ist der naechste Punkt.
+- [ ] **ADR-003 E1d: B3 neu bewerten (Owner).** Die Zahlen liegen vor (ADR-003 E1d, Nachtrag 2026-12-10, Punkte
+  4-5 und "Fuer den Owner"): bei gemessenen Mitteln liegen 49.4-61.8 % (Dreieck) und 59.9-75.0 % (Torus) des
+  B3-Bands zwischen den Bloecken ueber einer Mischung der zwei Nachbarpunkte (25 von 26 Kurven ueber der Haelfte),
+  sofern die mittlere Zeit als Kosten gilt; zwischen zwei Laeufen derselben Kurve wandert der Wert um bis zu 11
+  Prozentpunkte. Zu entscheiden: ob E1d bei A bleibt (Stand 2026-12-05) oder B3 erneut zur Wahl steht. Eine andere
+  Regel braucht einen datierten Abweichungsvermerk in der Vorregistrierung vor ungesehenen Daten. Optional fuer
+  den naechsten Messlauf: Einzelzeiten je getimtem Aufruf speichern und mehr als einen Lauf je Kurve messen, damit
+  das Mittel ein Intervall bekommt (Kalibera und Jones 2013, Hoefler und Belli 2015).
 - [x] ~~**ReferenceSpec v1 (#33), Review-Befund.** `ConvergenceStudy.observed_order` wird nur auf
   endlich/positiv geprueft, nicht gegen die Werte der Levels nachgerechnet.~~ Ueberholt (Hinweis
   cross-family GPT-6 R88/R91-09, nachgemessen 2026-10-26): seit #61 (2c82d77) rechnet
