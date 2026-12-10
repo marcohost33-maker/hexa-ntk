@@ -403,7 +403,8 @@ def split_dataset_by_trajectory(
     dt_round_ndigits :
         Optional rounding for dt normalization (None or int)
     min_val_groups :
-        Minimum number of validation trajectories
+        Minimum number of validation trajectories (an int >= 1; bool and
+        non-integral numbers raise TypeError)
     val_group_keys_override :
         Optional explicit validation groups (bypasses shuffle/fraction);
         must contain all dt groups of every trajectory it names
@@ -412,11 +413,19 @@ def split_dataset_by_trajectory(
     -------
     train_subset, val_subset
     """
+    # Negated form on purpose: NaN fails every comparison, so "not (0 < x < 1)"
+    # rejects it, while "x <= 0 or x >= 1" would let it through (Quella Q4).
     if not (0.0 < val_fraction < 1.0):
         raise ValueError("val_fraction must satisfy 0.0 < val_fraction < 1.0")
 
-    if min_val_groups < 1:
+    # A count. Before 2026-12-10 only "< 1" was checked: NaN and 2.5 passed and
+    # failed later with a raw slice TypeError, inf passed and silently put all
+    # but one trajectory into validation (nan-gate-lint R1, Quella Q4).
+    if isinstance(min_val_groups, bool) or not isinstance(min_val_groups, numbers.Integral):
+        raise TypeError(f"min_val_groups must be an int, got {min_val_groups!r}")
+    if not min_val_groups >= 1:
         raise ValueError("min_val_groups must be >= 1")
+    min_val_groups = int(min_val_groups)
 
     group_to_indices = _build_group_to_indices(
         dataset, group_by_dt=group_by_dt, dt_round_ndigits=dt_round_ndigits
