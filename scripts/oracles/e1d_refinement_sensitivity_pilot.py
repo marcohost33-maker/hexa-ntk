@@ -80,16 +80,20 @@ timing protocol), on pilot ids outside every registered id range, and reports:
 10. (v5, the re-assessment of B3 that decision A of 2026-12-05 asked for) item 7's part of the
    block-envelope band above the mixture line, with the line drawn through the two neighbouring
    front points at their **measured** mean times instead of an assumed common factor: the best
-   mixture of the two with mean time at most ``t`` (``_area_above_reach``), the straight line from
+   mixture of the two with mean time at most ``t`` (``_band_above_reach``), the straight line from
    ``(mean0, e0)`` to ``(mean1, e1)`` and ``e1`` behind ``mean1``; before ``mean0`` nothing is
    counted. With every mean ``f >= 1`` times its median it is item 7's value at ``f`` (the chord
    ends before ``f t1``). A time budget, as in the registered reading ``attained_points``, and
    continuous where a mean lies below its median (the first draft counted only mean times the
    mixture has exactly and cut the band off at ``mean1``; the 2000 sampled abscissae then missed
    their own quadrature by 2e-6 in CI). Per chord between two blocks
-   ``block_envelope_above_mixture_at_measured_means``: the two ratios mean / median, the area, and
-   ``line_degenerate`` where the slower front point costs no more on average (``mean1 <= mean0``:
-   it alone is the best mixture, from ``mean1`` on). None where the report stores no means. Context
+   ``block_envelope_above_mixture_at_measured_means``: the two ratios mean / median, the part of the
+   band above the mixture (``area_decades2``), the area where the mixture lies below the registered
+   chord (``mixture_below_registered_area_decades2``: a mean below its median moves the line left and
+   can take it below; that depth is no part of B3's band, the registered rule says ``advantage``
+   there already; the first v5 draft counted it into the band), and ``line_degenerate`` where the
+   slower front point costs no more on average (``mean1 <= mean0``: it alone is the best mixture,
+   from ``mean1`` on). None where the report stores no means. Context
    only, as item 7: the registered time statistic is a median, and the comparison holds only if
    mean time is accepted as cost;
 11. (v5) item 10 without the restriction to neighbours: a mixture of **any** measured configurations
@@ -98,7 +102,9 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    Fawcett 2001, realised by randomising between two classifiers). With a time budget ``t`` the best
    mixture reaches the hull at ``t`` (flat behind the most accurate vertex; before the fastest vertex
    nothing is counted). Per chord between two blocks the part of the block-envelope band above that
-   hull (``block_envelope_above_mixture_hull_at_measured_means_area_decades2``), never smaller than
+   hull (``block_envelope_above_mixture_hull_at_measured_means_area_decades2``, never larger than the
+   band) and the area where the hull lies below the registered chord
+   (``mixture_hull_below_registered_at_measured_means_area_decades2``), each never smaller than
    item 10's; per case the hull's vertices (``mixture_hull_at_measured_means``) with their block, step
    count and whether they are points of the median front (a non-convex front, or a point dominated by
    medians but not by means, makes the two differ). The ADR-003 log of 2026-12-05 computed such a hull
@@ -276,20 +282,30 @@ def _integral_from(u, g, start: float) -> float:
     return float((u[j + 1] - start) * (at_start + g[j + 1]) / 2.0 + rest)     # a float, not a numpy scalar
 
 
-def _area_above_reach(x, envelope_log, times: list, errors: list) -> float:
-    """Items 10 and 11: log-log area where the block envelope lies above the best mixture of these points.
+def _band_above_reach(x, envelope_log, registered_log, times: list, errors: list) -> tuple[float, float]:
+    """Items 10 and 11: the part of the block-envelope band above the best mixture of these points, and the
+    log-log area where that mixture lies below the registered chord (both in square decades).
 
-    The best mixture with mean time at most ``x`` reaches their hull (``_mixture_hull``) at ``x``: flat behind
-    the most accurate vertex, nothing before the fastest one (there no mixture has so small a mean time).
-    ``x`` are the chord's 2001 log-spaced abscissae with both ends, ``envelope_log`` the log of the envelope
-    there. Trapezoid rule over all of them: unlike items 2 and 7, whose integrand vanishes at the chord's
-    ends, a mixture can reach below a front point's error (the first draft summed the interior abscissae
-    only and missed its own quadrature by 3e-5 in CI).
+    The band is the strip between the registered log-log chord (below) and the block envelope (above), where
+    B3 turns a registered ``H0`` into ``advantage``. The best mixture with mean time at most ``x`` reaches
+    their hull (``_mixture_hull``) at ``x``: flat behind the most accurate vertex, nothing before the fastest
+    one (there no mixture has so small a mean time). Where it lies below the registered chord, the whole band
+    at that time lies above it; the depth below the chord is no part of the band (the registered rule says
+    ``advantage`` there already) and is the second number. Before v5 was merged both were one area, which
+    exceeded the band six-fold where a mixture of points further apart reaches below the registered front
+    (preview re-read of seed 3, torus 16, 2026-12-10). For the lines of items 2 and 7 (mean over median
+    ``f >= 1``) the two agree: such a line never lies below the registered chord.
+    ``x`` are the chord's 2001 log-spaced abscissae with both ends, ``envelope_log`` and ``registered_log`` the
+    logs of the envelope and the registered chord there. Trapezoid rule over all of them: unlike items 2 and 7,
+    whose integrand vanishes at the chord's ends, a mixture can reach below a front point's error (the first
+    draft summed the interior abscissae only and missed its own quadrature by 3e-5 in CI).
     """
     hull = _mixture_hull(times, errors)
     reach = numpy.log(numpy.interp(x, [times[i] for i in hull], [errors[i] for i in hull]))
-    gap = numpy.maximum(envelope_log - reach, 0.0)
-    return _integral_from(numpy.log(x), gap, math.log(times[hull[0]])) / _LN10 ** 2
+    u, start = numpy.log(x), math.log(times[hull[0]])
+    band = numpy.maximum(envelope_log - numpy.maximum(reach, registered_log), 0.0)
+    below = numpy.maximum(registered_log - reach, 0.0)
+    return _integral_from(u, band, start) / _LN10 ** 2, _integral_from(u, below, start) / _LN10 ** 2
 
 
 def _front(points: list, n: int) -> dict:
@@ -332,7 +348,7 @@ def _front(points: list, n: int) -> dict:
             line = numpy.log(e0 + (e1 - e0) * (numpy.maximum(at, t0) - t0) / (t1 - t0))
             part = numpy.where(at >= t0, numpy.maximum(numpy.asarray(log_ratio) + registered_log - line, 0.0), 0.0)
             shifted[str(f)] = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
-        measured = hull_area = None
+        measured = hull_area = hull_below = None
         if means is not None:
             # the envelope at the chord's two ends too: there the mixtures of items 10 and 11 can lie below it
             ends = [min(v for v in (pp._block_envelope_values(bt, be, 1.0, edge)[0] for bt, be in blocks.values())
@@ -340,14 +356,16 @@ def _front(points: list, n: int) -> dict:
             grid = numpy.concatenate(([t0], mix_x, [t1]))
             envelope_log = numpy.concatenate(([math.log(ends[0])], numpy.asarray(log_ratio) + registered_log,
                                               [math.log(ends[1])]))
+            chord_log = numpy.concatenate(([math.log(e0)], registered_log, [math.log(e1)]))
             # item 10: the best mixture of the two front points at their measured mean times (mean time <= t):
             # the line from (mean0, e0) to (mean1, e1), e1 behind mean1; where the slower front point costs no
             # more on average (mean1 <= mean0) it alone, from mean1 on
             m0, m1 = means[index[a]], means[index[a + 1]]
+            band, below = _band_above_reach(grid, envelope_log, chord_log, [m0, m1], [e0, e1])
             measured = {"mean_over_median": [m0 / t0, m1 / t1], "line_degenerate": not m1 > m0,
-                        "area_decades2": _area_above_reach(grid, envelope_log, [m0, m1], [e0, e1])}
+                        "area_decades2": band, "mixture_below_registered_area_decades2": below}
             # item 11: the best mixture of all points (their hull)
-            hull_area = _area_above_reach(grid, envelope_log, means, errors)
+            hull_area, hull_below = _band_above_reach(grid, envelope_log, chord_log, means, errors)
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
@@ -367,7 +385,8 @@ def _front(points: list, n: int) -> dict:
                            math.log(t1 / t0) / CHORD_ABSCISSAE * float(above.sum()) / _LN10 ** 2),
                        "block_envelope_above_mixture_if_mean_over_median": shifted,
                        "block_envelope_above_mixture_at_measured_means": measured,
-                       "block_envelope_above_mixture_hull_at_measured_means_area_decades2": hull_area})
+                       "block_envelope_above_mixture_hull_at_measured_means_area_decades2": hull_area,
+                       "mixture_hull_below_registered_at_measured_means_area_decades2": hull_below})
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
     # Measured points against the registered front: on every chord the turned outcomes are the log-log
@@ -839,6 +858,9 @@ def main(args: argparse.Namespace) -> int:
                    else round(c["block_envelope_above_mixture_hull_at_measured_means_area_decades2"]
                               / c["block_envelope_band_area_decades2"], 3)
                    for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
+        hull_below = [None if c.get("mixture_hull_below_registered_at_measured_means_area_decades2") is None
+                      else round(c["mixture_hull_below_registered_at_measured_means_area_decades2"], 5)
+                      for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
               f"lifted {lifts}; timing noise: no lift up to x{noise['largest_factor_without_lift']}, first at "
@@ -847,7 +869,8 @@ def main(args: argparse.Namespace) -> int:
               f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
               f"band, of the envelope band between blocks {beaten} lies above the mixture line (mean over median 1, "
               f"{MIXTURE_MEAN_OVER_MEDIAN}), {at_means} at the measured means, {at_hull} above their mixture hull "
-              f"(mean over median of all points {case['mean_wall_times']['mean_over_median_min']}.."
+              f"(which lies {hull_below} square decades below the registered chord; mean over median of all "
+              f"points {case['mean_wall_times']['mean_over_median_min']}.."
               f"{case['mean_wall_times']['mean_over_median_max']}); "
               f"envelope with its own "
               f"domain {m['block_envelope_own_domain']}; "

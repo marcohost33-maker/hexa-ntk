@@ -312,18 +312,25 @@ class TestFront(unittest.TestCase):
         return [{**p, "mean_wall_time_s": p["median_wall_time_s"] * ratio(p)} for p in rows]
 
     @staticmethod
-    def _above_line_at_means(m0, m1):
-        """Item 10 on _cross_block by a quadrature of its own: the envelope above the best mixture of (m0, 0.1)
-        and (m1, 0.05) with mean time at most x -- the line between them, 0.05 behind m1, nothing before m0;
-        for m1 <= m0 the point (m1, 0.05) alone, from m1 on."""
+    def _band_on_cross_block(reach, start, below=False):
+        """Items 10 and 11 on _cross_block by a quadrature of their own: the part of the band between the
+        registered chord (4 s, 0.1) -- (9 s, 0.05) and the envelope that lies above ``reach(x)``, from ``start``
+        on; with ``below`` the log-log area where ``reach`` lies below the registered chord instead."""
         x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
         envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
-        if m1 > m0:
-            reach, start = 0.1 - 0.05 * (np.clip(x, m0, m1) - m0) / (m1 - m0), m0
-        else:
-            reach, start = np.full_like(x, 0.05), m1
-        gap = np.where(x >= start, np.maximum(np.log(envelope / reach), 0.0), 0.0)
+        registered = 0.1 * (x / 4.0) ** (math.log(0.5) / math.log(2.25))
+        r = reach(x)
+        gap = np.log(registered / r) if below else np.log(envelope / np.maximum(r, registered))
+        gap = np.where(x >= start, np.maximum(gap, 0.0), 0.0)
         return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+
+    @classmethod
+    def _above_line_at_means(cls, m0, m1, below=False):
+        """Item 10: the best mixture of (m0, 0.1) and (m1, 0.05) with mean time at most x -- the line between
+        them, 0.05 behind m1, nothing before m0; for m1 <= m0 the point (m1, 0.05) alone, from m1 on."""
+        if m1 > m0:
+            return cls._band_on_cross_block(lambda x: 0.1 - 0.05 * (np.clip(x, m0, m1) - m0) / (m1 - m0), m0, below)
+        return cls._band_on_cross_block(lambda x: np.full_like(x, 0.05), m1, below)
 
     def test_the_line_at_the_measured_mean_times(self):
         # Item 10 (v5). Every mean f x its median is item 7's assumption at f: the same number, and at f = 1
@@ -343,6 +350,8 @@ class TestFront(unittest.TestCase):
                 self.assertAlmostEqual(measured["area_decades2"], expected, delta=1e-12 if f == 1.0 else 1e-7)
                 self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * f, 9.0 * f),
                                        delta=2e-6)
+                # a line with f >= 1 never lies below the registered chord (only rounding at the chord's ends)
+                self.assertLess(measured["mixture_below_registered_area_decades2"], 1e-15)
         # Other items do not move with the means: they read medians.
         with_means = oracle._front(self._with_means(_cross_block(), lambda p: 1.3), 8)
         without = oracle._front(_cross_block(), 8)
@@ -366,6 +375,14 @@ class TestFront(unittest.TestCase):
                 self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * r0, 9.0 * r1),
                                        delta=2e-6)
                 self.assertGreater(measured["area_decades2"], 0.0)
+                self.assertLessEqual(measured["area_decades2"], chord["block_envelope_band_area_decades2"] + 1e-12)
+                # a mean below its median moves the line left, and there it can cross the registered chord
+                below = measured["mixture_below_registered_area_decades2"]
+                self.assertAlmostEqual(below, self._above_line_at_means(4.0 * r0, 9.0 * r1, below=True), delta=2e-6)
+                if r0 >= 1.0 and r1 >= 1.0:
+                    self.assertLess(below, 1e-15)
+                else:
+                    self.assertGreater(below, 1e-5)          # 5.3e-5 for (1.25, 0.98): 0.05 behind 8.82 s
         # No line through the points: the slower front point costs as much or less on average than the faster,
         # so it alone (0.05) is the best mixture from its mean time on -- here on the whole chord.
         areas = []
@@ -382,7 +399,12 @@ class TestFront(unittest.TestCase):
                 self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0, mean), delta=2e-6)
                 areas.append(measured["area_decades2"])
         self.assertEqual(areas[0], areas[1])
-        self.assertGreater(areas[0], chord["block_envelope_band_area_decades2"])     # 0.05 lies below the chord
+        # 0.05 lies below the registered chord all along it: the whole band lies above the mixture, and the depth
+        # below the chord is the log-log triangle ln(9 / 4) ln(0.1 / 0.05) / 2, apart (the first v5 draft added
+        # it to the band and gave more than the band)
+        self.assertAlmostEqual(areas[0], chord["block_envelope_band_area_decades2"], delta=1e-10)
+        self.assertAlmostEqual(measured["mixture_below_registered_area_decades2"],
+                               math.log(9.0 / 4.0) * math.log(2.0) / 2.0 / math.log(10.0) ** 2, delta=1e-12)
 
     def test_the_mixture_hull_of_all_points(self):
         # Item 11: indices of the lower convex hull from the fastest point to the most accurate one.
@@ -405,19 +427,18 @@ class TestFront(unittest.TestCase):
         (chord,) = front["chords_between_blocks"]
         self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
                                chord["block_envelope_above_mixture_at_measured_means"]["area_decades2"], delta=1e-12)
+        self.assertLess(chord["mixture_hull_below_registered_at_measured_means_area_decades2"], 1e-15)
         plain = oracle._front(_cross_block(), 8)
         self.assertIsNone(plain["mixture_hull_at_measured_means"])
-        self.assertIsNone(plain["chords_between_blocks"][0]
-                          ["block_envelope_above_mixture_hull_at_measured_means_area_decades2"])
+        for key in ("block_envelope_above_mixture_hull_at_measured_means_area_decades2",
+                    "mixture_hull_below_registered_at_measured_means_area_decades2"):
+            self.assertIsNone(plain["chords_between_blocks"][0][key])
 
-    @staticmethod
-    def _above_hull(vertices, start=None):
-        """Item 11 on _cross_block by a quadrature of its own: the envelope above the hull through ``vertices``."""
-        x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
-        envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
-        reach = np.interp(x, [v[0] for v in vertices], [v[1] for v in vertices])
-        gap = np.where(x >= vertices[0][0], np.maximum(np.log(envelope / reach), 0.0), 0.0)
-        return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+    @classmethod
+    def _above_hull(cls, vertices, below=False):
+        """Item 11: the hull through ``vertices``, flat behind the last one, nothing before the first."""
+        return cls._band_on_cross_block(lambda x: np.interp(x, [v[0] for v in vertices], [v[1] for v in vertices]),
+                                        vertices[0][0], below)
 
     def test_the_hull_reaches_below_the_neighbours_line(self):
         # The k = 2 point of 17 s (error 0.02) costs 8 s on average: by medians it is the front point after the
@@ -437,7 +458,15 @@ class TestFront(unittest.TestCase):
                          vertices)
         self.assertEqual([v["on_median_front"] for v in front["mixture_hull_at_measured_means"]], [True] * 7)
         self.assertAlmostEqual(hull_area, self._above_hull(vertices), delta=2e-6)
-        self.assertGreater(hull_area, 1.5 * neighbours)
+        # The hull falls below the registered chord just behind 4 s: all of the band but a sliver near 4 s lies
+        # above it (99.98 %), against 70 % for the neighbours' line; the depth below the chord is apart. The
+        # first v5 draft counted that depth into the band and gave 2.2 times the band here.
+        band = chord["block_envelope_band_area_decades2"]
+        self.assertTrue(0.999 * band < hull_area <= band + 1e-12, (hull_area, band))
+        self.assertTrue(0.69 * band < neighbours < 0.71 * band, (neighbours, band))
+        self.assertAlmostEqual(chord["mixture_hull_below_registered_at_measured_means_area_decades2"],
+                               self._above_hull(vertices, below=True), delta=2e-6)
+        self.assertGreater(chord["mixture_hull_below_registered_at_measured_means_area_decades2"], 1e-3)
         # A hull that starts behind the chord's start: only the accurate k = 2 points are cheap on average
         # (9, 17, 33 s cost 7, 17, 33 s), everything else 100 s. Left of 7 s no mixture has that mean time:
         # nothing is counted there, although the hull's first error (0.05) lies far below the envelope.
@@ -455,6 +484,11 @@ class TestFront(unittest.TestCase):
                                self._above_hull([(7.0, 0.05)]), delta=2e-6)
         self.assertAlmostEqual(chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
                                self._above_hull([(7.0, 0.05), (17.0, 0.02), (33.0, 0.015)]), delta=2e-6)
+        self.assertAlmostEqual(chord["block_envelope_above_mixture_at_measured_means"]
+                               ["mixture_below_registered_area_decades2"],
+                               self._above_hull([(7.0, 0.05)], below=True), delta=2e-6)
+        self.assertAlmostEqual(chord["mixture_hull_below_registered_at_measured_means_area_decades2"],
+                               self._above_hull([(7.0, 0.05), (17.0, 0.02), (33.0, 0.015)], below=True), delta=2e-6)
         # Never below the neighbours' part: the hull lies under every mixture of two points (seeded draws). Exact
         # also for the quadrature where the pair's line exists (mean1 > mean0): its integrand is 0 before mean0.
         # Where it does not, both are O(h^2) quadratures of a jump at different places; the tests above pin those.
@@ -466,11 +500,18 @@ class TestFront(unittest.TestCase):
                 rows = [{**p, "mean_wall_time_s": p["median_wall_time_s"] * r} for p, r in zip(fixture(), ratios)]
                 for chord in oracle._front(rows, 8)["chords_between_blocks"]:
                     pair = chord["block_envelope_above_mixture_at_measured_means"]
+                    hull_band = chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"]
+                    if fixture is _cross_block:
+                        # no part of the band is larger than the band (same abscissae). Only where the envelope
+                        # never lies below the registered chord: on _f3 and _alternating it does on some chords,
+                        # their band's signed area is negative there (none of the 44 measured chords, 2026-12-10)
+                        self.assertLessEqual(hull_band, chord["block_envelope_band_area_decades2"] + 1e-12)
                     if not pair["line_degenerate"]:
                         compared += 1
+                        self.assertGreaterEqual(hull_band, pair["area_decades2"] - 1e-12)
                         self.assertGreaterEqual(
-                            chord["block_envelope_above_mixture_hull_at_measured_means_area_decades2"],
-                            pair["area_decades2"] - 1e-12)
+                            chord["mixture_hull_below_registered_at_measured_means_area_decades2"],
+                            pair["mixture_below_registered_area_decades2"] - 1e-12)
         self.assertGreater(compared, 60)
 
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
