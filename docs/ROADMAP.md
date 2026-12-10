@@ -33,7 +33,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   immer mit exit 0) oder der Bericht fehlt; ein Skip in einem einzelnen Subtest zaehlt nicht. Ohne Backend
   gemessen: `TestRealBackend` rot mit dem Grund aus dem Skip, exit 3 vor dem ersten Mutanten statt eines
   falschen SURVIVED; mit Backend gruen. +3 Tests in `test_hex_timestep_contract.py`, +5 Mutanten (je einer pro
-  Waechter, je einzeln KILLED durch ihre benannten Tests), Katalog 425. Volle Probe und lokales Gate:
+  Waechter, je einzeln KILLED durch ihre benannten Tests), Katalog 425. Volle Probe an eca078d mit Backend:
+  425/425 KILLED, Baseline gruen, exit 0, 74 min (`results/2026-12-10_full-probe-e1d-pilot-v5.log`; der erste
+  Lauf ohne Backend: `results/2026-12-10_full-probe-e1d-pilot-v5_without-backend.log`). Lokales Gate:
   `results/2026-12-10_e1d-pilot-v5_local-gate.log`, PR #125.
 
 - [x] **ADR-003 E1d, Folgepunkt des Entscheids A erledigt (2026-12-10): Messlauf mit mittleren Zeiten, Orakel v5
@@ -53,7 +55,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   1e3fa243 Teil 3): ob ein Bericht ohne Mittel gelesen werden darf, entscheidet eine geschlossene Menge der vier
   Messungen vom 2026-12-04 (sha256 der LF-Bytes) und eine Glied fuer Glied verifizierte `reread_of`-Kette, nicht
   mehr das Schema-Etikett. Eigene Fehler vor dem Merge korrigiert (zwei CI-Runden; Bandanteil ungekappt: das
-  6.4-fache des Bands bei Seed 3, Torus 16). Tests 1578, Mutanten 420 (volle Probe im Gate-Log), lokales Gate
+  6.4-fache des Bands bei Seed 3, Torus 16). Tests 1578, Mutanten 420 (mit der Probe-Baseline danach 1581 und 425/425 in der vollen Probe), lokales Gate
   und CI im Gate-Log. Evidenz: `results/2026-12-10_e1d-pilot-v5_local-gate.log`, ADR-003 E1d (Nachtrag
   2026-12-10), `spec/PHASE1_PROTOCOL_v1.md` 5b (Amendment 2026-12-10), PR #125.
 
