@@ -1,6 +1,6 @@
 # ADR-003 — Phase-1-Baseline: Raumverfeinerung (D-T1-2) und linearer Vergleichsmassstab (D-T1-1) (E1 entschieden, Rest offen)
 
-**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d; Folgepunkt mittlere Zeiten 2026-12-10 erledigt, B3 neu bewerten offen beim Owner); E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
+**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d; Folgepunkt mittlere Zeiten 2026-12-10 erledigt; B3 neu bewertet, E1d bleibt A: Owner-Entscheid E1210-01 vom 2026-12-10); E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
 (ENTSCHEIDE_LOG E1108-01, Wortlaut: "#98 ADR-003 E1 Option A (faire lineare Prolongation k in (1,2))
 -> PENDING-ACTION Welle 2 (Statuszeile spec, Survey-Rerun D5 vor erstem Fit)"). Umsetzung
 2026-11-30 (437f627): `_REGISTERED_REFINEMENTS = (1, 2)`, `decide_preregistered` verlangt 14 Punkte
@@ -152,7 +152,8 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
 
 **E1d (Owner-Notiz 2026-12-02, PROPOSED, keine Regel geaendert): ein `k = 2`-Punkt kann die Baseline schwaechen.**
 - **Entschieden 2026-12-05: A** (Wortlaut und Folgen im Punkt "Entscheid 2026-12-05" weiter unten; sein Folgepunkt,
-  die mittleren Zeiten, ist im "Nachtrag 2026-12-10" danach erledigt, B3 neu bewerten liegt beim Owner).
+  die mittleren Zeiten, ist im "Nachtrag 2026-12-10" danach erledigt; B3 ist neu bewertet und E1d bleibt A,
+  Punkt "Entscheid 2026-12-10 (E1210-01)" danach).
   Die Punkte bis zum Entscheid stehen auf dem Stand vor dem Entscheid.
 - **Mechanismus.** Zwischen zwei gemessenen Punkten gilt die gerade log-log-Linie (Sehne). Ein `k = 2`-Punkt,
   der nicht dominiert ist, aber ueber der Sehne der `k = 1`-Punkte liegt, kommt auf die Front und hebt sie an.
@@ -594,6 +595,26 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
   Zeit mit dem arithmetischen Mittel zusammenfassen, nichtdeterministische Messungen mit ihrer Unsicherheit
   berichten). Die Uebertragung auf Zeit-Fehler-Kurven ist eine eigene und im Test gegen geschlossene Formen
   gerechnet.
+
+- **Entscheid 2026-12-10 (E1210-01): E1d bleibt bei A, B3 wird nicht erneut zur Wahl gestellt (nur festgehalten;
+  keine Regel, keine Schwelle, kein registrierter Wert und keine Zeile der Vorregistrierung geaendert).** Als
+  Kommentar des Owner-Kontos in PR #125 (2026-12-10T15:17:08Z,
+  https://github.com/marcohost33-maker/hexa-ntk/pull/125#issuecomment-7590759485), ueberschrieben
+  "Owner-Entscheid E1210-01", gezeichnet "Coworker Research / Coworkerz (Vero)"; #125 danach vom Owner-Konto
+  gemergt (2dc22c6, 2026-12-10T15:58:59Z). Wortlaut, Auszug; ausgelassen ist der Absatz zu den naechsten Schritten
+  (Merge von #125, danach #123 rebasen und die SOURCES-Zeilen pruefen):
+
+  > **Owner-Entscheid E1210-01 (2026-12-10): E1d bleibt bei Regel A.**
+  >
+  > Grundlage ist ADR-003 E1d, Nachtrag 2026-12-10. Bei gemessenen Mitteln liegen 49–62 % (Dreieck) und 60–75 % (Torus) des B3-Bands über der Nachbarmischung. Die Laufstreuung beträgt bis 11,3 Prozentpunkte. Die Daten tragen also nur „rund die Hälfte bis drei Viertel“. B3 wird nicht erneut zur Wahl gestellt, ein Abweichungsvermerk in der Vorregistrierung entfällt.
+
+  Was daraus fuer dieses ADR folgt: (1) `decide_preregistered` bleibt die einzige registrierte Regel; B1, B2, B3
+  und C sind nicht gewaehlt. Die Diagnose `refinement_sensitivity` (`spec/PHASE1_PROTOCOL_v1.md` §5b) berichtet
+  weiter beide Urteile je Block und wird keine Regel. (2) Die Vorregistrierung bleibt DRAFT und unveraendert; ein
+  Abweichungsvermerk entfaellt. (3) Punkt (xi) des Nachtrags 2026-12-10 (Einzelzeiten je getimtem Aufruf, mehr als
+  ein Lauf je Kurve) ist kein Folgepunkt mehr; er wird erst wieder gebraucht, wenn E1d neu geoeffnet wird. Die
+  Orakel-Lesungen (Items 7, 10, 11) bleiben Diagnosen. (4) Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und die
+  Freigabe der Vorregistrierung.
 
 **E2 (D-T1-1), empfohlen: A.**
 - **A** Der gelernte lineare Massstab (POD-Ridge, `LinearBaselineConfig()` Defaults, nur auf dem
