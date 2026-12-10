@@ -427,6 +427,90 @@ class TestDocsContract(unittest.TestCase):
         ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertRegex(ci, r"run: ruff check src scripts\b")
 
+    # Issue #123 (rest of #119): every workflow step that installs numpy pins the same version
+    # inline; an unpinned numpy changed the CI without a commit (ROADMAP). #120 pinned only
+    # "stacked tests"; the gate job (ci.yml) and gino-smoke still installed the latest numpy.
+    # Codex P2 on 01f658d (2026-12-10): the guard read physical lines and only command-line tokens.
+    # "pip install \" + "numpy" on the next line, and a numpy line inside a "-r" requirements file
+    # (installed after the inline pin, so it would win), both passed. Now: shell continuations are
+    # joined into logical commands, and every "-r"/"--requirement" file is read recursively.
+    @staticmethod
+    def _numpy_specs(workflow_dir: Path, root: Path) -> dict[str, str]:
+        found: dict[str, str] = {}
+
+        def record(where: str, token: str) -> None:
+            name = token.strip("\"'")
+            if re.match(r"numpy(?![\w-])", name, re.IGNORECASE):
+                found[where] = name
+
+        def read_requirements(path: Path, seen: set[Path], where: str) -> None:
+            path = path.resolve()
+            if path in seen:
+                return
+            seen.add(path)
+            if not path.is_file():  # fail closed: a referenced file we cannot read is a finding
+                found[f"{where} -> {path.name}"] = "MISSING"
+                return
+            for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                line = raw.split("#", 1)[0].strip()
+                parts = line.split()
+                if parts[:1] in (["-r"], ["--requirement"]) and len(parts) > 1:
+                    read_requirements(path.parent / parts[1], seen, f"{path.name}:{number}")
+                elif parts:
+                    record(f"{path.name}:{number}", parts[0])
+
+        for workflow in sorted(workflow_dir.glob("*.y*ml")):
+            logical: list[tuple[int, str]] = []
+            pending, start = "", 0
+            for number, raw in enumerate(workflow.read_text(encoding="utf-8").splitlines(), 1):
+                line = raw.split("#", 1)[0].rstrip()
+                if not pending:
+                    start = number
+                if line.endswith("\\"):
+                    pending += line[:-1] + " "
+                    continue
+                logical.append((start, pending + line))
+                pending = ""
+            if pending:
+                logical.append((start, pending))
+            for number, command in logical:
+                if not re.search(r"\bpip install\b", command):
+                    continue
+                tokens = command.split()
+                for i, token in enumerate(tokens):
+                    if token in ("-r", "--requirement") and i + 1 < len(tokens):
+                        read_requirements(root / tokens[i + 1].strip("\"'"), set(), f"{workflow.name}:{number}")
+                    else:
+                        record(f"{workflow.name}:{number}", token)
+        return found
+
+    def test_every_workflow_numpy_install_is_pinned_alike(self):
+        found = self._numpy_specs(_ROOT / ".github" / "workflows", _ROOT)
+        # positive control: the six numpy installs of 2026-12-09 (ci 2, gino-smoke 2, two evidence lanes)
+        self.assertGreaterEqual(len(found), 6, found)
+        self.assertEqual(set(found.values()), {"numpy==2.5.3"}, found)
+
+    def test_numpy_pin_guard_sees_continuations_and_requirement_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf = root / "wf"
+            wf.mkdir()
+            (root / "req-a.txt").write_text("-r req-b.txt\n", encoding="utf-8")
+            (root / "req-b.txt").write_text("# numpy only in a comment\nnumpy==2.5.2\n", encoding="utf-8")
+            (wf / "x.yml").write_text(
+                "run: |\n  pip install \\\n    numpy\n  pip install -r req-a.txt\n  pip install \"numpy==2.5.3\"\n",
+                encoding="utf-8")
+            found = self._numpy_specs(wf, root)
+            # both Codex reproductions must be seen: the continued bare "numpy" and the nested file pin
+            self.assertIn("numpy", found.values(), found)
+            self.assertIn("numpy==2.5.2", found.values(), found)
+            self.assertIn("numpy==2.5.3", found.values(), found)
+            # a comment-only mention is not an install
+            self.assertEqual(sum(v == "numpy==2.5.2" for v in found.values()), 1, found)
+            (wf / "y.yml").write_text("run: pip install -r missing.txt\n", encoding="utf-8")
+            self.assertIn("MISSING", self._numpy_specs(wf, root).values())
+
     # Gesamtbericht 2026-10-27 (HXB-03): without torch, 16 test modules do not import and
     # the README count check failed as "971 != 336" -- a count mismatch that reads like a
     # stale README. Unimportable modules must be named as what they are.

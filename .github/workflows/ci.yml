@@ -36,7 +36,7 @@ jobs:
         # The phase1-adapter-checks workflow alone is not the protected ci/gate.
         run: |
           if [ -f src/toolkit/gino_adapter_hex_v3.py ]; then
-            pip install numpy
+            pip install "numpy==2.5.3"   # gepinnt wie "tests (cpu)" (#123)
             pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
             pip install -r requirements-operator.txt
             python -c "import importlib.metadata; assert importlib.metadata.version('neuraloperator') == '2.0.0'"

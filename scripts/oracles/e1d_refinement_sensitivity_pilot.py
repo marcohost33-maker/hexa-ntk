@@ -833,7 +833,8 @@ def main(args: argparse.Namespace) -> int:
     report = build_report(args)
     text = json.dumps(report, allow_nan=False, sort_keys=True, indent=2) + "\n"
     if args.output:
-        args.output.write_text(text, encoding="utf-8")
+        # LF on every platform (Issue #123): a re-read hashes these bytes, and the D5 candidate is Windows
+        args.output.write_text(text, encoding="utf-8", newline="\n")
     else:
         sys.stdout.write(text)
     for case in report["cases"]:
