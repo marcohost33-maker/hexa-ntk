@@ -49,7 +49,8 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    above the mixture line: outcomes a block envelope would turn into a claim although a mixture
    of the two neighbouring front points has the smaller mean error at the same mean time, and
    that part again if every mean time were 5, 10 or 25 % above the stored median (the line then
-   moves right; the stored times are medians, mean times were not stored up to v3, see item 9).
+   moves right; the stored times are medians, mean times were not stored up to v3, see item 9; with
+   measured means see item 10).
    Only neighbouring front points are mixed: where the front is not convex in linear coordinates
    a mixture of two points further apart reaches below the neighbours' line (and can reach below
    the registered front); that is not computed here.
@@ -66,17 +67,31 @@ timing protocol), on pilot ids outside every registered id range, and reports:
    the median) is stored in each point, and per case ``mean_wall_times`` gives the range of mean
    over median over the points, the factor item 7 had to assume. A measurement fails its checks if
    a point lacks a finite positive mean (``mean_wall_time_stored``); a re-read applies the same
-   check unless the measurement behind the stored report collected no means (``_means_required``:
-   schema v1 to v3, or the re-read output of such a report, which says so in
-   ``mean_wall_times_required``), decided by the report and not by the points, so a v4 measurement
-   whose means are all gone fails. Every report states ``mean_wall_times_required``. Nothing of
-   items 1 to 8 reads the means yet: the re-assessment of B3 with measured means is the owner's
-   next step, not this script's.
+   check unless the measurement behind the stored report collected no means (``_means_required``),
+   decided by the report and not by its points, so a v4 measurement whose means are all gone fails.
+   (v5) Which reports may lack means is no longer taken from the report: the measurements that
+   stored medians only are a closed set, the four committed runs of 2026-12-04
+   (``_MEDIANS_ONLY_MEASUREMENTS``, sha256 of the LF-normalised bytes), and a report is exempt only
+   if it is one of them or its ``reread_of`` chain, verified link by link against the files in this
+   repository, ends in one of them. Its own schema label and its ``mean_wall_times_required`` do
+   not count (cross-family review 1e3fa243, part 3: in v4 a re-read output that said
+   ``mean_wall_times_required: false`` of itself switched the check off, and so did a v4
+   measurement relabelled v3). Every report still states ``mean_wall_times_required``, as output;
+10. (v5, the re-assessment of B3 that decision A of 2026-12-05 asked for) item 7's part of the
+   block-envelope band above the mixture line, with the line drawn through the two neighbouring
+   front points at their **measured** mean times instead of an assumed common factor: the straight
+   line from ``(mean0, e0)`` to ``(mean1, e1)``, counted only where a mixture of the two has that
+   mean time (``mean0 <= t <= mean1``). With every mean ``f`` times its median it is item 7's value
+   at ``f``. Per chord between two blocks ``block_envelope_above_mixture_at_measured_means``: the
+   two ratios mean / median, the area, and whether the line is degenerate (``mean1 <= mean0``: the
+   slower front point costs less on average; nothing is counted and the chord is flagged). None
+   where the report stores no means. Context only, as item 7: the registered time statistic is a
+   median, and the comparison holds only if mean time is accepted as cost.
 
 ``--dataset-seed`` measures another pilot dataset (the cross-check against pilot r2 then does not
 apply and says so). ``--reread REPORT`` measures nothing: it takes the measured points of an earlier
-report of this script, recomputes every reading (items 1 to 8) and checks that the stored front and
-map are reproduced; this is how a committed measurement gets items 5 to 8 without being re-timed.
+report of this script, recomputes every reading (items 1 to 8 and 10) and checks that the stored front
+and map are reproduced; this is how a committed measurement gets items 5 to 10 without being re-timed.
 
 No rule, threshold or registered number is read differently from the protocol: the script decides
 nothing and fits no model. Times are this machine's, not the D5 machine's; the decision of a cell
@@ -141,11 +156,23 @@ from heat_operator_task_hex_v3 import HeatOperatorTaskConfig, generate_dataset  
 from hex_fv_solver_hex_v3 import torus_hex_lattice, triangle_hex_lattice  # noqa: E402
 from hex_heat_tri_reference_oracle import _report_source_binding, _source_revision  # noqa: E402
 
-SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v4"
+SCHEMA = "hexantk_e1d_refinement_sensitivity_pilot_v5"
 _REREADABLE = ("hexantk_e1d_refinement_sensitivity_pilot_v1", "hexantk_e1d_refinement_sensitivity_pilot_v2",
-               "hexantk_e1d_refinement_sensitivity_pilot_v3", SCHEMA)
-# Schemas that stored median times only; every later schema must carry a mean per point (item 9).
+               "hexantk_e1d_refinement_sensitivity_pilot_v3", "hexantk_e1d_refinement_sensitivity_pilot_v4", SCHEMA)
+# Schemas whose measurements stored median times only. Since v5 no longer what decides (item 9): only the
+# completeness test of the closed set below reads it.
 _MEDIANS_ONLY = _REREADABLE[:3]
+# Item 9 (v5): the measurements that stored medians only, a closed set -- sha256 of the LF-normalised bytes
+# of the four committed runs of 2026-12-04 -> where they are. A report may lack means only if it is one of
+# them or its reread_of chain, verified link by link in this repository, ends in one of them.
+_MEDIANS_ONLY_MEASUREMENTS = {
+    "29a1247174e6eec7d5d4be421388c640d0f62c7a15ef0b7701420e09b6fdd36b":
+        "results/2026-12-04_e1d-refinement-sensitivity-pilot.json",
+    "48bd2be60ad05764526b9ee1f3f7082c790294db202f8b30c054dc86415fde34": "results/2026-12-04_e1d-pilot_seed1-rep2.json",
+    "1c4be113c9353b821c9ddf836a6c68f33bbed4f7f76bede2bcd6c1a71cd15dbe": "results/2026-12-04_e1d-pilot_seed2.json",
+    "c8bf720bda3b9460b692f6cd8f02581c499bcc5a0e0924dfc65b6bfd7a2ece14": "results/2026-12-04_e1d-pilot_seed3.json",
+}
+_CHAIN_LIMIT = 8             # reread_of links followed at most; a longer chain counts as unverified
 R2_DATASET_SEED = 1
 FACTORIES = {"triangle_dirichlet": triangle_hex_lattice, "torus_periodic": torus_hex_lattice}
 # Registered id ranges of the preregistration (section 2 [D3]); the pilot must avoid all of them.
@@ -204,6 +231,7 @@ def _front(points: list, n: int) -> dict:
     errors = [p["mean_rel_l2"] for p in points]
     index = [int(i) for i in pp.pareto_frontier(times, errors)]
     owner = [points[i]["n_solve"] // n for i in index]
+    means = [p["mean_wall_time_s"] for p in points] if _mean_wall_times(points)["stored"] else None
     blocks = {k: ([p["median_wall_time_s"] for p in points if p["n_solve"] == k * n],
                   [p["mean_rel_l2"] for p in points if p["n_solve"] == k * n]) for k in pp._REGISTERED_REFINEMENTS}
     log_range = math.log(times[index[-1]] / times[index[0]]) if len(index) > 1 else 0.0
@@ -237,6 +265,20 @@ def _front(points: list, n: int) -> dict:
             line = numpy.log(e0 + (e1 - e0) * (numpy.maximum(at, t0) - t0) / (t1 - t0))
             part = numpy.where(at >= t0, numpy.maximum(numpy.asarray(log_ratio) + registered_log - line, 0.0), 0.0)
             shifted[str(f)] = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
+        measured = None
+        if means is not None:
+            # item 10: the line through the two front points at their measured mean times; a mixture of the
+            # two has mean time t only for mean0 <= t <= mean1, elsewhere nothing is counted
+            m0, m1 = means[index[a]], means[index[a + 1]]
+            area = None
+            if m1 > m0:
+                inside = (mix_x >= m0) & (mix_x <= m1)
+                line = numpy.log(e0 + (e1 - e0) * (numpy.clip(mix_x, m0, m1) - m0) / (m1 - m0))
+                envelope_log = numpy.asarray(log_ratio) + registered_log
+                part = numpy.where(inside, numpy.maximum(envelope_log - line, 0.0), 0.0)
+                area = math.log(t1 / t0) / CHORD_ABSCISSAE * float(part.sum()) / _LN10 ** 2
+            measured = {"mean_over_median": [m0 / t0, m1 / t1], "line_degenerate": not m1 > m0,
+                        "area_decades2": area}
         chords.append({"from": {"k": owner[a], "time_s": t0, "rel_l2": e0},
                        "to": {"k": owner[a + 1], "time_s": t1, "rel_l2": e1},
                        "share_of_front_log_time_range": math.log(t1 / t0) / log_range if log_range else None,
@@ -254,7 +296,8 @@ def _front(points: list, n: int) -> dict:
                            math.log(t1 / t0) / CHORD_ABSCISSAE * float(mix_log.sum()) / _LN10 ** 2),
                        "block_envelope_above_mixture_area_decades2": (
                            math.log(t1 / t0) / CHORD_ABSCISSAE * float(above.sum()) / _LN10 ** 2),
-                       "block_envelope_above_mixture_if_mean_over_median": shifted})
+                       "block_envelope_above_mixture_if_mean_over_median": shifted,
+                       "block_envelope_above_mixture_at_measured_means": measured})
     lifts = {f"k={k}": pp.chord_lift(bt, be, times, errors, reference=f"k={k}").to_dict()
              for k, (bt, be) in blocks.items()}
     # Measured points against the registered front: on every chord the turned outcomes are the log-log
@@ -529,30 +572,78 @@ def _reproduces(read: dict, stored: dict) -> bool:
             and read["decision_map"]["per_reading"] == old_map["per_reading"])
 
 
-def _means_required(stored: dict) -> bool:
-    """Whether the measurement behind a stored report collected mean times (item 9).
+def _lf_sha256(raw: bytes) -> str:
+    """sha256 of the LF-normalised bytes: the same digest for a checkout with LF and with CRLF line ends."""
+    return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
 
-    v1 to v3 stored medians only: no. A report straight from a measurement (``reread_of`` is None) of a
-    later schema: always yes, whatever else it says (fail closed). The output of a re-read carries the
-    requirement of the measurement it re-read (``mean_wall_times_required``, Codex P2 on #122: a re-read of
-    a v3 report is labelled v4 but holds no means); only ``False`` lifts it. Without that field (re-read
-    output of 3f078c1) the schema of the re-read report in ``reread_of`` decides.
+
+def _digests(raw: bytes) -> frozenset:
+    """Every digest a reread_of link may give for these bytes: as read, LF-normalised, CRLF (Windows checkout)."""
+    lf = raw.replace(b"\r\n", b"\n")
+    return frozenset(hashlib.sha256(b).hexdigest() for b in (raw, lf, lf.replace(b"\n", b"\r\n")))
+
+
+def _same_measurement(stored: dict, origin: dict) -> bool:
+    """A re-read copies the measured points: every case of the re-read report is the origin's, point for point."""
+    keys = ("domain", "n", "sample_ids", "dataset_sha256", "points")
+    cases, before = stored.get("cases"), origin.get("cases")
+    return (isinstance(cases, list) and isinstance(before, list) and len(cases) == len(before)
+            and stored.get("dataset_seed") == origin.get("dataset_seed")
+            and all(isinstance(c, dict) and isinstance(b, dict) and all(c.get(k) == b.get(k) for k in keys)
+                    for c, b in zip(cases, before)))
+
+
+def _resolve_origin(stored: dict) -> tuple[dict, str] | None:
+    """The report a re-read report names in ``reread_of``, verified, with its LF digest; None if any check fails.
+
+    The link must name a file inside this repository whose bytes have the linked sha256, holding a report of
+    this script with the same measured points (``_same_measurement``). Nothing the report says of itself counts.
     """
-    if stored["schema"] in _MEDIANS_ONLY:
-        return False
     origin = stored.get("reread_of")
-    if origin is None:
-        return True
-    if "mean_wall_times_required" in stored:
-        return stored["mean_wall_times_required"] is not False
-    return not (isinstance(origin, dict) and origin.get("schema") in _MEDIANS_ONLY)
+    if not isinstance(origin, dict) or not isinstance(origin.get("path"), str) or not isinstance(
+            origin.get("sha256"), str):
+        return None
+    root = _REPO.resolve()
+    try:
+        path = (root / origin["path"]).resolve()
+        path.relative_to(root)                  # no absolute path, no "..", no symlink out of the repository
+        raw = path.read_bytes()
+        if origin["sha256"] not in _digests(raw):
+            return None
+        before = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):               # ValueError covers UnicodeDecodeError and JSONDecodeError
+        return None
+    if not isinstance(before, dict) or before.get("schema") not in _REREADABLE or not _same_measurement(stored, before):
+        return None
+    return before, _lf_sha256(raw)
+
+
+def _means_required(stored: dict, digest: str) -> bool:
+    """Whether the measurement behind a stored report collected mean times (item 9); ``digest``: ``_lf_sha256``.
+
+    No only for a measurement of the closed set ``_MEDIANS_ONLY_MEASUREMENTS`` and for a re-read whose
+    ``reread_of`` chain, verified link by link (``_resolve_origin``), ends in one of them. Everything else
+    -- a measurement of any schema, a re-read of a file that is not here or not the same, a chain longer
+    than ``_CHAIN_LIMIT`` -- requires the means (fail closed). The report's schema label and its own
+    ``mean_wall_times_required`` are not read (cross-family review 1e3fa243, part 3).
+    """
+    for _ in range(_CHAIN_LIMIT + 1):
+        if digest in _MEDIANS_ONLY_MEASUREMENTS:
+            return False
+        if stored.get("reread_of") is None:
+            return True
+        resolved = _resolve_origin(stored)
+        if resolved is None:
+            return True
+        stored, digest = resolved
+    return True
 
 
 def _reread_case(stored: dict, dataset_seed: int, *, means_required: bool) -> dict:
     """One case of an earlier report read again from its measured points; the stored readings must come back.
 
-    ``means_required`` comes from the stored report (``_means_required``), not from its points: a v4
-    measurement whose points all lost their mean must fail, not pass as if it were a report of v1 to v3.
+    ``means_required`` comes from ``_means_required``, not from the points: a measurement of v4 or later
+    whose points all lost their mean must fail, not pass as if it were one of the runs of 2026-12-04.
     """
     read = _read_case(stored["domain"], stored["n"], stored["points"], dataset_seed=dataset_seed,
                       sample_ids=stored["sample_ids"], dataset_sha256=stored["dataset_sha256"])
@@ -564,7 +655,8 @@ def _reread_case(stored: dict, dataset_seed: int, *, means_required: bool) -> di
     return {**kept, **read}
 
 
-def _load_reread(path: Path) -> tuple[dict, dict]:
+def _load_reread(path: Path) -> tuple[dict, dict, str]:
+    """The stored report, its ``reread_of`` entry for the new report, and its LF digest (``_means_required``)."""
     raw = path.read_bytes()
     stored = json.loads(raw.decode("utf-8"))
     if stored.get("schema") not in _REREADABLE:
@@ -578,15 +670,15 @@ def _load_reread(path: Path) -> tuple[dict, dict]:
     except ValueError:
         shown = path.name
     return stored, {"path": shown, "sha256": hashlib.sha256(raw).hexdigest(), "schema": stored["schema"],
-                    "source": stored["source"], "environment": stored["environment"]}
+                    "source": stored["source"], "environment": stored["environment"]}, _lf_sha256(raw)
 
 
 def build_report(args: argparse.Namespace) -> dict:
     reread_of = None
     if args.reread is not None:
-        stored, reread_of = _load_reread(args.reread)
+        stored, reread_of, digest = _load_reread(args.reread)
         dataset_seed = stored["dataset_seed"]
-        means_required = _means_required(stored)
+        means_required = _means_required(stored, digest)
         cases = [_reread_case(case, dataset_seed, means_required=means_required) for case in stored["cases"]]
         environment = {"python": platform.python_version(), "numpy": numpy.__version__, "torch": torch.__version__,
                        "platform": platform.platform(), "machine": platform.machine(),
@@ -623,8 +715,8 @@ def build_report(args: argparse.Namespace) -> dict:
                            "E1d choice (A / B1 / B2 / B3 / C), no rule changed"),
         "source": _source_revision(),
         "reread_of": reread_of,
-        # item 9: whether the measurement behind this report collected mean times; a re-read of a v1-v3
-        # report keeps False, so its output stays re-readable without means that were never measured
+        # item 9: whether the measurement behind this report collected mean times; output only, since v5
+        # no re-read reads it back (the closed set and the verified reread_of chain decide)
         "mean_wall_times_required": means_required,
         "environment": environment,
         "registered": {"refinements": list(pp._REGISTERED_REFINEMENTS), "prolongation": pp._REGISTERED_PROLONGATION,
@@ -663,6 +755,11 @@ def main(args: argparse.Namespace) -> int:
                    for part in (c["block_envelope_above_mixture_area_decades2"],
                                 *c["block_envelope_above_mixture_if_mean_over_median"].values())]
                   for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
+        # item 10: the same share at the measured mean times (None: no means stored, or a degenerate line)
+        at_means = [None if (c.get("block_envelope_above_mixture_at_measured_means") or {}).get("area_decades2") is None
+                    else round(c["block_envelope_above_mixture_at_measured_means"]["area_decades2"]
+                               / c["block_envelope_band_area_decades2"], 3)
+                    for c in front["chords_between_blocks"] if c["block_envelope_band_area_decades2"]]
         print(f"[E1D-PILOT] {case['domain']} N={case['n']}: front {case['front']['front_blocks']}; chords between "
               f"blocks {chords}; "
               f"lifted {lifts}; timing noise: no lift up to x{noise['largest_factor_without_lift']}, first at "
@@ -670,7 +767,9 @@ def main(args: argparse.Namespace) -> int:
               f"x{margin['k2_cheaper_first_factor_with_lift']} (cost ratio k=2/k=1 "
               f"{margin['cost_ratio_k2_over_k1_at_equal_steps']}); mixture chord leaves {share} of the attained "
               f"band, of the envelope band between blocks {beaten} lies above the mixture line (mean over median 1, "
-              f"{MIXTURE_MEAN_OVER_MEDIAN}); envelope with its own "
+              f"{MIXTURE_MEAN_OVER_MEDIAN}), {at_means} at the measured means "
+              f"{case['mean_wall_times']['mean_over_median_min']}..{case['mean_wall_times']['mean_over_median_max']}; "
+              f"envelope with its own "
               f"domain {m['block_envelope_own_domain']}; "
               f"map {m['counts']}; readings {m['per_reading']}; "
               f"checks {case['checks']}",

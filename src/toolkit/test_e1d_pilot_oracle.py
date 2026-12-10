@@ -306,6 +306,68 @@ class TestFront(unittest.TestCase):
             self.assertTrue(0.0 < shifted[str(f)] < previous, f)
             previous = shifted[str(f)]
 
+    @staticmethod
+    def _with_means(rows, ratio):
+        """The rows with a mean time per point: ``ratio(point)`` times its median."""
+        return [{**p, "mean_wall_time_s": p["median_wall_time_s"] * ratio(p)} for p in rows]
+
+    @staticmethod
+    def _above_line_at_means(m0, m1):
+        """Item 10 on _cross_block by a quadrature of its own: the envelope above the line (m0, 0.1) -- (m1, 0.05)."""
+        x = np.exp(np.linspace(math.log(4.0), math.log(9.0), 400001))
+        envelope = np.minimum(0.1, 0.7 * (x / 5.0) ** (math.log(0.05 / 0.7) / math.log(9.0 / 5.0)))
+        line = 0.1 - 0.05 * (np.clip(x, m0, m1) - m0) / (m1 - m0)
+        gap = np.where((x >= m0) & (x <= m1), np.maximum(np.log(envelope / line), 0.0), 0.0)
+        return float(((gap[:-1] + gap[1:]) / 2.0 * np.diff(np.log(x))).sum()) / math.log(10.0) ** 2
+
+    def test_the_line_at_the_measured_mean_times(self):
+        # Item 10 (v5). Every mean f x its median is item 7's assumption at f: the same number, and at f = 1
+        # the part above the line at the medians. Without means there is nothing to read.
+        (plain,) = oracle._front(_cross_block(), 8)["chords_between_blocks"]
+        self.assertIsNone(plain["block_envelope_above_mixture_at_measured_means"])
+        for f in (1.0, *oracle.MIXTURE_MEAN_OVER_MEDIAN):
+            (chord,) = oracle._front(self._with_means(_cross_block(), lambda p, f=f: f), 8)["chords_between_blocks"]
+            measured = chord["block_envelope_above_mixture_at_measured_means"]
+            with self.subTest(f=f):
+                self.assertEqual(measured["line_degenerate"], False)
+                self.assertEqual([round(r, 12) for r in measured["mean_over_median"]], [f, f])
+                expected = (chord["block_envelope_above_mixture_area_decades2"] if f == 1.0
+                            else chord["block_envelope_above_mixture_if_mean_over_median"][str(f)])
+                self.assertAlmostEqual(measured["area_decades2"], expected, delta=1e-12)
+                self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * f, 9.0 * f),
+                                       delta=2e-6)
+        # Other items do not move with the means: they read medians.
+        with_means = oracle._front(self._with_means(_cross_block(), lambda p: 1.3), 8)
+        without = oracle._front(_cross_block(), 8)
+        for key in ("front_blocks", "chord_lifts", "attained_band_area_decades2", "mixture_band_area_decades2"):
+            self.assertEqual(with_means[key], without[key], key)
+
+    def test_two_different_ratios_and_a_mean_below_the_median(self):
+        # The k = 1 front point (4 s) costs 1.05 x its median on average, the k = 2 point (9 s) 1.1 x: the line
+        # runs from (4.2, 0.1) to (9.9, 0.05), and left of 4.2 s no mixture of the two has that mean time.
+        # A mean below the median (0.95 x, a timing distribution skewed to the left) moves the line left:
+        # between 4 and 8.55 s it counts, behind 8.55 s nothing (no mixture reaches that mean time).
+        for r0, r1 in ((1.05, 1.1), (0.95, 0.95), (1.25, 0.98)):
+            rows = self._with_means(_cross_block(), lambda p: r0 if p["n_solve"] == 8 else r1)
+            (chord,) = oracle._front(rows, 8)["chords_between_blocks"]
+            measured = chord["block_envelope_above_mixture_at_measured_means"]
+            with self.subTest(r0=r0, r1=r1):
+                self.assertTrue(math.isfinite(measured["area_decades2"]))
+                self.assertAlmostEqual(measured["area_decades2"], self._above_line_at_means(4.0 * r0, 9.0 * r1),
+                                       delta=2e-6)
+                self.assertGreater(measured["area_decades2"], 0.0)
+        # No line through the points: the slower front point costs as much or less on average than the faster.
+        for mean in (4.0, 3.0):
+            rows = self._with_means(_cross_block(), lambda p: 1.0)
+            for p in rows:
+                if p["median_wall_time_s"] == 9.0:
+                    p["mean_wall_time_s"] = mean
+            (chord,) = oracle._front(rows, 8)["chords_between_blocks"]
+            with self.subTest(mean=mean):
+                self.assertEqual(chord["block_envelope_above_mixture_at_measured_means"],
+                                 {"mean_over_median": [1.0, mean / 9.0], "line_degenerate": True,
+                                  "area_decades2": None})
+
     def test_a_front_of_one_block_has_no_area_between_blocks(self):
         area = oracle._front(_dominated(), 8)["attained_band_area_decades2"]
         self.assertEqual(area["between_blocks"], 0.0)
@@ -619,12 +681,35 @@ class TestReread(unittest.TestCase):
         lifted["front"]["chord_lifts"]["k=1"]["lifted"] = True
         self.assertFalse(oracle._reproduces(lifted, stored))
 
+    def test_the_closed_set_is_the_committed_measurements_without_means(self):
+        # Item 9 (v5): the table names exactly the committed measurements of a medians-only schema, by the
+        # sha256 of their LF bytes; every committed re-read of them is exempt through its verified chain, and
+        # every committed measurement of a later schema needs its means.
+        reports = {}
+        for path in sorted((_REPO / "results").glob("*.json")):
+            raw = path.read_bytes()
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                continue
+            if isinstance(body, dict) and body.get("schema") in oracle._REREADABLE:
+                reports[path.relative_to(_REPO).as_posix()] = (body, oracle._lf_sha256(raw))
+        measured = {digest: name for name, (body, digest) in reports.items()
+                    if body.get("reread_of") is None and body["schema"] in oracle._MEDIANS_ONLY}
+        self.assertEqual(measured, oracle._MEDIANS_ONLY_MEASUREMENTS)
+        self.assertGreaterEqual(len(reports), 9)                 # four runs of 2026-12-04, five re-reads of them
+        for name, (body, digest) in reports.items():
+            with self.subTest(name):
+                legacy = body["schema"] in oracle._MEDIANS_ONLY or body.get("mean_wall_times_required") is False
+                self.assertIs(oracle._means_required(body, digest), not legacy)
+
     def test_only_a_report_of_this_script_on_the_same_grid_is_reread(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
             path.write_bytes(_COMMITTED.read_bytes())
-            _, origin = oracle._load_reread(path)
+            _, origin, digest = oracle._load_reread(path)
             self.assertEqual(origin["sha256"], hashlib.sha256(_COMMITTED.read_bytes()).hexdigest())
+            self.assertEqual(oracle._MEDIANS_ONLY_MEASUREMENTS[digest], _COMMITTED.relative_to(_REPO).as_posix())
             self.assertEqual((origin["schema"], origin["source"]), (self.report["schema"], self.report["source"]))
             for change in ({"schema": "hexantk_t1_baseline_refinement_pilot_v2"}, {"chord_abscissae": 1000},
                            {"map_grid": {**self.report["map_grid"], "latencies_s": [1e-4, 10.0, 26]}}):
@@ -785,9 +870,10 @@ class TestRun(unittest.TestCase):
             self.assertEqual(read["checks"]["mean_wall_time_stored"], False)
             self.assertNotIn("mean_wall_time_stored", oracle._reread_case(gone, 1, means_required=False)["checks"])
 
-    def test_the_schema_decides_whether_a_reread_needs_the_means(self):
-        # Through the command path: a v4 report with every mean stripped fails its re-read; the same points
-        # under a v3 label (medians only) are re-read without the mean check.
+    def test_the_label_no_longer_decides_whether_a_reread_needs_the_means(self):
+        # Cross-family review 1e3fa243, part 3 (v5): through the command path, a measurement with every mean
+        # stripped fails its re-read under its own label and relabelled v3 alike, and claiming that the means
+        # are not required changes nothing. The schemas without means stay listed for the closed-set test.
         self.assertEqual(oracle._MEDIANS_ONLY, ("hexantk_e1d_refinement_sensitivity_pilot_v1",
                                                 "hexantk_e1d_refinement_sensitivity_pilot_v2",
                                                 "hexantk_e1d_refinement_sensitivity_pilot_v3"))
@@ -802,51 +888,67 @@ class TestRun(unittest.TestCase):
                 del p["mean_wall_time_s"]
             results = {}
             with tempfile.TemporaryDirectory() as tmp:
-                for label in (oracle.SCHEMA, "hexantk_e1d_refinement_sensitivity_pilot_v3"):
-                    path = Path(tmp) / "report.json"
-                    path.write_text(json.dumps({**stripped, "schema": label}), encoding="utf-8")
-                    results[label] = oracle.build_report(self.args(reread=path))
-        v4, v3 = results[oracle.SCHEMA], results["hexantk_e1d_refinement_sensitivity_pilot_v3"]
+                for label in (oracle.SCHEMA, "hexantk_e1d_refinement_sensitivity_pilot_v4",
+                              "hexantk_e1d_refinement_sensitivity_pilot_v3"):
+                    for claim in (True, False):
+                        path = Path(tmp) / "report.json"
+                        path.write_text(json.dumps({**stripped, "schema": label, "mean_wall_times_required": claim}),
+                                        encoding="utf-8")
+                        results[label, claim] = oracle.build_report(self.args(reread=path))
         self.assertTrue(report["passed"])
-        self.assertEqual(v4["cases"][0]["checks"]["mean_wall_time_stored"], False)
-        self.assertFalse(v4["passed"])
-        self.assertNotIn("mean_wall_time_stored", v3["cases"][0]["checks"])
-        self.assertTrue(v3["passed"])
+        for key, out in results.items():
+            with self.subTest(key):
+                self.assertIs(out["mean_wall_times_required"], True)
+                self.assertEqual(out["cases"][0]["checks"]["mean_wall_time_stored"], False)
+                self.assertFalse(out["passed"])
 
     def test_the_mean_requirement_follows_the_measurement(self):
-        v3, v4 = "hexantk_e1d_refinement_sensitivity_pilot_v3", oracle.SCHEMA
+        # _means_required(stored, digest): only the digest of a closed-set measurement, or a chain verified
+        # down to one, says no. What the report says of itself is never read.
+        v3, v5 = "hexantk_e1d_refinement_sensitivity_pilot_v3", oracle.SCHEMA
+        known = next(iter(oracle._MEDIANS_ONLY_MEASUREMENTS))
+        unknown = "0" * 64
+        link = {"path": "results/does-not-exist.json", "sha256": known, "schema": v3}
         table = (
-            ({"schema": v3}, False),                                                   # medians only
-            ({"schema": v3, "mean_wall_times_required": True}, False),
-            ({"schema": v4, "reread_of": None}, True),                                 # a measurement
-            ({"schema": v4, "reread_of": None, "mean_wall_times_required": False}, True),   # cannot opt out
-            ({"schema": v4}, True),
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": False}, False),
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": True}, True),
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": 0}, True),  # only False
-            ({"schema": v4, "reread_of": {"schema": v4}, "mean_wall_times_required": None}, True),
-            ({"schema": v4, "reread_of": {"schema": v3}}, False),                      # output of 3f078c1
-            ({"schema": v4, "reread_of": {"schema": v4}}, True),
-            ({"schema": v4, "reread_of": "not a provenance"}, True),
+            ({"schema": v5}, known, False),                                            # the digest decides
+            ({"schema": v3, "reread_of": None}, unknown, True),                        # a relabelled measurement
+            ({"schema": v3, "reread_of": None, "mean_wall_times_required": False}, unknown, True),
+            ({"schema": v5, "reread_of": None}, unknown, True),
+            ({"schema": v5}, unknown, True),
+            # GPT62's case: a self-claim with a non-empty reread_of that names no verifiable file
+            ({"schema": v5, "reread_of": {"schema": v3}, "mean_wall_times_required": False}, unknown, True),
+            ({"schema": v5, "reread_of": {"schema": v3, "path": None, "sha256": known}}, unknown, True),
+            ({"schema": v5, "reread_of": link, "mean_wall_times_required": False}, unknown, True),
+            ({"schema": v5, "reread_of": {**link, "path": "/etc/hostname"}}, unknown, True),
+            ({"schema": v5, "reread_of": {**link, "path": "../../etc/hostname"}}, unknown, True),
+            ({"schema": v5, "reread_of": "not a provenance"}, unknown, True),
         )
-        for stored, expected in table:
-            with self.subTest(stored=stored):
-                self.assertIs(oracle._means_required(stored), expected)
+        for stored, digest, expected in table:
+            with self.subTest(stored=stored, digest=digest[:4]):
+                self.assertIs(oracle._means_required(stored, digest), expected)
 
-    def test_a_legacy_reread_stays_rereadable(self):
-        # Codex P2 on #122: the re-read of a v3 report is labelled v4 but holds no means; saved and re-read
-        # again it must still pass. A v4 measurement without means keeps failing, also when it claims the
-        # means are not required, and so does the re-read output of a real v4 measurement.
+    def test_a_legacy_reread_stays_rereadable_and_a_forged_one_does_not(self):
+        # Codex P2 on #122 (v4) and cross-family review 1e3fa243, part 3 (v5). In a repository of its own (a
+        # temporary directory as _REPO) a medians-only measurement is put in the closed set; its re-reads and
+        # the re-reads of those pass without means, chained and with CRLF line ends. Every other way to say
+        # "no means needed" fails: a claim, a link to another measurement, a link whose file changed, a link
+        # out of the repository, a chain longer than the limit.
         v3 = "hexantk_e1d_refinement_sensitivity_pilot_v3"
         with contextlib.ExitStack() as stack:
             for patch in self.small():
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
-            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            outer = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            repo = outer / "repo"
+            repo.mkdir()
+            stack.enter_context(mock.patch.object(oracle, "_REPO", repo))
 
-            def reread(body, name):
-                path = tmp / name
-                path.write_text(json.dumps(body), encoding="utf-8")
+            def save(body, name, newline="\n"):
+                path = repo / name
+                path.write_bytes((json.dumps(body, indent=2) + "\n").replace("\n", newline).encode("utf-8"))
+                return path
+
+            def reread(path):
                 return oracle.build_report(self.args(reread=path))
 
             def without_means(body):
@@ -857,27 +959,102 @@ class TestRun(unittest.TestCase):
                 return out
 
             report = oracle.build_report(self.args())
-            stripped = without_means(report)
-            legacy = {k: v for k, v in stripped.items() if k != "mean_wall_times_required"}
-            first = reread({**legacy, "schema": v3}, "v3.json")
-            second = reread(first, "first.json")
-            third = reread(second, "second.json")
-            fallback = reread({k: v for k, v in first.items() if k != "mean_wall_times_required"}, "old.json")
-            forged = reread({**stripped, "mean_wall_times_required": False}, "forged.json")
-            real = reread(report, "real.json")
-            real_stripped = reread(without_means(real), "real-stripped.json")
-        self.assertIs(report["mean_wall_times_required"], True)
-        for name, out in (("first", first), ("second", second), ("third", third), ("fallback", fallback)):
+            legacy = {**without_means(report), "schema": v3}
+            del legacy["mean_wall_times_required"]
+            origin = save(legacy, "v3.json", "\r\n")                   # a Windows checkout
+            stack.enter_context(mock.patch.object(
+                oracle, "_MEDIANS_ONLY_MEASUREMENTS", {oracle._lf_sha256(origin.read_bytes()): "v3.json"}))
+            first = reread(origin)
+            second = reread(save(first, "first.json"))
+            third = reread(save(second, "second.json", "\r\n"))
+            # the origin checked out again with LF: the link recorded the CRLF bytes and still holds
+            origin.write_bytes(origin.read_bytes().replace(b"\r\n", b"\n"))
+            fourth = reread(save(second, "second-lf.json"))
+            stack.enter_context(mock.patch.object(oracle, "_CHAIN_LIMIT", 1))
+            too_long = reread(save(second, "second-limit.json"))
+        for name, out in (("first", first), ("second", second), ("third", third), ("fourth", fourth)):
             with self.subTest(name):
                 self.assertTrue(out["passed"])                       # the Codex case: pass must stay pass
                 self.assertEqual(out["schema"], oracle.SCHEMA)
                 self.assertIs(out["mean_wall_times_required"], False)
                 self.assertNotIn("mean_wall_time_stored", out["cases"][0]["checks"])
-        self.assertIs(forged["mean_wall_times_required"], True)
-        self.assertEqual(forged["cases"][0]["checks"]["mean_wall_time_stored"], False)
-        self.assertFalse(forged["passed"])
+        self.assertEqual(first["reread_of"]["path"], "v3.json")
+        self.assertIs(too_long["mean_wall_times_required"], True)
+        self.assertFalse(too_long["passed"])
+
+    def test_forged_exemptions_fail(self):
+        v3 = "hexantk_e1d_refinement_sensitivity_pilot_v3"
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            outer = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            repo = outer / "repo"
+            repo.mkdir()
+            stack.enter_context(mock.patch.object(oracle, "_REPO", repo))
+
+            def save(body, name, where=repo):
+                path = where / name
+                path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+                return path
+
+            def stripped(body):
+                out = copy.deepcopy(body)
+                for case in out["cases"]:
+                    for p in case["points"]:
+                        del p["mean_wall_time_s"]
+                return out
+
+            report = oracle.build_report(self.args())
+            other = stripped(oracle.build_report(self.args(dataset_seed=2)))   # another measurement
+            legacy = {**stripped(report), "schema": v3}
+            origin = save(legacy, "v3.json")
+            digest = oracle._lf_sha256(origin.read_bytes())
+            stack.enter_context(mock.patch.object(oracle, "_MEDIANS_ONLY_MEASUREMENTS", {digest: "v3.json"}))
+            genuine = oracle.build_report(self.args(reread=origin))
+            link = genuine["reread_of"]
+            outside = save(legacy, "v3.json", outer)
+            forged = {
+                # GPT62: another measurement names the real file and claims the exemption
+                "another measurement": {**other, "reread_of": link, "mean_wall_times_required": False},
+                "claim only": {**stripped(report), "mean_wall_times_required": False},
+                "wrong digest": {**genuine, "reread_of": {**link, "sha256": "0" * 64}},
+                "missing file": {**genuine, "reread_of": {**link, "path": "gone.json"}},
+                "outside the repository": {**genuine, "reread_of": {**link, "path": "../v3.json"}},
+                "absolute path": {**genuine, "reread_of": {**link, "path": str(outside)}},
+            }
+            outcomes = {name: oracle.build_report(self.args(reread=save(body, "forged.json")))
+                        for name, body in forged.items()}
+            # the linked file changed after the link was made
+            save({**legacy, "dataset_seed": 1, "note": "edited"}, "v3.json")
+            outcomes["origin edited"] = oracle.build_report(self.args(reread=save(genuine, "forged.json")))
+        self.assertTrue(genuine["passed"])
+        self.assertIs(genuine["mean_wall_times_required"], False)
+        for name, out in outcomes.items():
+            with self.subTest(name):
+                self.assertIs(out["mean_wall_times_required"], True)
+                self.assertEqual(out["cases"][0]["checks"]["mean_wall_time_stored"], False)
+                self.assertFalse(out["passed"])
+
+    def test_a_real_measurement_and_its_rereads_keep_the_mean_check(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.small():
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            report = oracle.build_report(self.args())
+            path = tmp / "real.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            real = oracle.build_report(self.args(reread=path))
+            stripped = copy.deepcopy(real)
+            for p in stripped["cases"][0]["points"]:
+                del p["mean_wall_time_s"]
+            path.write_text(json.dumps(stripped), encoding="utf-8")
+            real_stripped = oracle.build_report(self.args(reread=path))
+        self.assertIs(report["mean_wall_times_required"], True)
         self.assertTrue(real["passed"])
         self.assertIs(real["mean_wall_times_required"], True)
+        self.assertEqual(real["cases"][0]["checks"]["mean_wall_time_stored"], True)
         self.assertEqual(real_stripped["cases"][0]["checks"]["mean_wall_time_stored"], False)
         self.assertFalse(real_stripped["passed"])
 
@@ -921,7 +1098,8 @@ class TestRun(unittest.TestCase):
                 "decision_map": {"counts": {}, "per_reading": {}, "block_envelope_own_domain": {}},
                 "time_perturbation": {"largest_factor_without_lift": 4.0, "smallest_factor_with_lift": None},
                 "lift_margin": {"k2_cheaper_first_factor_with_lift": None,
-                                "cost_ratio_k2_over_k1_at_equal_steps": None}}
+                                "cost_ratio_k2_over_k1_at_equal_steps": None},
+                "mean_wall_times": {"stored": False, "mean_over_median_min": None, "mean_over_median_max": None}}
         bound = {"git_sha": "a" * 40, "github_sha": None, "worktree_dirty": False, "bound": True}
         outcomes = {}
         for name, passed, source in (("ok", True, bound), ("check failed", False, bound),
