@@ -34,7 +34,16 @@ def _load_ci_local():
 
 ci = _load_ci_local()
 
-_EMPTY = {"missing": [], "stale": [], "unused_exceptions": [], "unreasoned_exceptions": []}
+_EMPTY = {"missing": [], "stale": [], "unused_exceptions": [], "unreasoned_exceptions": [],
+          "unattributed_jobs": [], "stale_attributions": []}
+_ONE_JOB = {("w.yml", "j"): "required"}  # attribution of the synthetic single-job workflows
+
+
+def _cli_parity(workflows: Path) -> subprocess.CompletedProcess:
+    """The public entrance: ``ci_local.py --check-parity --workflows DIR``."""
+    return subprocess.run([sys.executable, str(_ROOT / "scripts" / "ci_local.py"), "--check-parity",
+                           "--workflows", str(workflows)],
+                          capture_output=True, text=True, timeout=300, check=False)
 
 
 class _WorkflowCopy:
@@ -59,8 +68,9 @@ def _replace_once(path: Path, old: str, new: str) -> None:
 class TestParity(unittest.TestCase):
     def test_every_workflow_run_line_is_in_the_local_chain(self):
         self.assertEqual(ci.parity_report(), _EMPTY)
-        # positive control: 65 logical run commands in the 5 workflow files on 2026-12-10 (d2d4880)
-        self.assertGreaterEqual(len(ci.workflow_commands()), 65)
+        # positive control: 58 shell commands in the 5 workflow files on 2026-12-10 (c4c8dd8;
+        # 65 before the heredoc of stateful-loader-evidence.yml counted as ONE command with its payload)
+        self.assertGreaterEqual(len(ci.workflow_commands()), 58)
 
     def test_ci_yml_is_covered_by_the_required_group_alone(self):
         # a ci.yml line covered only by an optional lane would not run in the default local chain
@@ -142,19 +152,38 @@ class TestParity(unittest.TestCase):
                                       encoding="utf-8")
             same = ci.Step("s", "required", "echo \"#1\";   python a.py")
             other = ci.Step("s", "required", "echo \"#2\"; python b.py")
-            self.assertEqual(ci.parity_report(wf, (same,)), _EMPTY)
-            self.assertEqual(len(ci.parity_report(wf, (other,))["missing"]), 1)
+            self.assertEqual(ci.parity_report(wf, (same,), job_groups=_ONE_JOB), _EMPTY)
+            self.assertEqual(len(ci.parity_report(wf, (other,), job_groups=_ONE_JOB)["missing"]), 1)
 
-    def test_shell_key(self):
-        for line, key in (("pip install x   # comment", "pip install x"),
-                          ("# whole line", ""),
-                          ("echo a#b", "echo a#b"),
-                          ("echo \"a  #  b\"  'c  d'", "echo \"a  #  b\" 'c  d'"),
-                          ("echo \"q\\\" # still quoted\" x", "echo \"q\\\" # still quoted\" x"),
-                          ("echo \\# not a comment", "echo \\# not a comment"),
-                          ("pip install \\", "pip install \\")):
-            with self.subTest(line=line):
-                self.assertEqual(ci.shell_key(line), key)
+    def test_shell_units(self):
+        cases = (
+            ("comment", "pip install x   # comment", [(1, "pip install x")]),
+            ("whole-line comment", "# whole line\n", []),
+            ("hash inside a word", "echo a#b", [(1, "echo a#b")]),
+            ("quoted blanks kept", "echo \"a  #  b\"  'c  d'", [(1, "echo \"a  #  b\" 'c  d'")]),
+            ("escaped quote", "echo \"q\\\" # still quoted\" x", [(1, "echo \"q\\\" # still quoted\" x")]),
+            ("escaped hash", "echo \\# not a comment", [(1, "echo \\# not a comment")]),
+            ("continuation", "pip install \\\n    numpy\necho b", [(1, "pip install numpy"), (3, "echo b")]),
+            ("continuation glues", "a\\\nb", [(1, "ab")]),
+            ("multi-line -c", "python -c \"\nimport x\n  y  # kept\n\"", [(1, "python -c \"\nimport x\n  y  # kept\n\"")]),
+            ("heredoc", "cat <<'E'\n  x  # c\nE\necho z", [(1, "cat <<'E'\n  x  # c\nE"), (4, "echo z")]),
+            ("dash heredoc", "cat <<-E\n\t x\n\tE", [(1, "cat <<-E\n\t x\nE")]),
+            ("here-string", "cat <<<'a  b'", [(1, "cat <<<'a  b'")]),
+            ("expression in quotes", "echo \"${{ matrix.n }}\" \"${x}\"", [(1, "echo \"${{ matrix.n }}\" \"${x}\"")]),
+        )
+        for label, script, units in cases:
+            with self.subTest(label):
+                self.assertEqual(ci.shell_units(script), units)
+
+    def test_shell_units_fail_closed(self):
+        for label, script in (("ansi-c quote", "echo $'a\\tb'"), ("subst in quotes", "echo \"$(date)\""),
+                              ("backtick in quotes", "echo \"`date`\""), ("nested quotes", "echo \"${x:-\"a\"}\""),
+                              ("glued delimiter", "cat <<EOF\"x\"\nEOFx"), ("escaped delimiter", "cat <<\\EOF\nEOF"),
+                              ("open quote", "echo \"open"), ("heredoc without end", "cat <<EOF\nx"),
+                              ("arithmetic shift", "echo $(( 1 << 2 ))")):
+            with self.subTest(label):
+                with self.assertRaises(ci.WorkflowParseError, msg=f"accepted: {label}"):
+                    ci.shell_units(script)
 
     def test_exceptions_must_match_and_carry_a_reason(self):
         with _WorkflowCopy() as wf:
@@ -169,12 +198,127 @@ class TestParity(unittest.TestCase):
 
     def test_a_chain_line_no_workflow_has_is_stale(self):
         chain = ci.CHAIN + (ci.Step("extra", "required", "python scripts/only_local.py"),)
-        self.assertEqual(ci.parity_report(chain=chain)["stale"], ["'python scripts/only_local.py' (cwd ., env {})"])
+        self.assertEqual(ci.parity_report(chain=chain)["stale"],
+                         ["[group required] 'python scripts/only_local.py' (cwd ., env {})"])
 
     def test_no_workflow_is_an_error_not_a_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ci.WorkflowParseError):
                 ci.parity_report(Path(tmp))
+
+
+class TestGroupsSelfContained(unittest.TestCase):
+    """Codex P2 on #128 (c4c8dd8): "--group gino" ran only the install step, because the GINO
+    test was credited to the required group. Invariant: each group runs every command of the
+    jobs attributed to it by itself."""
+
+    def test_cli_unchanged_copy_is_clean(self):  # positive control of the CLI tests below
+        with _WorkflowCopy() as wf:
+            proc = _cli_parity(wf)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(" 0 finding(s)", proc.stderr)
+
+    def test_the_reported_gap_gino_test_credited_to_required(self):
+        self.assertEqual(ci.parity_report(), _EMPTY)
+        chain = tuple(s for s in ci.CHAIN if not (s.group == "gino" and "test_gino_" in s.run))
+        self.assertEqual(len(chain), len(ci.CHAIN) - 1)  # the mutation removed exactly one step
+        report = ci.parity_report(chain=chain)
+        self.assertEqual(len(report["missing"]), 1, report)
+        self.assertIn("gino-smoke.yml", report["missing"][0])
+        self.assertIn("[group gino]", report["missing"][0])
+        self.assertIn("only in group(s) required", report["missing"][0])
+
+    def test_evidence_group_carries_its_own_install(self):
+        chain = tuple(s for s in ci.CHAIN if s.name != "dcp: install canonical torch")
+        self.assertEqual(len(chain), len(ci.CHAIN) - 1)
+        report = ci.parity_report(chain=chain)
+        self.assertEqual(len(report["missing"]), 1, report)
+        self.assertIn("distributed-checkpoint-evidence.yml", report["missing"][0])
+        self.assertIn("[group evidence]", report["missing"][0])
+        self.assertIn("'pip install \"numpy==2.5.3\"'", report["missing"][0])
+
+    def test_cli_a_required_command_in_an_optional_job_is_a_gap(self):
+        extra = "      - name: extra\n        run: python -m compileall src\n"
+        for label, name, anchor in (
+                ("gino", "gino-smoke.yml",
+                 '        run: python -m unittest discover -s src/toolkit -t src/toolkit -p "test_gino_*_hex_v3.py" -v\n'),
+                ("evidence", "distributed-checkpoint-evidence.yml",
+                 "        run: python scripts/oracles/dcp_bundle_2rank_oracle.py\n")):
+            with self.subTest(label), _WorkflowCopy() as wf:
+                _replace_once(wf / name, anchor, anchor + extra)
+                proc = _cli_parity(wf)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(f"[group {label}]: 'python -m compileall src'", proc.stdout)
+                self.assertIn("only in group(s) required", proc.stdout)
+                self.assertIn(" 1 finding(s)", proc.stderr)
+
+    def test_cli_a_job_without_group_is_a_finding(self):
+        with _WorkflowCopy() as wf:
+            text = (wf / "ci.yml").read_text(encoding="utf-8")
+            (wf / "ci.yml").write_text(text + "  extra:\n    runs-on: ubuntu-latest\n    steps:\n"
+                                       "      - run: python -m compileall src\n", encoding="utf-8")
+            proc = _cli_parity(wf)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("unattributed_jobs: ci.yml job extra", proc.stdout)
+        self.assertIn(" 1 finding(s)", proc.stderr)
+
+    def test_attributions_must_match_a_job_and_a_group(self):
+        report = ci.parity_report(job_groups={**ci.JOB_GROUPS, ("ci.yml", "gone"): "required"})
+        self.assertEqual(report["stale_attributions"], ["ci.yml job gone -> required"])
+        with self.assertRaises(ValueError):
+            ci.parity_report(job_groups={**ci.JOB_GROUPS, ("ci.yml", "gate"): "nightly"})
+
+
+class TestByteFaithful(unittest.TestCase):
+    """Codex P2 on #128 (c4c8dd8): heredoc payload lines were compared as independent,
+    whitespace-normalized commands, so an IndentationError in CI matched a clean local chain.
+    Invariant: wherever whitespace carries meaning the comparison is byte for byte, or the
+    reader fails closed."""
+
+    _HEREDOC_LINE = "          import numpy\n"  # payload line of the heredoc in stateful-loader-evidence.yml
+
+    def test_cli_heredoc_changes_are_findings(self):
+        # the finding shows the payload as repr(): a line break reads as the two characters \n
+        for label, new, shown in (("indent", "            import numpy\n", "\\n  import numpy\\n"),
+                                  ("comment", "          import numpy  # pinned\n", "\\nimport numpy  # pinned\\n"),
+                                  ("blank line with spaces", "          import numpy\n            \n",
+                                   "\\nimport numpy\\n  \\nimport torch")):
+            with self.subTest(label), _WorkflowCopy() as wf:
+                _replace_once(wf / "stateful-loader-evidence.yml", self._HEREDOC_LINE, new)
+                proc = _cli_parity(wf)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                missing = [line for line in proc.stdout.splitlines() if line.startswith("missing: ")]
+                self.assertEqual(len(missing), 1, proc.stdout)
+                self.assertIn("stateful-loader-evidence.yml", missing[0])
+                self.assertIn(shown, missing[0])
+                self.assertIn(" 2 finding(s)", proc.stderr)  # the changed text missing, the old one stale
+
+    def test_cli_whitespace_outside_quotes_still_normalized(self):
+        # positive control: the guard did not become a byte diff of the whole file
+        with _WorkflowCopy() as wf:
+            _replace_once(wf / "stateful-loader-evidence.yml", "          python --version\n",
+                          "          python    --version   # same command\n")
+            proc = _cli_parity(wf)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_cli_heredoc_without_end_line_fails_closed(self):
+        with _WorkflowCopy() as wf:
+            _replace_once(wf / "stateful-loader-evidence.yml", "          PY\n", "          PY_END\n")
+            proc = _cli_parity(wf)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("heredoc 'PY' has no end line", proc.stderr)
+
+    def test_multi_line_quoted_script_is_byte_faithful(self):
+        workflow = ("jobs:\n  j:\n    steps:\n      - run: |\n          python -c \"\n          import sys\n"
+                    "          if sys:\n              print(1)\n          \"\n")
+        same = ci.Step("s", "required", "python -c \"\nimport sys\nif sys:\n    print(1)\n\"\n")
+        shifted = ci.Step("s", "required", "python -c \"\nimport sys\nif sys:\n  print(1)\n\"\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp)
+            (wf / "w.yml").write_text(workflow, encoding="utf-8")
+            self.assertEqual(ci.parity_report(wf, (same,), job_groups=_ONE_JOB), _EMPTY)
+            report = ci.parity_report(wf, (shifted,), job_groups=_ONE_JOB)
+        self.assertEqual((len(report["missing"]), len(report["stale"])), (1, 1), report)
 
 
 class TestReader(unittest.TestCase):
@@ -210,6 +354,17 @@ class TestReader(unittest.TestCase):
         self.assertEqual(self.blocks(base.format("|+"))[0].script, "a\nb\n\n")
         self.assertEqual(self.blocks(base.format(">"))[0].script, "a b\n")
 
+    def test_whitespace_only_lines_follow_yaml(self):
+        # spaces beyond the block indentation are content (expected values: PyYAML 6 safe_load of
+        # the same text, measured 2026-12-10); the old reader made every such line empty
+        head = "jobs:\n  j:\n    steps:\n      - run: |\n          a\n"
+        for label, tail, script in (("inner, wider", "            \n          b\n", "a\n  \nb\n"),
+                                    ("inner, equal", "          \n          b\n", "a\n\nb\n"),
+                                    ("inner, narrower", "     \n          b\n", "a\n\nb\n"),
+                                    ("trailing, wider", "            \n      - uses: x\n", "a\n  \n")):
+            with self.subTest(label):
+                self.assertEqual(self.blocks(head + tail)[0].script, script)
+
     def test_unsupported_constructs_fail_closed(self):
         # short labels: the YAML of a case is not a readable subtest id
         head = "jobs:\n  j:\n    steps:\n"
@@ -234,6 +389,10 @@ class TestReader(unittest.TestCase):
             "matrix include": "jobs:\n  j:\n    strategy:\n      matrix:\n        include:\n          - a: 1\n"
                               "    steps:\n      - run: echo a\n",
             "undefined matrix variable": head + "      - run: echo ${{ matrix.n }}\n",
+            "tab in a blank block line": head + "      - run: |\n          a\n          \t\n          b\n",
+            "wider leading blank line": head + "      - run: |\n              \n          a\n",
+            "form feed": head + "      - run: echo a\fb\n",
+            "line separator U+2028": head + "      - run: echo a b\n",
             "empty jobs": "jobs: {}\n",
             "no jobs": "on: push\n",
         }
