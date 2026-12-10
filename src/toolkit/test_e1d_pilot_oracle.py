@@ -849,6 +849,31 @@ class TestReread(unittest.TestCase):
                 legacy = body["schema"] in oracle._MEDIANS_ONLY or body.get("mean_wall_times_required") is False
                 self.assertIs(oracle._means_required(body, digest), not legacy)
 
+    def test_the_committed_v5_rereads_come_back_from_their_points(self):
+        # The B3 re-assessment of 2026-12-10 (ADR-003 E1d, follow-up of decision A): oracle v5 read the four v4
+        # measurements with mean times. Each re-read names its measurement through a verified chain, needs its
+        # means, and its fronts -- items 2, 7, 10 and 11 included -- come back from the stored points.
+        paths = sorted((_REPO / "results").glob("2026-12-10_e1d-pilot-v5_*.json"))
+        self.assertEqual([p.name for p in paths], [f"2026-12-10_e1d-pilot-v5_{run}.json"
+                                                   for run in ("run-a", "seed1-rep2", "seed2", "seed3")])
+        curves = 0
+        for path in paths:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(path.name):
+                self.assertEqual((report["schema"], report["passed"], report["source"]["bound"]),
+                                 (oracle.SCHEMA, True, True))
+                origin = oracle._resolve_origin(report)
+                self.assertIsNotNone(origin)
+                self.assertEqual((origin[0]["schema"], origin[0]["reread_of"]),
+                                 ("hexantk_e1d_refinement_sensitivity_pilot_v4", None))
+                self.assertIs(oracle._means_required(report, oracle._lf_sha256(path.read_bytes())), True)
+            for case in report["cases"]:
+                with self.subTest(path.name, domain=case["domain"], n=case["n"]):
+                    self.assertTrue(case["mean_wall_times"]["stored"])
+                    self.assertIsNone(_differs(oracle._front(case["points"], case["n"]), case["front"]))
+                    curves += 1
+        self.assertEqual(curves, 26)
+
     def test_only_a_report_of_this_script_on_the_same_grid_is_reread(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
