@@ -879,6 +879,17 @@ def expand(step: Step) -> List[Tuple[str, str]]:
     return out
 
 
+def chain_interpreter(python: str) -> Tuple[str, str]:
+    """Interpreter path and its directory for the chain, absolute but NOT link-resolved.
+
+    A venv's ``bin/python`` is a symlink to the base interpreter; resolving it would run
+    pin checks, tests and ``pip install`` in the base installation instead of the venv
+    (Codex P2 on #128). ``abspath`` keeps the caller's spelling of the path.
+    """
+    path = os.path.abspath(python)
+    return path.replace("\\", "/"), os.path.dirname(path)
+
+
 def run_chain(groups: Iterable[str], install: bool, python: str, only: Optional[str] = None) -> int:
     report = parity_report()
     drift = [line for kind in report.values() for line in kind]
@@ -890,9 +901,9 @@ def run_chain(groups: Iterable[str], install: bool, python: str, only: Optional[
         return 1
     selected = [s for s in CHAIN if s.group in set(groups) and (only is None or only in s.name)]
     bash = _bash()
-    py = str(Path(python).resolve()).replace("\\", "/")
+    py, py_dir = chain_interpreter(python)
     env_base = dict(os.environ)
-    env_base["PATH"] = str(Path(python).resolve().parent) + os.pathsep + env_base.get("PATH", "")
+    env_base["PATH"] = py_dir + os.pathsep + env_base.get("PATH", "")
     env_base.update(CI_LOCAL_PY=py, CI_LOCAL_SELF=str(Path(__file__).resolve()).replace("\\", "/"),
                     CI_LOCAL_RUFF=_ruff_pin())
     preamble = ("" if install else _PREAMBLE_VERIFY) + _PREAMBLE_RUFF

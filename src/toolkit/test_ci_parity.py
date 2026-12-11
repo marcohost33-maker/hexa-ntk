@@ -482,6 +482,27 @@ class TestVerifyPins(unittest.TestCase):
 
 
 class TestChainExecution(unittest.TestCase):
+    def test_chain_interpreter_keeps_the_link_path(self):
+        # Codex P2 on #128: venv/bin/python is a link to the base interpreter; the chain must
+        # stay in the venv. A directory link reproduces the class on Linux (symlink) and on
+        # Windows (junction, needs no privilege).
+        real_dir = os.path.dirname(os.path.abspath(sys.executable))
+        exe = os.path.basename(sys.executable)
+        with tempfile.TemporaryDirectory() as tmp:
+            link_dir = os.path.join(tmp, "venv-bin")
+            try:
+                os.symlink(real_dir, link_dir, target_is_directory=True)
+            except OSError:
+                if sys.platform != "win32":
+                    raise
+                import _winapi
+                _winapi.CreateJunction(real_dir, link_dir)
+            through_link = os.path.join(link_dir, exe)
+            self.assertNotEqual(os.path.realpath(through_link), os.path.abspath(through_link))
+            py, py_dir = ci.chain_interpreter(through_link)
+            self.assertEqual(py, os.path.abspath(through_link).replace("\\", "/"))
+            self.assertEqual(os.path.normcase(py_dir), os.path.normcase(link_dir))
+
     def test_matrix_expansion(self):
         step = ci.Step("s", "evidence", "x --n ${{ matrix.num-workers }} -o out-${{matrix.num-workers}}.json",
                        matrix=(("num-workers", ("0", "2")),))
