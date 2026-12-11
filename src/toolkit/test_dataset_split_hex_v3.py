@@ -135,6 +135,52 @@ class TestSplitValidation(unittest.TestCase):
                 ds, val_fraction=0.25, seed=0, min_val_groups=0
             )
 
+    def test_val_fraction_non_finite_and_bool_rejected_at_the_boundary(self) -> None:
+        # Quella Q4 / nan-gate-lint: the negated range check rejects NaN itself.
+        # The message pins WHERE: a NaN that slipped through would fail later
+        # in round() with a different ValueError, or not at all under an override.
+        ds = make_dataset(4)
+        for bad in (float("nan"), np.float64("nan"), float("inf"), float("-inf"), True, False):
+            for override in (None, [TrajectoryGroupKey(trajectory_id=0)]):
+                with self.subTest(bad=repr(bad), override=override is not None):
+                    with self.assertRaisesRegex(ValueError, "val_fraction must satisfy"):
+                        split_dataset_by_trajectory(
+                            ds, val_fraction=bad, seed=0,
+                            val_group_keys_override=override,
+                        )
+
+    def test_min_val_groups_must_be_an_int(self) -> None:
+        # nan-gate-lint R1 (2026-12-10): "min_val_groups < 1" let NaN, inf and
+        # non-integral numbers through. inf silently moved all but one
+        # trajectory into validation; NaN/2.5 died later in a slice.
+        # Any exception is caught and then judged: the contract error at the
+        # boundary is required, not a later OverflowError/slice TypeError.
+        ds = make_dataset(10)
+        cases = [(bad, TypeError, "min_val_groups must be an int")
+                 for bad in (float("nan"), float("inf"), 2.5, 2.0, np.float64(3.0), True, "2", None)]
+        cases += [(bad, ValueError, "min_val_groups must be >= 1") for bad in (0, -1, np.int64(0))]
+        for bad, error, message in cases:
+            with self.subTest(bad=repr(bad)):
+                raised = None
+                try:
+                    split_dataset_by_trajectory(ds, val_fraction=0.3, seed=0, min_val_groups=bad)
+                except Exception as exc:  # noqa: BLE001 -- judged below
+                    raised = exc
+                self.assertIs(type(raised), error, f"{bad!r}: {raised!r}")
+                self.assertIn(message, str(raised))
+
+    def test_min_val_groups_integral_boundaries(self) -> None:
+        # 1 is the smallest accepted count; numpy integers count like ints;
+        # n_groups - 1 is the largest effective value (train keeps one).
+        ds = make_dataset(10)
+        for good, expected_val in ((1, 3), (np.int64(4), 4), (9, 9), (10, 9)):
+            with self.subTest(good=repr(good)):
+                train, val = split_dataset_by_trajectory(
+                    ds, val_fraction=0.3, seed=0, min_val_groups=good
+                )
+                self.assertEqual(len({s["trajectory_id"] for s in val.samples}), expected_val)
+                self.assertEqual(len(train) + len(val), len(ds))
+
     def test_single_group_cannot_split(self) -> None:
         ds = make_dataset(1)
         with self.assertRaises(ValueError):

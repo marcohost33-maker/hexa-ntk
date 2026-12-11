@@ -27,6 +27,18 @@ from pathlib import Path
 import numpy as np
 
 _ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_ci_local():
+    """scripts/ci_local.py of THIS tree (logical_lines is shared with the CI parity guard)."""
+    name = "ci_local_contract"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, _ROOT / "scripts" / "ci_local.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module  # dataclasses resolve their module via sys.modules
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 _ENGINE = _ROOT / "src" / "hexantk_v3.py"
 _spec = importlib.util.spec_from_file_location("hexantk_v3_contract", _ENGINE)
 assert _spec is not None and _spec.loader is not None
@@ -459,21 +471,10 @@ class TestDocsContract(unittest.TestCase):
                 elif parts:
                     record(f"{path.name}:{number}", parts[0])
 
+        # The joining of continuations lives in scripts/ci_local.py since 2026-12-10 (Quella Q3):
+        # the CI parity guard (test_ci_parity.py) splits run blocks with the same function.
         for workflow in sorted(workflow_dir.glob("*.y*ml")):
-            logical: list[tuple[int, str]] = []
-            pending, start = "", 0
-            for number, raw in enumerate(workflow.read_text(encoding="utf-8").splitlines(), 1):
-                line = raw.split("#", 1)[0].rstrip()
-                if not pending:
-                    start = number
-                if line.endswith("\\"):
-                    pending += line[:-1] + " "
-                    continue
-                logical.append((start, pending + line))
-                pending = ""
-            if pending:
-                logical.append((start, pending))
-            for number, command in logical:
+            for number, command in _load_ci_local().logical_lines(workflow.read_text(encoding="utf-8")):
                 if not re.search(r"\bpip install\b", command):
                     continue
                 tokens = command.split()
