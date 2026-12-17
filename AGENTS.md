@@ -9,7 +9,7 @@ project: HexaNTK
 KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventions > §3 Don't > §4 When stuck.
 
 ## Project
-- **Was:** Trainings-/Experiment-Infrastruktur fuer Neural-Operator-Laeufe auf hexagonalen Gittern: Checkpoint/EMA/DDP-Integration, Dataset-Split, Failure-Signatures, Benchmark. **Die Operatoren GINO/GINOT/GAOT sind NICHT implementiert** — nur Config-Vertrag + Shape-Validierung (src/hexantk_v3.py:857-860). Keine Paper-Ergebnisse nachgemessen.
+- **Was:** Trainings-/Experiment-Infrastruktur fuer Neural-Operator-Laeufe auf hexagonalen Gittern: Checkpoint/EMA/DDP-Integration, Dataset-Split, Failure-Signatures, Benchmark. **Die Operatoren GINO/GINOT/GAOT sind NICHT implementiert** — nur Config-Vertrag + Shape-Validierung (src/hexantk_v3.py:901-904). Keine Paper-Ergebnisse nachgemessen.
 - **Stack:** Python >= 3.12 (py3.10/3.11 gedroppt, Commit 7e06ad9; CI faehrt 3.12 mit torch==2.6.0 CPU-Wheel).
 - **Provenance:** `SOURCES.md` ist der Provenance-/Integritaets-Index — Quelle + mtime + ein
   16-hex **SHA-256-Prefix** (64 bit, LF-normalisiert) der **aktuellen Repo-Bytes** jeder
@@ -32,6 +32,8 @@ KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventio
   coworker-dde #53). Zwischen 2026-09-28 (#47) und dem 2026-10-20 waren die Kopien
   auseinandergelaufen (coworker-dde 3a64658 == hexa-ntk vor #47). Gleichheit gilt nur fuer den
   gemessenen Commit-Stand; nach jeder Aenderung hier erneut messen und spiegeln.
+  Seit 2026-12-17 (Issue #129, NaN-Gates der Engine) traegt hexa-ntk den Blob c22affb; coworker-dde
+  traegt bis zur Spiegelung noch 7b2c475 -- die Kopien sind bis dahin **nicht** gleich.
 
 ## Working agreements
 1. **Reality-Anchor.** "Tests N/N PASS (verified <date>)" statt "sollte gehen". Gate-Logs in `results/` sind die Evidenz.

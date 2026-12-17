@@ -109,6 +109,9 @@ GS = "test_gino_training_hex_v3.TestMeanRelL2"
 GB = "test_gino_training_hex_v3.TestBuildPhase1Runner"
 GR = "test_gino_training_hex_v3.TestPhase1TrainingRecipe"
 PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
+EN = "src/hexantk_v3.py"
+ENG = "test_hex_timestep_contract.TestEngineNanGates"
+SV = "test_dataset_split_hex_v3.TestSplitValidation"
 _SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
                 " and _is_method(inspect.getattr_static(cls, attr, None))\n")
 RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
@@ -600,7 +603,9 @@ MUTANTS = (
     Mutant(FV, "    index = table[k * ci, k * cj]\n", "    index = table[ci, cj]\n",
            "test_hex_fv_solver_hex_v3.TestNestedNodeIndex"),
     Mutant(P1, "        if k & (k - 1):\n", "        if False:\n", RBC),
-    Mutant(P1, "    if deviation > _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n", "    if False:\n", RBC),
+    # site follows the NaN-safe form of issue #130 (the mutant still removes the identity check)
+    Mutant(P1, "    if not deviation <= _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n", "    if False:\n",
+           RBC),
     Mutant(P1, '        return (out if inject is None else out[inject]), int(info["cg_iterations"])\n',
            '        return (out if inject is None else out[:len(inject)]), int(info["cg_iterations"])\n', RBC),
     Mutant(P1, '        if p["n_solve"] != k * n:\n', "        if False:\n",
@@ -1322,6 +1327,77 @@ MUTANTS = (
     Mutant("scripts/mutation_probe.py", "        expected.setdefault(mutant.test, set()).update(mutant.expect)\n",
            "        expected.setdefault(mutant.test, set())\n", PB,
            expect=("test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class",)),
+    # Issue #129: the engine guards written as "x < bound" let NaN, inf and bool through.
+    Mutant(EN, "        if not _is_finite_real(self.min_delta) or self.min_delta < 0:\n",
+           "        if self.min_delta < 0:\n", ENG,
+           expect=("test_min_delta_must_be_a_finite_real_at_least_zero",)),
+    Mutant(EN, "    if isinstance(value, bool) or not isinstance(value, numbers.Real):\n        return False\n",
+           "    if not isinstance(value, numbers.Real):\n        return False\n", ENG,
+           expect=("test_min_delta_must_be_a_finite_real_at_least_zero",)),
+    Mutant(EN, "    try:\n        return math.isfinite(value)\n    except OverflowError:\n        return False\n",
+           "    return math.isfinite(value)\n", ENG,
+           expect=("test_min_delta_must_be_a_finite_real_at_least_zero",)),
+    Mutant(EN, "        metric_value = _finite_metric_value(metric_value)\n        if not self.is_main_process:\n",
+           "        if not self.is_main_process:\n", ENG,
+           expect=("test_non_finite_metric_is_refused_before_any_state_change",
+                   "test_non_finite_metric_is_refused_on_every_rank")),
+    Mutant(EN, "        metric_value = _finite_metric_value(metric_value)\n        if not self.is_main_process:\n"
+               "            return {\"saved\": False, \"path\": None, \"is_improvement\": False,\n"
+               "                    \"best_metric\": self._best_metric.get(metric_name), \"reason\": \"not_main\"}\n",
+           "        if not self.is_main_process:\n"
+           "            return {\"saved\": False, \"path\": None, \"is_improvement\": False,\n"
+           "                    \"best_metric\": self._best_metric.get(metric_name), \"reason\": \"not_main\"}\n"
+           "        metric_value = _finite_metric_value(metric_value)\n", ENG,
+           expect=("test_non_finite_metric_is_refused_on_every_rank",)),
+    Mutant(EN, "    if not math.isfinite(result):\n        raise ValueError(message)\n    return result\n",
+           "    if math.isnan(result):\n        raise ValueError(message)\n    return result\n", ENG,
+           expect=("test_non_finite_metric_is_refused_before_any_state_change",)),
+    Mutant(EN, "    try:\n        result = float(value)\n    except OverflowError as exc:\n"
+               "        # Exact Reals beyond binary64 range (10**400, Fraction(10**400)).\n"
+               "        raise ValueError(message) from exc\n",
+           "    result = float(value)\n", ENG,
+           expect=("test_non_finite_metric_is_refused_before_any_state_change",)),
+    Mutant(EN, "    if isinstance(value, bool) or not isinstance(value, numbers.Integral):\n",
+           "    if not isinstance(value, numbers.Integral):\n", ENG,
+           expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",)),
+    Mutant(EN, "    if isinstance(value, bool) or not isinstance(value, numbers.Integral):\n",
+           "    if isinstance(value, bool) or not isinstance(value, numbers.Real):\n", ENG,
+           expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",)),
+    Mutant(EN, "    if value < 1:\n        raise ValueError(f\"{name} must be an int >= 1, got {value!r}\")\n",
+           "    if value < 0:\n        raise ValueError(f\"{name} must be an int >= 1, got {value!r}\")\n", ENG,
+           expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",
+                   "test_gaot_latent_grid_shape_needs_positive_int_entries")),
+    Mutant(EN, "        _require_positive_int(self.n_scales, \"n_scales\")\n",
+           "        if self.n_scales < 1:\n            raise ValueError(f\"n_scales must be >= 1, got {self.n_scales}\")\n",
+           ENG, expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",)),
+    Mutant(EN, "        if len(self.latent_grid_shape) == 0:\n            raise ValueError(\"latent_grid_shape must not be empty\")\n",
+           "", ENG, expect=("test_gaot_latent_grid_shape_needs_positive_int_entries",)),
+    Mutant(EN, "        for d in self.latent_grid_shape:\n            _require_positive_int(d, \"latent_grid_shape entries\")\n",
+           "", ENG, expect=("test_gaot_latent_grid_shape_needs_positive_int_entries",)),
+    Mutant(EN, "        for name in (\"geometry_embed_dim\", \"patch_size\", \"vit_depth\",\n",
+           "        for name in (\"patch_size\", \"vit_depth\",\n", ENG,
+           expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",)),
+    Mutant(EN, "            if isinstance(r, bool) or not isinstance(r, numbers.Real):\n",
+           "            if not isinstance(r, numbers.Real):\n", ENG,
+           expect=("test_gaot_radii_refuse_bool_and_non_real",)),
+    Mutant(EN, "                if not math.isfinite(diam):\n", "                if False:\n", ENG,
+           expect=("test_gaot_coords_with_non_finite_diameter_fail_closed",)),
+    Mutant(EN, "                if not math.isfinite(diam):\n", "                if math.isnan(diam):\n", ENG,
+           expect=("test_gaot_coords_with_non_finite_diameter_fail_closed",)),
+    # Issue #130: "deviation > band" is False for a NaN field, which then passed as reproducing u0.
+    Mutant(P1, "    if not deviation <= _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n",
+           "    if deviation > _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:\n", RBC,
+           expect=("test_non_finite_refined_input_is_refused_by_the_identity_check",)),
+    # #128 (Quella Q4) shipped the NaN-safe split guards without revert mutants; one per guard (2026-12-17).
+    Mutant(DS, "    if not (0.0 < val_fraction < 1.0):\n        raise ValueError(\"val_fraction must satisfy",
+           "    if val_fraction <= 0.0 or val_fraction >= 1.0:\n        raise ValueError(\"val_fraction must satisfy", SV,
+           expect=("test_val_fraction_non_finite_and_bool_rejected_at_the_boundary",)),
+    Mutant(DS, "    if isinstance(min_val_groups, bool) or not isinstance(min_val_groups, numbers.Integral):\n",
+           "    if isinstance(min_val_groups, bool):\n", SV, expect=("test_min_val_groups_must_be_an_int",)),
+    Mutant(DS, "    if isinstance(min_val_groups, bool) or not isinstance(min_val_groups, numbers.Integral):\n",
+           "    if not isinstance(min_val_groups, numbers.Integral):\n", SV, expect=("test_min_val_groups_must_be_an_int",)),
+    Mutant(DS, "    if not min_val_groups >= 1:\n", "    if not min_val_groups >= 0:\n", SV,
+           expect=("test_min_val_groups_must_be_an_int",)),
 )
 
 

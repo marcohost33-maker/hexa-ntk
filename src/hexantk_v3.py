@@ -77,6 +77,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import numbers
 import os
 import tempfile
@@ -310,6 +311,40 @@ def build_resume_payload(
 # ============================================================================
 
 
+def _is_finite_real(value: Any) -> bool:
+    """True for a real number (bool excluded) that is finite in binary64.
+
+    NaN and inf compare False with every bound, so a guard written as
+    ``value < 0`` lets them through (issue #129, mirror of the toolkit fix
+    for #40). Exact Reals beyond binary64 (``10**400``) count as not finite:
+    the first float operation on them overflows.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _finite_metric_value(value: Any) -> float:
+    """Return ``value`` as a finite float, or raise ValueError.
+
+    Mirror of the toolkit helper of the same name (checkpoint_integration_hex_v3):
+    a NaN best compares False against everything and would block every later
+    improvement (issue #129).
+    """
+    message = f"metric_value must be a finite real number, got {value!r}"
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        # Exact Reals beyond binary64 range (10**400, Fraction(10**400)).
+        raise ValueError(message) from exc
+    if not math.isfinite(result):
+        raise ValueError(message)
+    return result
+
+
 @dataclass
 class BestCheckpointPolicy:
     """Policy for deciding when to save a new best model.
@@ -336,8 +371,12 @@ class BestCheckpointPolicy:
     def __post_init__(self) -> None:
         if self.mode not in ("min", "max"):
             raise ValueError(f"mode must be 'min' or 'max', got {self.mode}")
-        if self.min_delta < 0:
-            raise ValueError(f"min_delta must be >= 0, got {self.min_delta}")
+        # "< 0" alone let NaN and inf through; both then made every later
+        # comparison False and blocked every new best (issue #129).
+        if not _is_finite_real(self.min_delta) or self.min_delta < 0:
+            raise ValueError(
+                f"min_delta must be a finite number >= 0, got {self.min_delta!r}"
+            )
 
     def is_better(self, current: float, best_so_far: Optional[float]) -> bool:
         if best_so_far is None:
@@ -407,7 +446,12 @@ class CheckpointIntegrationManager:
 
         Returns a report dict with 'saved': bool, 'path': str (or None),
         'is_improvement': bool, 'best_metric': float.
+
+        Raises ValueError on every rank, before any state change, if
+        ``metric_value`` is not a finite real number (issue #129): a NaN
+        first observation became the best and then blocked every later one.
         """
+        metric_value = _finite_metric_value(metric_value)
         if not self.is_main_process:
             return {"saved": False, "path": None, "is_improvement": False,
                     "best_metric": self._best_metric.get(metric_name), "reason": "not_main"}
@@ -860,6 +904,18 @@ class OperatorType(Enum):
 # split, checkpoint semantics, OperatorAdapter) is GAOT-ready.
 
 
+def _require_positive_int(value: Any, name: str) -> None:
+    """Raise unless ``value`` is an int >= 1 (bool excluded; numpy ints count).
+
+    TypeError for a non-integer (NaN, inf, 2.5, 8.0, True), ValueError for an
+    integer below 1 (issue #129).
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise TypeError(f"{name} must be an int >= 1, got {value!r}")
+    if value < 1:
+        raise ValueError(f"{name} must be an int >= 1, got {value!r}")
+
+
 @dataclass(frozen=True)
 class GAOTConfig:
     """Hyperparameters for GAOT (Wen 2025, arXiv:2505.18781, NeurIPS 2025).
@@ -922,14 +978,29 @@ class GAOTConfig:
                 f"tokenization must be one of {self._VALID_TOKENIZATION}, "
                 f"got {self.tokenization!r}"
             )
-        if self.n_scales < 1:
-            raise ValueError(f"n_scales must be >= 1, got {self.n_scales}")
+        # Integer fields (issue #129): "vit_depth < 1" is False for NaN, so
+        # NaN, inf, 2.5 and True passed as sizes; geometry_embed_dim and the
+        # latent grid entries were not checked at all ((0, 32) and (-4, 32)
+        # passed the divisibility test).
+        _require_positive_int(self.n_scales, "n_scales")
+        if len(self.latent_grid_shape) == 0:
+            raise ValueError("latent_grid_shape must not be empty")
+        for d in self.latent_grid_shape:
+            _require_positive_int(d, "latent_grid_shape entries")
+        for name in ("geometry_embed_dim", "patch_size", "vit_depth",
+                     "vit_heads", "vit_hidden_dim"):
+            _require_positive_int(getattr(self, name), name)
         if len(self.ball_radii_relative) != self.n_scales:
             raise ValueError(
                 f"ball_radii_relative has length {len(self.ball_radii_relative)}, "
                 f"expected {self.n_scales}"
             )
         for r in self.ball_radii_relative:
+            if isinstance(r, bool) or not isinstance(r, numbers.Real):
+                raise TypeError(
+                    f"ball_radii_relative entries must be real numbers, got {r!r}"
+                )
+            # Negated form: also rejects NaN (every comparison with NaN is False).
             if not (0.0 < r <= 1.0):
                 raise ValueError(
                     f"ball_radii_relative entries must be in (0,1], got {r}"
@@ -941,10 +1012,6 @@ class GAOTConfig:
                     f"ball_radii_relative must be strictly increasing, got "
                     f"{self.ball_radii_relative}"
                 )
-        if self.patch_size < 1:
-            raise ValueError(f"patch_size must be >= 1, got {self.patch_size}")
-        if self.vit_depth < 1 or self.vit_heads < 1 or self.vit_hidden_dim < 1:
-            raise ValueError("ViT dims must be >= 1")
         # Latent grid shape vs patch_size: each dim must be divisible
         for d in self.latent_grid_shape:
             if d % self.patch_size != 0:
@@ -1100,6 +1167,13 @@ class OperatorContext:
                 mins = self.coords.min(axis=0)
                 maxs = self.coords.max(axis=0)
                 diam = float(np.linalg.norm(maxs - mins))
+                # Fail closed (issue #129): NaN coords made "diam > 0" False
+                # and skipped this check silently, inf ones passed it.
+                if not math.isfinite(diam):
+                    raise ValueError(
+                        f"GAOT: coords give a non-finite domain diameter "
+                        f"({diam}); the ball radii cannot be checked"
+                    )
                 if diam > 0:
                     # Largest integration ball must fit within domain
                     max_radius_abs = cfg.ball_radii_relative[-1] * diam
