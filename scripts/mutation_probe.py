@@ -1368,11 +1368,14 @@ MUTANTS = (
            expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",
                    "test_gaot_latent_grid_shape_needs_positive_int_entries")),
     Mutant(EN, "        _require_positive_int(self.n_scales, \"n_scales\")\n",
-           "        if self.n_scales < 1:\n            raise ValueError(f\"n_scales must be >= 1, got {self.n_scales}\")\n",
+           "        if self.n_scales < 1:\n"
+           "            raise ValueError(f\"n_scales must be >= 1, got {self.n_scales}\")\n",
            ENG, expect=("test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool",)),
-    Mutant(EN, "        if len(self.latent_grid_shape) == 0:\n            raise ValueError(\"latent_grid_shape must not be empty\")\n",
+    Mutant(EN, "        if len(self.latent_grid_shape) == 0:\n"
+               "            raise ValueError(\"latent_grid_shape must not be empty\")\n",
            "", ENG, expect=("test_gaot_latent_grid_shape_needs_positive_int_entries",)),
-    Mutant(EN, "        for d in self.latent_grid_shape:\n            _require_positive_int(d, \"latent_grid_shape entries\")\n",
+    Mutant(EN, "        for d in self.latent_grid_shape:\n"
+               "            _require_positive_int(d, \"latent_grid_shape entries\")\n",
            "", ENG, expect=("test_gaot_latent_grid_shape_needs_positive_int_entries",)),
     Mutant(EN, "        for name in (\"geometry_embed_dim\", \"patch_size\", \"vit_depth\",\n",
            "        for name in (\"patch_size\", \"vit_depth\",\n", ENG,
@@ -1390,12 +1393,14 @@ MUTANTS = (
            expect=("test_non_finite_refined_input_is_refused_by_the_identity_check",)),
     # #128 (Quella Q4) shipped the NaN-safe split guards without revert mutants; one per guard (2026-12-17).
     Mutant(DS, "    if not (0.0 < val_fraction < 1.0):\n        raise ValueError(\"val_fraction must satisfy",
-           "    if val_fraction <= 0.0 or val_fraction >= 1.0:\n        raise ValueError(\"val_fraction must satisfy", SV,
+           "    if val_fraction <= 0.0 or val_fraction >= 1.0:\n"
+           "        raise ValueError(\"val_fraction must satisfy", SV,
            expect=("test_val_fraction_non_finite_and_bool_rejected_at_the_boundary",)),
     Mutant(DS, "    if isinstance(min_val_groups, bool) or not isinstance(min_val_groups, numbers.Integral):\n",
            "    if isinstance(min_val_groups, bool):\n", SV, expect=("test_min_val_groups_must_be_an_int",)),
     Mutant(DS, "    if isinstance(min_val_groups, bool) or not isinstance(min_val_groups, numbers.Integral):\n",
-           "    if not isinstance(min_val_groups, numbers.Integral):\n", SV, expect=("test_min_val_groups_must_be_an_int",)),
+           "    if not isinstance(min_val_groups, numbers.Integral):\n", SV,
+           expect=("test_min_val_groups_must_be_an_int",)),
     Mutant(DS, "    if not min_val_groups >= 1:\n", "    if not min_val_groups >= 0:\n", SV,
            expect=("test_min_val_groups_must_be_an_int",)),
 )
