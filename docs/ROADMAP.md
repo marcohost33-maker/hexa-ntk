@@ -22,6 +22,36 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Optimizer-Zustand bei float16-Parametern exakt geprueft (2026-12-18, Issue #133).** Gemessen auf `main`
+  c5ff9f9 (torch 2.6.0, CPU): float16-Gewichte, Adam, Gradient 9000 -- die Norm (in float32 akkumuliert) ist
+  endlich, das Norm-Gate laesst den Schritt durch, `exp_avg_sq` wird inf, das Gewicht bleibt fuer den Rest des
+  Laufs auf seinem Startwert, `last.pt` und `resume_last.pt` werden geschrieben. Weder das Norm-Gate noch
+  `_check_parameters_finite` sieht das. **Die im Issue empfohlene Option A (Konstruktionspruefung mit Schwelle
+  `grad_clip_max_norm > 255`) ist durch Messung falsifiziert und nicht umgesetzt:** Adams L2-Weight-Decay addiert
+  `wd * p` nach der Klemmung; mit der Standard-Klemmung 1.0, `wd = 0.5` und `p = 20000` entsteht derselbe
+  inf-Zustand. Die Aussage des Issues "float16 mit Klemmung <= 255 ist sicher" gilt also nur ohne L2-Weight-Decay
+  (AdamW, entkoppelt, ist nicht betroffen). RMSprop (`square_avg`) und AMSGrad (`max_exp_avg_sq`) frieren genauso
+  ein; SGD mit Momentum laeuft in die Gewichte ueber und wird von der Parameterpruefung gesehen. Umgesetzt ist
+  deshalb die exakte Pruefung am Zustand selbst (Option B, aber nur dort, wo sie noetig ist):
+  `HexTrainingRunner._check_optimizer_state_finite` prueft nach jedem angewandten Schritt jeden
+  Gleitkomma-Tensor in `optimizer.state` (auch in Listen und verschachtelten Dicts), wenn der Optimizer einen
+  float16-Parameter fuehrt, und wirft `NonFiniteOptimizerStateError` vor EMA-Update und Checkpoint; unter DDP ein
+  gehaltener Fehler wie die Parameterpruefung, kein neuer Kollektiv-Aufruf, kein neues Konfigurationsfeld
+  (Schalter bleibt `check_finite_params`). Fuer float32/float64/bfloat16 begrenzt die endliche Norm jedes
+  Gradientenquadrat im Wertebereich des Zustands; dort kostet die Pruefung einen dtype-Vergleich je
+  Parameter-Tensor (gemessen 0.007 ms gegen 8.8 ms der Parameterpruefung, 10.5M-Parameter-MLP), mit float16
+  18.3 ms gegen 8.2 ms. Die Norm-Pruefung beider Checks liegt jetzt in einer gemeinsamen Funktion `_all_finite`.
+  `spec/DDP_RUNNER_v1.md` v1.8 (Abschnitt 3.7). +8 Tests (`TestOptimizerStateFinite`, mit Negativkontrolle
+  "ohne Pruefung endet der Lauf und das Gewicht ist eingefroren"), +10 Mutanten (Katalog 457), M165 auf
+  `_all_finite` umgezielt. Nicht abgedeckt, dokumentiert: ein float32/float64-Zustand, der ueber den
+  Weight-Decay-Term ueberlaeuft (braucht `|wd * p|` um 1.8e19); CUDA nicht gemessen. Nebenbefund (bestehendes
+  Gate, gemessen): reines float16 mit Adams Standard-`eps = 1e-8` (rundet in float16 auf 0) liefert bei
+  Gradienten unter etwa 8e-3 sofort inf/NaN-Gewichte -- das stoppt die Parameterpruefung; unterstuetzter Weg
+  bleibt AMP mit float32-Mastergewichten. Eigene Fehler dieser Runde: (1) Empfehlung A im Issue ohne
+  Weight-Decay-Fall ausgesprochen; (2) die erste Fassung wiederholte die Norm-Zeile der Parameterpruefung, M165
+  waere damit STALE gewesen (volle Probe exit 2) -- vor dem Lauf durch eine statische Eindeutigkeitspruefung aller
+  457 Mutanten gefunden. Keine Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert.
+  _Evidenz:_ `results/2026-12-18_optimizer-state-133_local-gate.log`.
 - [x] **NaN-Gates der Engine und der Identitaetspruefung exakter Eingaben (2026-12-17, Issues #129 und #130).**
   Waechter der Form `x < schranke` lassen NaN durch (jeder Vergleich mit NaN ist False). Vor dem Fix gemessen
   (Engine `src/hexantk_v3.py`, Blob 7b2c475): `BestCheckpointPolicy(min_delta=nan|inf|True)` angenommen, NaN und

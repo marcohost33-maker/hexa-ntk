@@ -105,6 +105,13 @@ to what a healthy run computes.
 a model that is never trained data-parallel -- it or a submodule carries
 `DATA_PARALLEL_REFUSAL_ATTR`; the pinned GINO does -- is refused with
 `DataParallelRefusedError` (section 2). Nothing changes for an unmarked model.
+**Version 1.8** (2026-12-18, issue #133): with float16 parameters every optimizer state
+tensor must be finite after an applied step, else `NonFiniteOptimizerStateError`
+(section 3.7). Measured red on c5ff9f9: float16 weights, Adam, a gradient of 9000 --
+the norm (accumulated in float32) is finite, `exp_avg_sq` is inf, the weight stays at
+its start value for the rest of the run, `last.pt` and `resume_last.pt` are written.
+Applies with and without DDP. No change to a run without float16 parameters (AMP keeps
+float32 master weights); no new configuration field, no new collective.
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(distributed=True)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no
 learning claim (`spec/PREREGISTRATION_PHASE1_v1.md` stays DRAFT).
@@ -337,6 +344,32 @@ checkpoint keys carry no `module.` prefix, and validation runs no DDP collective
    `RunnerConfig(check_finite_params=False)` turns it off (a non-finite weight is
    then only seen as a NaN loss on the next step, which is skipped, not stopped);
    the field is part of the configuration digest (section 2).
+   With float16 parameters the same switch also checks the optimizer state (v1.8,
+   issue #133): after the parameter check every floating tensor in
+   `optimizer.state` must be finite, else `NonFiniteOptimizerStateError`, at the
+   same place (before the EMA update and any checkpoint; distributed a held error,
+   item 6). Why float16 only: `clip_grad_norm_` accumulates the norm in float32, so
+   the norm gate above bounds every squared gradient inside the float32/float64/
+   bfloat16 range (and an overflowing momentum reaches the weights, where the
+   parameter check sees it), but not inside float16 (maximum 65504): a gradient of
+   9000 has a finite norm and an inf square. Adam, AMSGrad and RMSprop then divide by
+   `sqrt(inf)`: the update of that entry is 0 from then on, the weight freezes
+   silently, parameters and norm stay finite. A threshold on `grad_clip_max_norm`
+   is not sufficient and was rejected (option A of the issue, falsified by
+   measurement): with Adam's L2 weight decay the optimizer adds `wd * p` after the
+   clipping, and the default clip of 1.0 with `wd = 0.5`, `p = 20000` gives the same
+   inf state. The check is therefore on the state itself, optimizer-agnostic, exact
+   like the parameter check (max-abs norm per (device, dtype) group; nested lists
+   and dicts in the state are walked). Cost, measured on the CPU (10.5M-parameter
+   MLP, Adam): without a float16 parameter one dtype comparison per parameter
+   tensor, 0.007 ms against 8.8 ms of the parameter check; with float16 parameters
+   18.3 ms against 8.2 ms (two state tensors per parameter). Not covered: a
+   float32/float64 state that overflows through the weight-decay term (needs
+   `|wd * p|` around 1.8e19 in float32); not measured on CUDA. Pure float16 training
+   stays numerically fragile beyond this check (Adam's default `eps = 1e-8` rounds
+   to 0 in float16 and a gradient below about 8e-3 underflows `exp_avg_sq`: the
+   update is inf or NaN and the parameter check stops the run at that step,
+   measured); AMP with float32 master weights is the supported route.
    Distributed, the decision needs no extra collective: it is taken after DDP's
    gradient all-reduce, and every rank reads the same reduced gradients, so a
    NaN/Inf on one rank's local gradient is in every rank's reduced gradient and

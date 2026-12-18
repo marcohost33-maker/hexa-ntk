@@ -1,0 +1,61 @@
+Issue #133 (optimizer state with float16 parameters), local gate, 2026-12-18
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.6, coverage 7.18.0, neuraloperator 2.0.0 (requirements-operator.txt), torchdata 0.11.0
+base: main c5ff9f9. No rule, threshold, registered value or line of the preregistration changed. No physics
+result is claimed. CUDA was not measured.
+
+A. Defect measured on main c5ff9f9 (probe scripts not committed)
+ A1 HexTrainingRunner, float16 weights (1.0, 2.0), Adam lr 1e-3, grad_clip_max_norm=inf, gradient (9000, 2):
+    the run finishes, last.pt and resume_last.pt are written, exp_avg_sq = [inf, 0.008], w = [1.0, 1.998]
+    (entry 0 never moved). The gradient norm 9000 is finite (accumulated in float32), the parameters are finite.
+
+B. Survey, torch.optim 2.6.0 on the CPU, float16 parameters unless noted (clip, gradient per step -> result)
+ B1 Adam, clip 255, g 60000 x2000: state finite (exp_avg_sq stalls at 48000)
+ B2 Adam, clip 300, g 60000 x20000: exp_avg_sq inf
+ B3 Adam, clip inf, g 9000 then -5: exp_avg_sq inf, parameter finite and frozen (foreach=True and False alike)
+ B4 Adam weight_decay 0.5, DEFAULT clip 1.0, w0 = 20000, g 1: exp_avg_sq inf, parameters finite
+    -> falsifies option A of the issue (a threshold on grad_clip_max_norm) and the issue's statement that
+       float16 with a clip <= 255 is safe; it holds only without L2 weight decay
+ B5 AdamW weight_decay 0.5, same start: state finite (decoupled decay does not enter the gradient)
+ B6 RMSprop, clip inf, g 9000: square_avg inf, parameter finite and frozen
+ B7 Adam amsgrad, clip inf, g 9000: exp_avg_sq and max_exp_avg_sq inf, parameter finite and frozen
+ B8 SGD momentum 0.99, clip 1000, g 1000 x400: momentum_buffer inf AND parameter -inf (parameter check sees it)
+ B9 Adagrad, clip 1, g 1 x70000: sum saturates at 2048 (float16 spacing), never inf
+ B10 Adam default eps 1e-8, g 1e-3 or 0: eps rounds to 0 in float16, exp_avg_sq underflows to 0, the parameter is
+     -inf resp. NaN after ONE step (existing parameter check stops the run)
+ B11 controls: float32 g 9000 and bfloat16 g 60000: state finite, parameters move
+ B12 float32, Adam weight_decay 1.0, w0 = 1e20, clip 1: exp_avg_sq 2e37 after two steps and rising toward 1e40
+     (inf in float32) -- the one path outside float16; not covered by the fix, documented as a limit
+
+C. Fix (runner_hex_v3.py) and evidence
+ C1 _check_optimizer_state_finite after every applied step (switch: check_finite_params), only when the
+    optimizer holds a float16 parameter; NonFiniteOptimizerStateError before the EMA update and any checkpoint.
+ C2 _all_finite: the max-abs norm test shared with _check_parameters_finite (refactor, same arithmetic).
+ C3 8 tests in test_runner_hex_v3.TestOptimizerStateFinite: 8/8 OK.
+ C4 10 new mutants (M167-M176), each KILLED by a named test of TestOptimizerStateFinite; M157, M164 and the
+    retargeted M165 (parameter check) KILLED by TestNonFiniteGradient as before. Catalogue 457, every mutation
+    site found exactly once (static check over all 457).
+ C5 cost, 10.5M-parameter MLP (50 x Linear(458, 458)), Adam, mean of 30 calls: float32 parameter check 8.829 ms,
+    state check 0.0071 ms (dtype scan only); float16 parameter check 8.239 ms, state check 18.340 ms.
+
+D. Own errors of this round
+ D1 Issue #133 recommended option A without measuring the weight-decay path (B4).
+ D2 "mutation_probe.py --help" is not an option of the script: it started the full probe in the working tree.
+    Stopped during the baseline; git status afterwards showed only the three intended files, no mutant applied.
+ D3 The first version repeated the norm line of the parameter check, so M165's site matched twice (STALE, the
+    full probe would have ended with exit 2). Found by the static uniqueness check before any probe ran.
+
+E. Local chain on the working tree of the fix commit (scripts/ci_local.py --group all, mode verify-pins,
+   2026-12-18, about 09:20-09:28Z): 20/20 steps green, groups evidence, gino, required.
+   Toolkit: "Ran 1652 tests ... OK (skipped=8)" (1654 discovered; two setUpClass skips count once each, as on
+   main: 1644/1646). Coverage TOTAL 94 %, runner_hex_v3.py 94 %. Engine gate: doctests 49/49, selftests 26/26.
+   verify_sources PASS (69 + 21 + 27), ruff clean.
+
+F. Mutation probe
+ F1 the 13 mutants of C4 run one by one before the commit: all KILLED by their named tests.
+ F2 full probe over the catalogue of 457 in a git worktree at ba673f9, 2026-12-18T11:14:45Z-12:22:02Z (67 min):
+    baseline green, 457/457 killed, exit 0. Log: results/2026-12-18_full-probe-optimizer-state-133.log.
+ F3 a first run of the same probe (start 09:28:55Z) was lost at mutant 21 of 457 when the container restarted;
+    it left a mutant applied in the discarded probe worktree only. No result of that run is used.
+
+G. GitHub CI at ba673f9 (PR #134): gate, tests (cpu), stacked gate, stacked tests (cpu), GINO smoke: 5/5 success.
