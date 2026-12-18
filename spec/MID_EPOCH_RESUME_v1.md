@@ -1,6 +1,7 @@
 # MID_EPOCH_RESUME_v1 — resume the training runner inside an epoch
 
-**Version:** 1.0 (2026-10-30)
+**Version:** 1.0 (2026-10-30); 1.1 (2026-12-18, issue #133 / Codex P2 on PR #135): finite
+normalisation statistics in the rank buffers (section 3).
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(save_every_n_steps=n > 0)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no learning
 claim. Single process and distributed (`spec/DDP_RUNNER_v1.md`).
@@ -86,7 +87,12 @@ reports (review of #94, 2-rank reproduction).
 The record is validated (`_check_mid_epoch_record`): version, epoch equal to the checkpoint's,
 `batches_done >= 0`, `0 <= n_anomalies <= batches_done`, healthy losses + skips =
 `batches_done`, uint8 RNG states, rank buffers that are tensors with the names, dtypes and
-shapes of the model's persistent buffers, epoch-start states for exactly the generators the
+shapes of the model's persistent buffers and (v1.1, with `check_finite_params`) finite
+`running_mean`/`running_var` of every normalisation layer among them, else
+`NonFiniteParameterError` inside the agreed resume (these buffers are copied over the loaded,
+already checked model state at the start of the interrupted epoch; measured before v1.1: a NaN
+`running_var` in rank 1's share resumed and the job finished on both ranks; other buffers stay
+unchecked, a -inf mask is legitimate), epoch-start states for exactly the generators the
 run's loaders have (one without its state would replay another epoch's permutation; before
 sampler-owned generators were captured, `RandomSampler(ds, generator=g)` did exactly that,
 Codex #94). A record written by another world size or for a train loader of another shape is

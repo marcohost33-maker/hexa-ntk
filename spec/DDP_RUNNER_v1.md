@@ -546,7 +546,11 @@ step. Of the buffers only those running statistics are checked: a NaN there pass
 training unnoticed (train mode normalises with the batch statistics; measured on fd02452:
 the run finished, EMA validation logged `val_loss=nan` every epoch, no best checkpoint).
 Other buffers are not checked: a persistent buffer may hold -inf on purpose (an
-attention mask). Distributed the check is part of the agreed load (`run_agreed`): every
+attention mask). With `broadcast_buffers=False` each rank's own saved buffers are copied over
+the loaded state at the start of the interrupted epoch; their normalisation statistics are
+checked the same way inside the agreed resume (`spec/MID_EPOCH_RESUME_v1.md` v1.1, Codex P2 on
+PR #135; 2-rank job `nan_rank_buffer_on_rank1`: rank 1 raises `NonFiniteParameterError`,
+rank 0 `PeerRankError`; before: both ranks finished). Distributed the check is part of the agreed load (`run_agreed`): every
 rank raises (`test_non_finite_state_in_the_resume_checkpoint_is_refused_in_the_agreed_resume`).
 **v1.3: every shared state, named (at construction and after a resume).** The weights
 are not the whole state the ranks share. Equal weights with another optimizer state (momentum buffers), learning-rate

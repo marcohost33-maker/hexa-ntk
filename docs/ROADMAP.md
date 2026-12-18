@@ -41,6 +41,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Mutanten). Kosten (`results/2026-12-18_bench-finite-checks-v2.json`, mit 458 x 458 -inf-Maske): EMA-Update 4.3 ms
   gegen 2.7 ms reines torch (float32, Schritt 45.1 ms). Falsifiziert unterwegs: eine summenbasierte statt
   max-abs-Endlichkeitspruefung brachte unter Last keinen Vorteil (nur relativ gemessen, nicht uebernommen).
+  Nachgezogen nach dem Codex-Review an bdde232 (P2, verifiziert): mit `broadcast_buffers=False` ueberschreiben die
+  rank-eigenen Puffer des Mid-Epoch-Datensatzes den geprueften Zustand; ein NaN in `running_var` von Rank 1 lief auf
+  beiden Ranks durch (gemessen, 2-Rank-gloo). Jetzt im abgestimmten Resume geprueft (`spec/MID_EPOCH_RESUME_v1.md`
+  v1.1): +2 Tests (Weltgroesse 1 mit Positiv-/Negativkontrolle, 2-Rank-Szenario), +4 Mutanten (Katalog 485), M166 auf
+  eindeutigen Kontext umgezielt.
   _Evidenz:_ `results/2026-12-18_resume-finite-133_local-gate.log`.
 - [x] **Resume prueft den geladenen Zustand auf Endlichkeit; DDP-Beleg und Kostenmessung (2026-12-18, zweite Runde zu
   #133).** Selbstpruefung von #134 fand drei Luecken. (1) **Resume ohne Endlichkeitspruefung**, gemessen auf `main`

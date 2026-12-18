@@ -559,7 +559,8 @@ MUTANTS = (
     # (issue #133: the norm moved to the shared _all_finite, same guard, retargeted)
     Mutant(RU, "    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float(\"inf\")))).all()\n",
            "    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, 2.0))).all()\n", NF),
-    Mutant(RU, "        if self.config.check_finite_params:\n", "        if True:\n", NF),
+    Mutant(RU, "        if self.config.check_finite_params:\n            self._check_parameters_finite()\n",
+           "        if True:\n            self._check_parameters_finite()\n", NF),
     # Issue #133: with float16 parameters a finite gradient norm does not bound the
     # optimizer state (Adam/RMSprop square averages overflow, the weight freezes
     # silently); the state is checked after every applied step, only then.
@@ -594,6 +595,17 @@ MUTANTS = (
     Mutant(RU, "        if not _all_finite([t for _, _, t in entries]):\n", "        if False:\n", RSF),
     Mutant(RU, "            bad = [n for n, t in weights if not bool(torch.isfinite(t).all())]\n",
            "            bad = [n for n, t in weights]\n", RSF),
+    # Codex P2 on #135: broadcast_buffers=False copies each rank's own saved buffers over the
+    # checked state; their normalisation statistics are checked inside the agreed resume.
+    Mutant(RU, "                if self.config.check_finite_params:\n                    # these overwrite",
+           "                if False:\n                    # these overwrite", W1),
+    Mutant(RU, "                if self.config.check_finite_params:\n                    # these overwrite",
+           "                if True:\n                    # these overwrite", W1),
+    Mutant(RU, '                    stats = {n for n, _ in _norm_running_stats(self.raw_model, "")}\n',
+           "                    stats = set()\n", W1),
+    Mutant(RU, "                    bad = sorted(n for n in stats & saved.keys()"
+           " if not bool(torch.isfinite(saved[n]).all()))\n",
+           "                    bad = sorted(n for n in stats & saved.keys())\n", W1),
     # Third round of #133: the running statistics of normalisation layers are checked on resume
     # (a NaN running_mean trained on, EMA validation val_loss=nan each epoch), and the EMA gives
     # buffer entries with a +/-inf the exact value instead of torch's lerp NaN (a -inf attention

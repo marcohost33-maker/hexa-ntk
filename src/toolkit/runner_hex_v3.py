@@ -1815,6 +1815,17 @@ class HexTrainingRunner:
                         f"{sorted(got)} do not match the model's persistent buffers {sorted(have)} "
                         "(names, dtypes and shapes)"
                     )
+                if self.config.check_finite_params:
+                    # these overwrite the checked statistics of the loaded state
+                    # (section 6): a NaN running_var here would train on unseen
+                    stats = {n for n, _ in _norm_running_stats(self.raw_model, "")}
+                    bad = sorted(n for n in stats & saved.keys() if not bool(torch.isfinite(saved[n]).all()))
+                    if bad:
+                        raise NonFiniteParameterError(
+                            f"resume checkpoint {resume_path}: the mid-epoch rank buffers hold non-finite "
+                            f"normalisation statistics {bad[:5]}{' ...' if len(bad) > 5 else ''} (this rank's "
+                            "own buffers, broadcast_buffers=False); refused before any training step"
+                        )
             # The RNG state of the interruption; the fast-forward through the
             # done batches consumes RNG and is followed by restoring this.
             self._resume_rng_at_step = rng_state_tensors()
