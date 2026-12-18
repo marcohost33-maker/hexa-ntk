@@ -1774,6 +1774,25 @@ class TestRefinedBaselineCurve(unittest.TestCase):
             pp.baseline_cost_accuracy_curve(self.config, self.data["u0"], self.data["uT"], self.lattice,
                                             coefficients=nudged, **kwargs)
 
+    def test_non_finite_refined_input_is_refused_by_the_identity_check(self):
+        # Issue #130: finite coefficients of alternating sign 1e308 overflow the mode sum to inf - inf = NaN.
+        # "deviation > band" was False for that NaN, so the identity check passed the field and only the
+        # solver's "u0 must be finite" stopped it, naming an input that is finite. The negated form names the row.
+        kwargs = dict(steps_grid=(1,), protocol=self.protocol, clock=_fake_clock(), refinements=(1, 2),
+                      prolongation="exact")
+        overflowing = self.data["coefficients"].copy()
+        overflowing[1] = np.where(np.arange(overflowing.shape[1]) % 2 == 0, 1e308, -1e308)
+        with np.errstate(over="ignore", invalid="ignore"), \
+                self.assertRaisesRegex(ValueError, "row 1 does not reproduce u0"):
+            pp.baseline_cost_accuracy_curve(self.config, self.data["u0"], self.data["uT"], self.lattice,
+                                            coefficients=overflowing, **kwargs)
+        u0 = np.ones(4)
+        inject = np.arange(4)
+        for bad in (np.nan, np.inf, -np.inf):
+            with self.subTest(fine_value=bad), self.assertRaisesRegex(ValueError, "row 0 does not reproduce u0"):
+                pp._check_exact_input(np.array([bad, 1.0, 1.0, 1.0]), u0, inject, row=0)
+        pp._check_exact_input(u0.copy(), u0, inject, row=0)       # positive control: the identical field passes
+
     def test_validation(self):
         base = (self.config, self.data["u0"], self.data["uT"], self.lattice)
         kwargs = dict(steps_grid=(1,), protocol=self.protocol, clock=_fake_clock())

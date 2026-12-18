@@ -22,6 +22,42 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **NaN-Gates der Engine und der Identitaetspruefung exakter Eingaben (2026-12-17, Issues #129 und #130).**
+  Waechter der Form `x < schranke` lassen NaN durch (jeder Vergleich mit NaN ist False). Vor dem Fix gemessen
+  (Engine `src/hexantk_v3.py`, Blob 7b2c475): `BestCheckpointPolicy(min_delta=nan|inf|True)` angenommen, NaN und
+  inf blockierten danach jedes neue Bestes; eine NaN-Metrik als erste Beobachtung wurde selbst das Beste (in
+  `best_loss.json` geschrieben) und blockierte alle spaeteren; `GAOTConfig` nahm `vit_depth`, `vit_heads`,
+  `vit_hidden_dim`, `geometry_embed_dim` = NaN/inf/2.5/True an, `patch_size=True`, ein leeres oder
+  nicht-positives Latent-Gitter (`(0, 32)` und `(-4, 32)` bestanden die Teilbarkeitspruefung) und bool-Radien;
+  `OperatorContext.validate(GAOT)` ueberging NaN-Koordinaten still (`diam > 0` False) und liess inf durch. Jetzt
+  (Spiegel des Toolkit-Fixes von #40): `min_delta` endlich, reell, >= 0, kein bool (ValueError);
+  `save_best_model_checkpoint_raw` prueft die Metrik als erste Anweisung, auf jedem Rank und vor jeder
+  Zustandsaenderung (ValueError); GAOT-Ganzzahlfelder und Latent-Gitter-Eintraege ganze Zahlen >= 1 (TypeError
+  fuer NaN, inf, 2.5, 8.0, True; ValueError unter 1; numpy-Ganzzahlen gelten), Gitter nicht leer, Radien reell
+  und kein bool; ein nicht-endlicher Durchmesser faellt geschlossen aus. Verhaltensaenderungen: `min_delta="x"`
+  wirft ValueError statt TypeError; ganzzahlige Floats wie `8.0` sind fuer GAOT-Ganzzahlfelder nicht mehr
+  zulaessig. Die Metrik-Annahme bleibt die des Toolkits (`float(value)`, also auch `"0.5"` und `True`) -- eine
+  Verschaerfung betrifft beide Kopien und ist eigene Arbeit. #130 (`phase1_protocol_hex_v3._check_exact_input`):
+  endliche Koeffizienten mit wechselndem Vorzeichen 1e308 laufen in der Moden-Summe ueber (inf - inf = NaN);
+  `deviation > band` war False, die Identitaetspruefung liess das Feld durch, und erst der Loeser meldete
+  "u0 must be finite" fuer ein endliches u0. Jetzt die negierte Form `not deviation <= band`; fuer endliche
+  Abweichungen identisch, die registrierten Orakelberichte (an ihre Commits gebunden, `_source_revision`)
+  bleiben unberuehrt. Provenance geprueft: kein Orakel und kein Test bindet die Bytes des Moduls, nur
+  `SOURCES.md` (neue Zeile). Tests 1646 (+7 `TestEngineNanGates`, +1 in `TestRefinedBaselineCurve`), Mutanten 447
+  (+17 Engine, +1 Identitaetspruefung, +4 fuer die Split-Waechter aus #128, die keinen Revert-Nachweis hatten;
+  M191 auf die neue Form umgezielt), jeder einzeln KILLED durch seinen benannten Test; volle Probe an 5610999:
+  447/447 KILLED, Baseline gruen, exit 0, 103 min (`results/2026-12-17_full-probe-nan-gates-129-130.log`). Eigener
+  Fehler: CI-Gate rot an 5610999 (ruff E501 in fuenf neuen Mutantenzeilen), behoben in 0eef9f3, Katalog
+  inhaltsgleich. Lokale Kette an 0eef9f3: 20/20 Schritte gruen (4 stateful-loader-Schritte nach Installation des
+  torchdata-Pins nachgeholt). Falsifiziert (Bericht
+  R2-Reaudit, "Adam-Zustand kann inf werden, Parameter bleiben endlich"): im Runner laeuft das Norm-Gate vor
+  jedem Optimizer-Schritt; jedes `g_i^2 <= ||g||^2` ist dann endlich, und ein ueberlaufendes `||g||` ist selbst
+  inf und ueberspringt den Schritt (torch 2.6.0 auf CPU gemessen: `clip_grad_norm_` liefert inf fuer `g = 1e20` in fp32,
+  auch mit `max_norm=inf`; die Quadratsumme laeuft in der Genauigkeit der Gradienten). N5 (log-log-Interpolation hebt die Front an) war bereits umgesetzt: `refinement_sensitivity`
+  berichtet `attained_points` (e_best(t) = min{e_i : t_i <= t}) und `block_envelope` (Front je Block), PR #116/#118.
+  Offen: Spiegelung der Engine nach coworker-dde (Blob c22affb, AGENTS.md). Evidenz:
+  `results/2026-12-17_nan-gates-129-130_local-gate.log`.
+
 - [x] **Mutationsprobe: Baseline meldet uebersprungene Zieltests (2026-12-10, Befund aus der vollen Probe des
   Orakels v5).** Ein uebersprungener Test besteht. Die volle Probe an 07326c2 lief ohne das optionale Backend
   `neuraloperator` 84 Minuten und meldete dann M418 SURVIVED (419/420, exit 1): sein erwarteter Test

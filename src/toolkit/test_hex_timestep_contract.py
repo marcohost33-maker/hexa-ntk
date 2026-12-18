@@ -219,6 +219,111 @@ class TestExactOperandsBeyondBinary64(unittest.TestCase):
                 engine.hex_positivity_max_dt(1.0, 1.0, bad_safety)
 
 
+class TestEngineNanGates(unittest.TestCase):
+    """Issue #129: engine guards written as ``x < bound`` let NaN, inf and bool through.
+
+    Every comparison with NaN is False, so ``min_delta < 0``, ``vit_depth < 1``
+    and ``diam > 0`` passed NaN silently. Each guard below has a revert mutant in
+    scripts/mutation_probe.py that names the test pinning it.
+    """
+
+    _NOT_FINITE = (float("nan"), float("inf"), float("-inf"), 10 ** 400)
+
+    def test_min_delta_must_be_a_finite_real_at_least_zero(self):
+        for bad in (*self._NOT_FINITE, True, False, "x", None, -1e-9, np.float64("nan")):
+            with self.subTest(min_delta=bad), self.assertRaisesRegex(ValueError, "min_delta must be a finite"):
+                engine.BestCheckpointPolicy(mode="min", min_delta=bad)
+        for good in (0, 0.0, -0.0, 1e-4, Fraction(1, 10), np.float64(0.5), np.int64(2)):
+            with self.subTest(min_delta=good):
+                self.assertEqual(engine.BestCheckpointPolicy(mode="max", min_delta=good).min_delta, good)
+        # is_better is unchanged: strict improvement by more than min_delta, first observation always better.
+        policy = engine.BestCheckpointPolicy(mode="min", min_delta=0.1)
+        self.assertTrue(policy.is_better(0.5, None))
+        self.assertTrue(policy.is_better(0.39, 0.5))
+        self.assertFalse(policy.is_better(0.45, 0.5))
+
+    def _manager(self, directory: str, *, main: bool = True):
+        return engine.CheckpointIntegrationManager(output_dir=directory, is_main_process=main)
+
+    def _save(self, manager, value, epoch=0):
+        return manager.save_best_model_checkpoint_raw(
+            model_state_dict={"w": [1.0]}, metric_value=value, metric_name="loss", epoch=epoch,
+            policy=engine.BestCheckpointPolicy(mode="min", min_delta=0.0))
+
+    def test_non_finite_metric_is_refused_before_any_state_change(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            manager = self._manager(d)
+            for bad in self._NOT_FINITE:
+                with self.subTest(first_metric=bad), self.assertRaisesRegex(ValueError, "metric_value must be"):
+                    self._save(manager, bad)
+            # Before the fix a NaN first observation became the best and blocked every later one.
+            self.assertEqual(sorted(Path(d).iterdir()), [])
+            self.assertEqual(manager._best_metric, {})
+            self.assertTrue(self._save(manager, 0.5)["saved"])
+            with self.assertRaisesRegex(ValueError, "metric_value must be"):
+                self._save(manager, float("nan"), epoch=1)
+            self.assertEqual(manager._best_metric, {"loss": 0.5})
+            report = self._save(manager, 0.4, epoch=2)
+            self.assertTrue(report["saved"])
+            self.assertEqual(report["best_metric"], 0.4)
+
+    def test_non_finite_metric_is_refused_on_every_rank(self):
+        # The guard runs before the rank check, so a non-main rank fails exactly where rank 0 does.
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            worker = self._manager(d, main=False)
+            for bad in self._NOT_FINITE:
+                with self.subTest(metric=bad), self.assertRaisesRegex(ValueError, "metric_value must be"):
+                    self._save(worker, bad)
+            self.assertEqual(self._save(worker, 0.5)["reason"], "not_main")
+
+    def test_gaot_integer_fields_refuse_nan_inf_fractions_floats_and_bool(self):
+        fields = ("geometry_embed_dim", "patch_size", "vit_depth", "vit_heads", "vit_hidden_dim", "n_scales")
+        for name in fields:
+            for bad in (float("nan"), float("inf"), 2.5, 8.0, True):
+                with self.subTest(field=name, value=bad), self.assertRaisesRegex(TypeError, f"{name} must be an int"):
+                    engine.GAOTConfig(**{name: bad})
+            for bad in (0, -1):
+                with self.subTest(field=name, value=bad), self.assertRaisesRegex(ValueError, f"{name} must be an int"):
+                    engine.GAOTConfig(**{name: bad})
+        for name in ("geometry_embed_dim", "patch_size", "vit_depth", "vit_heads", "vit_hidden_dim"):
+            with self.subTest(field=name, value="np.int64"):
+                self.assertEqual(getattr(engine.GAOTConfig(**{name: np.int64(4)}), name), 4)
+        self.assertEqual(engine.GAOTConfig(n_scales=np.int64(3)).n_scales, 3)
+
+    def test_gaot_latent_grid_shape_needs_positive_int_entries(self):
+        with self.assertRaisesRegex(ValueError, "latent_grid_shape must not be empty"):
+            engine.GAOTConfig(latent_grid_shape=())
+        # (0, 32) and (-4, 32) passed the divisibility test before (0 % 4 == 0, -4 % 4 == 0).
+        for bad in ((0, 32), (-4, 32)):
+            with self.subTest(shape=bad), self.assertRaisesRegex(ValueError, "latent_grid_shape entries"):
+                engine.GAOTConfig(latent_grid_shape=bad)
+        for bad in ((32.0, 32), (True, 32), (float("nan"), 32)):
+            with self.subTest(shape=bad), self.assertRaisesRegex(TypeError, "latent_grid_shape entries"):
+                engine.GAOTConfig(latent_grid_shape=bad)
+        self.assertEqual(engine.GAOTConfig(latent_grid_shape=(np.int64(16), 16, 16)).dim(), 3)
+
+    def test_gaot_radii_refuse_bool_and_non_real(self):
+        for bad in ((0.08, 0.16, True), (0.08, 0.16, "0.32")):
+            with self.subTest(radii=bad), self.assertRaisesRegex(TypeError, "ball_radii_relative entries"):
+                engine.GAOTConfig(ball_radii_relative=bad)
+        for bad in ((0.08, 0.16, float("nan")), (0.08, 0.16, float("inf")), (0.0, 0.16, 0.32)):
+            with self.subTest(radii=bad), self.assertRaisesRegex(ValueError, "ball_radii_relative entries"):
+                engine.GAOTConfig(ball_radii_relative=bad)
+
+    def test_gaot_coords_with_non_finite_diameter_fail_closed(self):
+        rng = np.random.default_rng(129)
+        coords = rng.random((100, 2))
+        context = dict(x=np.zeros((2, 100, 3)), shared_geometry=True, gaot_config=engine.GAOTConfig())
+        engine.OperatorContext(coords=coords, **context).validate(engine.OperatorType.GAOT)  # positive control
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            poisoned = coords.copy()
+            poisoned[17, 1] = bad
+            with self.subTest(coordinate=bad), self.assertRaisesRegex(ValueError, "non-finite domain diameter"):
+                engine.OperatorContext(coords=poisoned, **context).validate(engine.OperatorType.GAOT)
+
+
 class TestDocsContract(unittest.TestCase):
     def test_agents_quoted_hook_anchor_resolves(self):
         agents = (_ROOT / "AGENTS.md").read_text(encoding="utf-8")

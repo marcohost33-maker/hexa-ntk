@@ -541,7 +541,9 @@ _REFINED_INPUT_ULPS = 64.0
 def _check_exact_input(fine_u0: np.ndarray, u0: np.ndarray, inject: np.ndarray, *, row: int) -> None:
     deviation = float(np.max(np.abs(fine_u0[inject] - u0)))
     scale = max(float(np.max(np.abs(u0))), np.finfo(np.float64).tiny)
-    if deviation > _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:
+    # Negated form (issue #130): finite coefficients can still overflow the mode sum to inf - inf = NaN,
+    # and "deviation > band" is False for NaN, so that field passed as reproducing u0.
+    if not deviation <= _REFINED_INPUT_ULPS * np.finfo(np.float64).eps * scale:
         raise ValueError(
             f"coefficients row {row} does not reproduce u0 on the evaluation nodes "
             f"(max deviation {deviation:.3e}): the refined solve would start from another initial condition")
