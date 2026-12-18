@@ -94,6 +94,8 @@ FRR = "test_phase1_protocol_hex_v3.TestFairRefinementAndRichardson"
 ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
 NF = "test_runner_hex_v3.TestNonFiniteGradient"
 OSF = "test_runner_hex_v3.TestOptimizerStateFinite"
+RSF = "test_runner_hex_v3.TestResumeStateFinite"
+EIB = "test_ema_hex_v3.TestInfiniteBuffers"
 CS = "test_runner_hex_v3.TestConsecutiveSkips"
 SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
 RSE = "test_phase1_protocol_hex_v3.TestRefinementSensitivity"
@@ -557,7 +559,8 @@ MUTANTS = (
     # (issue #133: the norm moved to the shared _all_finite, same guard, retargeted)
     Mutant(RU, "    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float(\"inf\")))).all()\n",
            "    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, 2.0))).all()\n", NF),
-    Mutant(RU, "        if self.config.check_finite_params:\n", "        if True:\n", NF),
+    Mutant(RU, "        if self.config.check_finite_params:\n            self._check_parameters_finite()\n",
+           "        if True:\n            self._check_parameters_finite()\n", NF),
     # Issue #133: with float16 parameters a finite gradient norm does not bound the
     # optimizer state (Adam/RMSprop square averages overflow, the weight freezes
     # silently); the state is checked after every applied step, only then.
@@ -566,10 +569,11 @@ MUTANTS = (
                "for p in group[\"params\"]):\n", "        if True:\n", OSF),
     Mutant(RU, "        if not any(p.dtype == torch.float16 for group in self.optimizer.param_groups "
                "for p in group[\"params\"]):\n", "        if False:\n", OSF),
-    Mutant(RU, "                   if t.numel() and (t.is_floating_point() or t.is_complex())]\n",
-           "                   if t.is_floating_point() or t.is_complex()]\n", OSF),
+    # (second round: entries and labels moved into helpers shared with the resume check, retargeted)
+    Mutant(RU, "                if t.numel() and (t.is_floating_point() or t.is_complex())]\n",
+           "                if t.is_floating_point() or t.is_complex()]\n", OSF),
     Mutant(RU, "        if _all_finite([t for _, _, t in entries]):\n", "        if True:\n", OSF),
-    Mutant(RU, "               if not bool(torch.isfinite(t).all())]\n", "               if True]\n", OSF),
+    Mutant(RU, "                if not bool(torch.isfinite(t).all())]\n", "                if True]\n", OSF),
     Mutant(RU, "        if not isinstance(state, dict):\n            continue\n",
            "        if not isinstance(state, dict):\n            pass\n", OSF),
     Mutant(RU, "                elif isinstance(item, dict):\n                    stack.extend(item.values())\n",
@@ -577,6 +581,66 @@ MUTANTS = (
     Mutant(RU, "                elif isinstance(item, (list, tuple)):\n                    stack.extend(item)\n",
            "                elif isinstance(item, (list, tuple)):\n                    pass\n", OSF),
     Mutant(RU, "                    yield param, key, item\n", "                    yield None, key, item\n", OSF),
+    # Second round of #133: a resume checkpoint is checked once after loading (weights, EMA
+    # weights, optimizer state, every dtype); without it an inf float32 state resumed and froze
+    # its weight silently, and load_state_dict casts a finite float32 state above 65504 to inf.
+    Mutant(RU, "        self._check_resumed_state_finite(resume_path)\n", "        pass\n", RSF),
+    Mutant(RU, "        if not self.config.check_finite_params:\n            return\n        weights = ",
+           "        if False:\n            return\n        weights = ", RSF),
+    Mutant(RU, "        if self.ema_model is not None:\n            weights += [",
+           "        if False:\n            weights += [", RSF),
+    Mutant(RU, "for n, p in weights if p.numel() and (p.is_floating_point() or p.is_complex())]\n",
+           "for n, p in weights if p.is_floating_point() or p.is_complex()]\n", RSF),
+    Mutant(RU, "        if not _all_finite([t for _, t in weights]):\n", "        if False:\n", RSF),
+    Mutant(RU, "        if not _all_finite([t for _, _, t in entries]):\n", "        if False:\n", RSF),
+    Mutant(RU, "            bad = [n for n, t in weights if not bool(torch.isfinite(t).all())]\n",
+           "            bad = [n for n, t in weights]\n", RSF),
+    # Codex P2 on #135: broadcast_buffers=False copies each rank's own saved buffers over the
+    # checked state; their normalisation statistics are checked inside the agreed resume.
+    Mutant(RU, "                if self.config.check_finite_params:\n                    # these overwrite",
+           "                if False:\n                    # these overwrite", W1),
+    Mutant(RU, "                if self.config.check_finite_params:\n                    # these overwrite",
+           "                if True:\n                    # these overwrite", W1),
+    Mutant(RU, '                    stats = {n for n, _ in _norm_running_stats(self.raw_model, "")}\n',
+           "                    stats = set()\n", W1),
+    Mutant(RU, "                    bad = sorted(n for n in stats & saved.keys()"
+           " if not bool(torch.isfinite(saved[n]).all()))\n",
+           "                    bad = sorted(n for n in stats & saved.keys())\n", W1),
+    # Third round of #133: the running statistics of normalisation layers are checked on resume
+    # (a NaN running_mean trained on, EMA validation val_loss=nan each epoch), and the EMA gives
+    # buffer entries with a +/-inf the exact value instead of torch's lerp NaN (a -inf attention
+    # mask turned NaN on the second update).
+    Mutant(RU, '        weights += _norm_running_stats(self.raw_model, "")\n', "", RSF),
+    Mutant(RU, '            weights += _norm_running_stats(self.ema_model.module, "ema:")\n',
+           "            pass\n", RSF),
+    Mutant(RU, '            for key in ("running_mean", "running_var"):\n',
+           '            for key in ("running_mean",):\n', RSF),
+    Mutant(RU, "                if isinstance(t, torch.Tensor) and not nn.parameter.is_lazy(t):\n",
+           "                if isinstance(t, torch.Tensor):\n", RSF),
+    Mutant(RU, "                if isinstance(t, torch.Tensor) and not nn.parameter.is_lazy(t):\n",
+           "                if not nn.parameter.is_lazy(t):\n", RSF),
+    Mutant(RU, '(f"{prefix}{name}.{key}" if name else f"{prefix}{key}", t)',
+           '(f"{prefix}{name}.{key}", t)', RSF),
+    Mutant("ema_hex_v3.py", "            multi_avg_fn = _exact_on_infinite_buffers(multi_avg_fn, decay, ema_module)\n",
+           "            pass\n", EIB),
+    Mutant("ema_hex_v3.py", '        ema_module["module"] = ema_model.module\n', "", EIB),
+    Mutant("ema_hex_v3.py",
+           "        buffers = {b.data_ptr() for b in module.buffers()} if module is not None else set()\n",
+           "        buffers = {b.data_ptr() for b in module.parameters()} if module is not None else set()\n",
+           EIB),
+    Mutant("ema_hex_v3.py", "            if e.data_ptr() not in buffers:\n                continue\n", "", EIB),
+    Mutant("ema_hex_v3.py", "            sel = (inf_e | inf_m) & ~torch.isnan(e) & ~torch.isnan(m)\n",
+           "            sel = (inf_e | inf_m) & ~torch.isnan(m)\n", EIB),
+    Mutant("ema_hex_v3.py", "            sel = (inf_e | inf_m) & ~torch.isnan(e) & ~torch.isnan(m)\n",
+           "            sel = (inf_e | inf_m) & ~torch.isnan(e)\n", EIB),
+    Mutant("ema_hex_v3.py", "            if weight == 0.0:\n", "            if False:\n", EIB),
+    Mutant("ema_hex_v3.py", "            elif weight == 1.0:\n", "            elif False:\n", EIB),
+    Mutant("ema_hex_v3.py", "                target = torch.where(inf_m, m, e)\n",
+           "                target = e.clone()\n", EIB),
+    Mutant("ema_hex_v3.py",
+           '                target = torch.where(inf_e & inf_m & (e != m), torch.full_like(e, float("nan")), target)\n',
+           "                pass\n", EIB),
+    Mutant("ema_hex_v3.py", "            e.copy_(torch.where(sel, target, e))\n", "            pass\n", EIB),
     # (the round-2b is_enabled() guard is gone: since HX102-02 a non-finite norm skips
     # before scaler.step, so a disabled scaler behaves like none and its mutant was
     # equivalent -- M167 survived the full probe on 3ba3835; the behaviour stays pinned by

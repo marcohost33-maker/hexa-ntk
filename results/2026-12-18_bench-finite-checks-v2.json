@@ -1,0 +1,125 @@
+{
+  "schema": "hexantk/bench-finite-checks/v2",
+  "torch": "2.6.0+cu124",
+  "python": "3.12.3",
+  "machine": "x86_64",
+  "threads": 4,
+  "flush_denormal": true,
+  "reps": 30,
+  "warmup": 3,
+  "model": "50 x Linear(458, 458), Adam, batch 64, CPU",
+  "results": [
+    {
+      "dtype": "float32",
+      "sanity": {
+        "output_rms": 0.49648067355155945,
+        "grads_finite": true,
+        "grads_nonzero": true,
+        "ema_mask_kept": true,
+        "ema_torch_mask_nan": true
+      },
+      "parameters": 10511100,
+      "state_tensors": 300,
+      "state_elements": 21022300,
+      "timings": {
+        "train_step": {
+          "median_ms": 45.1499,
+          "iqr_ms": 5.1292
+        },
+        "check_parameters": {
+          "median_ms": 9.7124,
+          "iqr_ms": 0.5812
+        },
+        "check_optimizer_state": {
+          "median_ms": 0.007,
+          "iqr_ms": 0.0001
+        },
+        "check_resumed_state": {
+          "median_ms": 31.0955,
+          "iqr_ms": 1.5608
+        },
+        "alt_state_isfinite_per_tensor": {
+          "median_ms": 25.2722,
+          "iqr_ms": 0.9885
+        },
+        "alt_state_isfinite_cat": {
+          "median_ms": 67.2993,
+          "iqr_ms": 2.6279
+        },
+        "ema_update": {
+          "median_ms": 4.2805,
+          "iqr_ms": 0.4078
+        },
+        "ema_update_torch_plain": {
+          "median_ms": 2.744,
+          "iqr_ms": 1.0944
+        }
+      },
+      "share_of_step": {
+        "check_parameters": 0.2151,
+        "check_optimizer_state": 0.0002,
+        "check_resumed_state": 0.6887,
+        "alt_state_isfinite_per_tensor": 0.5597,
+        "alt_state_isfinite_cat": 1.4906,
+        "ema_update": 0.0948,
+        "ema_update_torch_plain": 0.0608
+      }
+    },
+    {
+      "dtype": "float16",
+      "sanity": {
+        "output_rms": 2.457102060317993,
+        "grads_finite": true,
+        "grads_nonzero": true,
+        "ema_mask_kept": true,
+        "ema_torch_mask_nan": true
+      },
+      "parameters": 10511100,
+      "state_tensors": 300,
+      "state_elements": 21022300,
+      "timings": {
+        "train_step": {
+          "median_ms": 23.9733,
+          "iqr_ms": 1.1245
+        },
+        "check_parameters": {
+          "median_ms": 7.5088,
+          "iqr_ms": 0.2907
+        },
+        "check_optimizer_state": {
+          "median_ms": 16.1519,
+          "iqr_ms": 1.1427
+        },
+        "check_resumed_state": {
+          "median_ms": 23.8066,
+          "iqr_ms": 1.0245
+        },
+        "alt_state_isfinite_per_tensor": {
+          "median_ms": 17.3156,
+          "iqr_ms": 1.4487
+        },
+        "alt_state_isfinite_cat": {
+          "median_ms": 58.1555,
+          "iqr_ms": 8.1548
+        },
+        "ema_update": {
+          "median_ms": 3.5082,
+          "iqr_ms": 0.9059
+        },
+        "ema_update_torch_plain": {
+          "median_ms": 2.0867,
+          "iqr_ms": 0.563
+        }
+      },
+      "share_of_step": {
+        "check_parameters": 0.3132,
+        "check_optimizer_state": 0.6737,
+        "check_resumed_state": 0.993,
+        "alt_state_isfinite_per_tensor": 0.7223,
+        "alt_state_isfinite_cat": 2.4258,
+        "ema_update": 0.1463,
+        "ema_update_torch_plain": 0.087
+      }
+    }
+  ]
+}

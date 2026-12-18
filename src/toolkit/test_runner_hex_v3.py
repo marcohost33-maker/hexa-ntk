@@ -34,6 +34,7 @@ from runner_hex_v3 import (
     RunnerConfig,
     TrainingAnomalyDetector,
     dump_replay_capsule_safe,
+    _norm_running_stats,
 )
 
 
@@ -51,6 +52,19 @@ class _TinyModel(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.lin(x)
+
+
+class _NormModel(nn.Module):
+    """_TinyModel plus a BatchNorm1d and a -inf mask buffer (the shape of a causal attention mask)."""
+
+    def __init__(self, in_features: int = 4, out_features: int = 2) -> None:
+        super().__init__()
+        self.lin = nn.Linear(in_features, out_features)
+        self.norm = nn.BatchNorm1d(out_features)
+        self.register_buffer("mask", torch.full((out_features,), -float("inf")))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.norm(self.lin(x)) + torch.where(torch.isinf(self.mask), 0.0, self.mask)
 
 
 class _DictDataset(Dataset):
@@ -1886,6 +1900,156 @@ class TestOptimizerStateFinite(unittest.TestCase):
         owners = {float(tensor): param for param, _, tensor in runner_hex_v3._optimizer_state_tensors(_Fake())}
         self.assertIs(owners[4.0], b)
         self.assertIs(owners[2.0], a)
+
+
+class TestResumeStateFinite(unittest.TestCase):
+    """A resume checkpoint is checked once, right after loading, for every dtype:
+    weights, EMA weights and the optimizer state. Measured red against 523568c:
+    a float32 checkpoint whose Adam ``exp_avg_sq`` is inf resumed, the weight
+    stayed frozen to the end and the run wrote new checkpoints; a float16 one
+    was caught only after the next optimizer step, blamed on that step."""
+
+    def _checkpoint(self, out: Path, edit, *, model_dtype=torch.float32, model_cls=_TinyModel) -> Path:
+        torch.manual_seed(0)
+        model = model_cls().to(model_dtype)
+        runner = HexTrainingRunner(
+            RunnerConfig(output_dir=str(out), num_epochs=1), model,
+            torch.optim.Adam(model.parameters(), lr=1e-3), *_make_loaders(n=4, batch_size=2), device="cpu",
+            loss_fn=lambda pred, target: ((pred.float() - target.float()) ** 2).mean(),
+        )
+        runner.run()
+        path = out / "checkpoints" / "resume_last.pt"
+        payload = torch.load(path, weights_only=False)
+        edit(payload)
+        torch.save(payload, path)
+        return path
+
+    def _resume(self, out: Path, path: Path, *, model_dtype=torch.float32, model_cls=_TinyModel,
+                **cfg) -> HexTrainingRunner:
+        torch.manual_seed(1)
+        model = model_cls().to(model_dtype)
+        return HexTrainingRunner(
+            RunnerConfig(output_dir=str(out), num_epochs=3, resume_from=str(path), resume_trusted=True, **cfg),
+            model, torch.optim.Adam(model.parameters(), lr=1e-3), *_make_loaders(n=4, batch_size=2),
+            device="cpu", loss_fn=lambda pred, target: ((pred.float() - target.float()) ** 2).mean(),
+        )
+
+    @staticmethod
+    def _inf_state(payload) -> None:
+        for state in payload["optimizer_state_dict"]["state"].values():
+            state["exp_avg_sq"].view(-1)[0] = float("inf")
+
+    def test_inf_float32_state_is_refused_before_any_step(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            path = self._checkpoint(root / "a", self._inf_state)
+            runner = self._resume(root / "b", path)
+            expected = r"resume_last\.pt holds a non-finite optimizer state \['lin\.weight\.exp_avg_sq'"
+            with self.assertRaisesRegex(NonFiniteOptimizerStateError, expected):
+                runner.maybe_resume()
+            self.assertEqual(sorted((root / "b").rglob("*.pt")), [])
+
+    def test_without_the_check_the_resumed_weight_freezes_silently(self) -> None:
+        # negative control (opt-out): the run resumes and finishes, the entry with
+        # the inf state never moves again
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            path = self._checkpoint(root / "a", self._inf_state)
+            runner = self._resume(root / "b", path, check_finite_params=False)
+            runner.maybe_resume()
+            frozen = float(runner.raw_model.lin.weight.view(-1)[0])
+            moved = runner.raw_model.lin.weight.view(-1)[1:].detach().clone()
+            runner.run()
+            self.assertEqual(float(runner.raw_model.lin.weight.view(-1)[0]), frozen)
+            self.assertFalse(torch.equal(runner.raw_model.lin.weight.view(-1)[1:].detach(), moved))
+            self.assertTrue(sorted((root / "b").rglob("*.pt")))
+
+    def test_float32_state_above_65504_becomes_inf_when_loaded_into_float16(self) -> None:
+        # Optimizer.load_state_dict casts the state to the parameter dtype: finite
+        # in the file, inf after loading, before any step
+        def large(payload) -> None:
+            for state in payload["optimizer_state_dict"]["state"].values():
+                state["exp_avg_sq"].fill_(1e5)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            path = self._checkpoint(root / "a", large)
+            payload = torch.load(path, weights_only=False)
+            self.assertTrue(all(bool(torch.isfinite(st["exp_avg_sq"]).all())
+                                for st in payload["optimizer_state_dict"]["state"].values()))
+            with self.assertRaisesRegex(NonFiniteOptimizerStateError, r"exp_avg_sq"):
+                self._resume(root / "b", path, model_dtype=torch.float16).maybe_resume()
+            self._resume(root / "c", path).maybe_resume()  # positive control: float32 keeps 1e5
+
+    def test_non_finite_weights_and_ema_weights_are_refused(self) -> None:
+        def weight(payload) -> None:
+            payload["model_state_dict"]["lin.bias"][1] = float("nan")
+
+        def ema(payload) -> None:
+            payload["ema_state_dict"]["module.lin.weight"][0, 0] = -float("inf")
+
+        for edit, name in ((weight, r"\['lin\.bias'\]"), (ema, r"\['ema:lin\.weight'\]")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                path = self._checkpoint(root / "a", edit)
+                with self.assertRaisesRegex(NonFiniteParameterError, rf"non-finite weight\(s\) {name}"):
+                    self._resume(root / "b", path).maybe_resume()
+
+    def test_non_finite_norm_running_stats_are_refused_but_a_minus_inf_mask_is_not(self) -> None:
+        # measured red on fd02452: a NaN running_mean resumed, the run finished
+        # (train mode uses the batch statistics), validation logged val_loss=nan
+        def stat(key, ema=False):
+            def edit(payload) -> None:
+                state = payload["ema_state_dict"] if ema else payload["model_state_dict"]
+                state[("module." if ema else "") + f"norm.{key}"][1] = float("nan")
+            return edit
+
+        cases = ((stat("running_mean"), r"\['norm\.running_mean'\]"),
+                 (stat("running_var"), r"\['norm\.running_var'\]"),
+                 (stat("running_mean", ema=True), r"\['ema:norm\.running_mean'\]"))
+        for edit, name in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                path = self._checkpoint(root / "a", edit, model_cls=_NormModel)
+                with self.assertRaisesRegex(NonFiniteParameterError, rf"non-finite weight\(s\) {name}"):
+                    self._resume(root / "b", path, model_cls=_NormModel).maybe_resume()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # positive control: the -inf mask buffer resumes and trains
+            root = Path(tmpdir)
+            path = self._checkpoint(root / "a", lambda payload: None, model_cls=_NormModel)
+            runner = self._resume(root / "b", path, model_cls=_NormModel)
+            self.assertIsNotNone(runner.maybe_resume())
+            self.assertTrue(bool(torch.isinf(runner.raw_model.mask).all()))
+            result = runner.run()
+            self.assertTrue(bool(torch.isfinite(runner.raw_model.norm.running_mean).all()))
+            # the EMA keeps the mask -inf (ema_hex_v3), so the EMA validation is finite
+            self.assertTrue(bool(torch.isinf(runner.ema_model.module.mask).all()))
+            self.assertTrue(result["history"]["val"] and all(
+                math.isfinite(v["val_loss"]) and v["used_ema"] for v in result["history"]["val"]))
+
+    def test_norm_running_stats_selection(self) -> None:
+        # untracked statistics, layers without running stats and lazy layers are left out
+        model = nn.Sequential(nn.BatchNorm1d(3), nn.BatchNorm1d(3, track_running_stats=False),
+                              nn.InstanceNorm1d(3, track_running_stats=True), nn.LayerNorm(3),
+                              nn.LazyBatchNorm1d())
+        model.register_buffer("mask", torch.full((3,), -float("inf")))
+        self.assertEqual([n for n, _ in _norm_running_stats(model, "p:")],
+                         ["p:0.running_mean", "p:0.running_var", "p:2.running_mean", "p:2.running_var"])
+        self.assertEqual([n for n, _ in _norm_running_stats(nn.BatchNorm2d(2), "")], ["running_mean", "running_var"])
+
+    def test_clean_checkpoint_with_an_empty_parameter_resumes(self) -> None:
+        # positive control: a healthy checkpoint passes; an empty parameter (whose
+        # inf norm is undefined) is left out instead of raising
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            path = self._checkpoint(root / "a", lambda payload: None)
+            runner = self._resume(root / "b", path)
+            self.assertIsNotNone(runner.maybe_resume())
+            self.assertEqual(runner.global_step, 2)
+            runner.raw_model.register_parameter("empty", nn.Parameter(torch.zeros(0)))
+            runner.ema_model.module.register_parameter("empty", nn.Parameter(torch.zeros(0)))
+            runner.optimizer.state[runner.raw_model.lin.bias]["empty"] = torch.zeros(0)
+            runner._check_resumed_state_finite(path)
 
 
 if __name__ == "__main__":

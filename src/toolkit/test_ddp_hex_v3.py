@@ -1417,6 +1417,33 @@ class TestWorldSizeOne(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"do not match the model's persistent buffers \['scale'\]"):
                 resumed.run()
 
+    def test_non_finite_norm_statistics_in_the_rank_buffers_are_refused(self) -> None:
+        # broadcast_buffers=False: each rank resumes its own buffers from the
+        # mid-epoch record, copied over the checked model state at the start of the
+        # interrupted epoch; their running statistics are checked inside the agreed
+        # resume (Codex P2 on #135; red without the check: the resume went on)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            kw = {"ddp_kw": {"broadcast_buffers": False}}
+            with self.assertRaises(_Preempted):
+                _mid_runner(0, 1, out, crash_at=3, **kw).run()
+            path = out / "checkpoints" / "resume_last.pt"
+            payload = torch.load(path, weights_only=False)
+            # positive control: the clean record (finite statistics) resumes
+            _mid_runner(0, 1, out / "clean", resume_from=str(path), resume_trusted=True, **kw).run()
+            buffers = payload["extra"]["mid_epoch"]["rank_buffers"]
+            self.assertTrue(bool(torch.isfinite(payload["model_state_dict"]["net.1.running_mean"]).all()))
+            buffers["net.1.running_var"][0][2] = float("nan")
+            torch.save(payload, path)
+            resumed = _mid_runner(0, 1, out, resume_from=str(path), resume_trusted=True, **kw)
+            with self.assertRaisesRegex(_runner_mod.NonFiniteParameterError,
+                                        r"mid-epoch rank buffers .*\['net\.1\.running_var'\]"):
+                resumed.run()
+            # negative control (opt-out): the NaN statistic is copied in and the run goes on
+            # (train mode normalises with the batch statistics)
+            _mid_runner(0, 1, out / "optout", resume_from=str(path), resume_trusted=True,
+                        check_finite_params=False, **kw).run()
+
     def test_world_one_resume_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -1546,6 +1573,44 @@ class TestWorldSizeOne(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "optimizer.step"):
                 runner._agreed_next(iter(runner.train_loader))
             self.assertIsNone(runner._post_step_error)  # raised once, not again
+
+    def test_float16_optimizer_state_error_stops_before_any_checkpoint(self) -> None:
+        # issue #133 under DDP: the state check runs after the step like the
+        # parameter check, its error is held and raised at the next agreement
+        class Half(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.w = nn.Parameter(torch.tensor((1.0, 2.0), dtype=torch.float16))
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.w.float().expand(x.shape[0], 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapped = DDP(Half())
+            runner = HexTrainingRunner(
+                _config(Path(tmp), distributed=True, num_epochs=1, grad_clip_max_norm=float("inf")),
+                wrapped, torch.optim.Adam(wrapped.parameters(), lr=1e-3),
+                DataLoader(_Data(8, seed=1), batch_size=4), DataLoader(_Data(5, seed=2), batch_size=2),
+                loss_fn=lambda pred, target: 4500.0 * pred[:, 0].sum() + pred[:, 1].sum(),
+            )
+            with self.assertRaisesRegex(_runner_mod.NonFiniteOptimizerStateError, r"\['w\.exp_avg_sq'\]"):
+                runner.run()
+            self.assertTrue(bool(torch.isfinite(wrapped.module.w).all()))
+            self.assertEqual(sorted(Path(tmp).rglob("*.pt")), [])
+
+    def test_non_finite_state_in_the_resume_checkpoint_is_refused_in_the_agreed_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._runner(Path(tmp) / "a", distributed=True, num_epochs=1)
+            first.run()
+            path = Path(tmp) / "a" / "checkpoints" / "resume_last.pt"
+            payload = torch.load(path, weights_only=False)
+            for state in payload["optimizer_state_dict"]["state"].values():
+                state["momentum_buffer"].view(-1)[0] = float("nan")
+            torch.save(payload, path)
+            resumed = self._runner(Path(tmp) / "b", distributed=True, num_epochs=2,
+                                   resume_from=str(path), resume_trusted=True)
+            with self.assertRaisesRegex(_runner_mod.NonFiniteOptimizerStateError, r"momentum_buffer"):
+                resumed.maybe_resume()
 
     def test_own_error_survives_a_failed_rank_identification(self) -> None:
         # Codex P2 on #97: the failure flag is agreed, then the one-hot
@@ -3018,6 +3083,22 @@ def _skip_limit(poison: str, preset_rank1: int) -> Callable[[int, int, Path], Di
     return scenario
 
 
+def _sc_nan_rank_buffer_on_rank1(rank: int, world: int, out: Path) -> Any:
+    """broadcast_buffers=False: rank 1's own saved running_var holds a NaN, rank 0's model state is clean."""
+    kw = {"ddp_kw": {"broadcast_buffers": False}}
+    try:
+        _mid_runner(rank, world, out, crash_at=3, **kw).run()
+    except _Preempted:
+        pass
+    path = out / "checkpoints" / "resume_last.pt"
+    if rank == 1:
+        payload = torch.load(path, weights_only=False)
+        payload["extra"]["mid_epoch"]["rank_buffers"]["net.1.running_var"][1][2] = float("nan")
+        path = out / "rank1_copy.pt"
+        torch.save(payload, path)
+    _mid_runner(rank, world, out, resume_from=str(path), resume_trusted=True, **kw).run()
+
+
 _SCENARIOS: Dict[str, Callable[[int, int, Path], Any]] = {
     "equivalence": _sc_equivalence,
     "padded_val": _sc_padded_val,
@@ -3032,6 +3113,7 @@ _SCENARIOS: Dict[str, Callable[[int, int, Path], Any]] = {
     "mid_epoch_resume": _sc_mid_epoch_resume,
     "mid_epoch_rank_buffers": _sc_mid_epoch_rank_buffers,
     "resume_other_position_on_rank1": _sc_resume_other_position_on_rank1,
+    "nan_rank_buffer_on_rank1": _sc_nan_rank_buffer_on_rank1,
     "bn_buffers": _sc_bn_buffers,
     "bn_resume": _sc_bn_resume,
     "prepare_error_bn": _sc_prepare_error_bn,
@@ -3479,6 +3561,14 @@ class TestTwoRanks(_MultiRankJob):
         self.assertEqual(self._errors("resume_other_position_on_rank1"), ["DistributedContractError"] * 2)
         for res in self.results:
             self.assertIn("mid-epoch position", res.get("resume_other_position_on_rank1", {}).get("message", ""))
+
+    def test_non_finite_norm_statistics_in_rank1_buffers_fail_both(self) -> None:
+        # Codex P2 on #135: rank 1's own running_var (broadcast_buffers=False) is
+        # checked inside the agreed resume; rank 0's clean state does not hide it
+        self.assertEqual(self._errors("nan_rank_buffer_on_rank1"), ["PeerRankError", "NonFiniteParameterError"])
+        rank0, rank1 = (res.get("nan_rank_buffer_on_rank1", {}).get("message", "") for res in self.results)
+        self.assertIn("resume failed on rank(s) [1]", rank0)
+        self.assertIn("mid-epoch rank buffers hold non-finite normalisation statistics ['net.1.running_var']", rank1)
 
     def test_checkpoint_write_failure_on_rank0_fails_both(self) -> None:
         self.assertEqual(self._errors("save_failure_rank0"), ["OSError", "PeerRankError"])
