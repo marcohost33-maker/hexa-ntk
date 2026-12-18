@@ -45,6 +45,7 @@ from __future__ import annotations
 
 __all__ = [
     "NonFiniteParameterError",
+    "NonFiniteOptimizerStateError",
     "TrainingAnomalyDetector",
     "RunnerConfig",
     "HexTrainingRunner",
@@ -66,7 +67,7 @@ import uuid
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -114,6 +115,58 @@ class NonFiniteParameterError(RuntimeError):
     the corrupted weights. Raised on the rank that sees it; distributed it is a
     held step error (spec/DDP_RUNNER_v1.md section 3.6) and every rank raises.
     """
+
+
+class NonFiniteOptimizerStateError(RuntimeError):
+    """An optimizer state tensor is NaN/Inf right after the optimizer step (issue #133).
+
+    Seen with float16 parameters only: the gradient norm is accumulated in
+    float32 and stays finite, the parameters stay finite, but a float16 state
+    overflows (Adam/RMSprop: the squared-gradient average above 65504). The
+    update of that entry is then ``m / (sqrt(inf) + eps) = 0`` for the rest of
+    the run: the weight freezes silently, and neither the norm gate nor
+    NonFiniteParameterError sees it. Like a non-finite parameter there is no
+    rollback: the run stops before the EMA update and before any checkpoint;
+    distributed it is a held step error (spec/DDP_RUNNER_v1.md section 3.6).
+    """
+
+
+def _all_finite(tensors: List[torch.Tensor]) -> bool:
+    """True iff every element of every (non-empty, floating or complex) tensor is finite.
+
+    Exact and overflow-free: the max-abs norm (ord=inf) of a tensor is finite
+    iff every element is (no squaring, so 3e38 in float32 and 65504 in float16
+    stay finite; NaN and +-inf propagate). One ``torch._foreach_norm`` per
+    (device, dtype) group, as in ``clip_grad_norm_``: a single fused kernel per
+    group on CUDA.
+    """
+    groups: Dict[Tuple[torch.device, torch.dtype], List[torch.Tensor]] = {}
+    for t in tensors:
+        groups.setdefault((t.device, t.dtype), []).append(t)
+    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float("inf")))).all()
+              for ts in groups.values()]
+    return all(bool(f.item()) for f in finite)
+
+
+def _optimizer_state_tensors(optimizer: torch.optim.Optimizer) -> Iterator[Tuple[Any, Any, torch.Tensor]]:
+    """Yield (parameter, state key, tensor) for every tensor in ``optimizer.state``.
+
+    Lists, tuples and nested dicts are walked (LBFGS keeps lists of tensors);
+    the key is the outermost one.
+    """
+    for param, state in optimizer.state.items():
+        if not isinstance(state, dict):
+            continue
+        for key, value in state.items():
+            stack = [value]
+            while stack:
+                item = stack.pop()
+                if torch.is_tensor(item):
+                    yield param, key, item
+                elif isinstance(item, dict):
+                    stack.extend(item.values())
+                elif isinstance(item, (list, tuple)):
+                    stack.extend(item)
 
 
 def _is_non_finite_metric(value: Any) -> bool:
@@ -1213,7 +1266,8 @@ class RunnerConfig:
     spike_window_size: int = 50
     # After every applied optimizer step, every parameter must be finite, else
     # NonFiniteParameterError before the EMA update and any checkpoint
-    # (spec/DDP_RUNNER_v1.md 3.7). Costs one read of all weights per step
+    # (spec/DDP_RUNNER_v1.md 3.7). With float16 parameters every optimizer
+    # state tensor is checked too (NonFiniteOptimizerStateError, issue #133). Costs one read of all weights per step
     # (measured on CPU: ~20% of a small-batch step of a 10.5M-parameter MLP;
     # one fused kernel per device/dtype on CUDA). False skips the check: a
     # non-finite weight is then only seen as a NaN loss on the next step.
@@ -2033,7 +2087,8 @@ class HexTrainingRunner:
         The EMA update is skipped with any skip (an EMA step on unchanged
         weights still moves the average).
         After a step every parameter must be finite, else NonFiniteParameterError
-        (before the EMA update). Distributed, every call runs after DDP's
+        (before the EMA update); with float16 parameters every optimizer state
+        tensor too, else NonFiniteOptimizerStateError (issue #133). Distributed, every call runs after DDP's
         gradient all-reduce; its one collective is ``_agree_before_step``
         (after unscale/clipping, before the step: an error there or a refused
         behaviour check raises on every rank before any rank steps). An error
@@ -2082,6 +2137,7 @@ class HexTrainingRunner:
             self._step_optimizer()
         if self.config.check_finite_params:
             self._check_parameters_finite()
+            self._check_optimizer_state_finite()
 
         if self.ema_model is not None:
             self.ema_model.update_parameters(self.raw_model)
@@ -2167,22 +2223,15 @@ class HexTrainingRunner:
     def _check_parameters_finite(self) -> None:
         """Raise NonFiniteParameterError if the step left a NaN/Inf parameter.
 
-        Exact and overflow-free: the max-abs norm (ord=inf) of a tensor is
-        finite iff every element is (no squaring, so 3e38 stays finite; NaN
-        and +-inf propagate), checked for fp16/bf16/fp32/fp64. One
-        ``torch._foreach_norm`` per (device, dtype) group, as in
-        ``clip_grad_norm_``: a single fused kernel per group on CUDA.
+        Exact and overflow-free (``_all_finite``: max-abs norm, one fused
+        kernel per (device, dtype) group), checked for fp16/bf16/fp32/fp64.
         Empty tensors are left out (their inf norm is undefined).
         """
-        groups: Dict[Tuple[torch.device, torch.dtype], List[torch.Tensor]] = {}
+        checked: List[torch.Tensor] = []
         for p in self.raw_model.parameters():
             if p.numel() and (p.is_floating_point() or p.is_complex()):
-                groups.setdefault((p.device, p.dtype), []).append(p.detach())
-        if not groups:
-            return
-        finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float("inf")))).all()
-                  for ts in groups.values()]
-        if all(bool(f.item()) for f in finite):
+                checked.append(p.detach())
+        if _all_finite(checked):
             return
         names = [n for n, p in self.raw_model.named_parameters()
                  if p.numel() and not bool(torch.isfinite(p.detach()).all())]
@@ -2191,6 +2240,40 @@ class HexTrainingRunner:
             f"{names[:5]}{' ...' if len(names) > 5 else ''} (finite gradients, so the optimizer itself "
             "diverged, e.g. a learning rate or state overflow); the run stops before the EMA update "
             "and before any checkpoint"
+        )
+
+    def _check_optimizer_state_finite(self) -> None:
+        """Raise NonFiniteOptimizerStateError if the step left a NaN/Inf optimizer state.
+
+        Runs only when the optimizer holds a float16 parameter (issue #133);
+        otherwise it costs one dtype comparison per parameter tensor. For
+        float32, float64 and bfloat16 a finite gradient norm bounds every
+        squared gradient inside the range of the state, and an overflowing
+        momentum reaches the weights, where ``_check_parameters_finite`` sees
+        it. For float16 neither holds: ``clip_grad_norm_`` accumulates the norm
+        in float32, so 9000 is a finite norm while 9000**2 is inf in the
+        float16 state; with L2 weight decay (``grad + wd * p``) even the
+        default clip of 1.0 does not bound the state. A threshold on
+        ``grad_clip_max_norm`` is therefore not sufficient, the state itself is
+        checked: exact and overflow-free like the parameter check
+        (``_all_finite``), over every floating tensor in ``optimizer.state``,
+        whatever the optimizer.
+        """
+        if not any(p.dtype == torch.float16 for group in self.optimizer.param_groups for p in group["params"]):
+            return
+        entries = [(param, key, t.detach()) for param, key, t in _optimizer_state_tensors(self.optimizer)
+                   if t.numel() and (t.is_floating_point() or t.is_complex())]
+        if _all_finite([t for _, _, t in entries]):
+            return
+        names = {id(p): n for n, p in self.raw_model.named_parameters()}
+        bad = [f"{names.get(id(param), '<unnamed>')}.{key}" for param, key, t in entries
+               if not bool(torch.isfinite(t).all())]
+        raise NonFiniteOptimizerStateError(
+            f"non-finite optimizer state after the optimizer step of training step {self.global_step}: "
+            f"{bad[:5]}{' ...' if len(bad) > 5 else ''} (finite gradient norm and finite parameters: a "
+            "float16 state overflowed, e.g. Adam's exp_avg_sq = inf turns every later update of that "
+            "entry into 0 and the weight freezes silently). Train with AMP (float32 master weights) or "
+            "float32/bfloat16 parameters; the run stops before the EMA update and before any checkpoint"
         )
 
     def _record_skipped_update(self, batch: Dict[str, Any], loss_val: float, grad_norm_val: float) -> None:

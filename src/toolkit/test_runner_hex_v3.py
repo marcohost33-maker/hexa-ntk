@@ -25,9 +25,11 @@ from torch.utils.data import DataLoader, Dataset
 from dataloader_utils_hex_v3 import make_reproducible_dataloader_kwargs
 from operator_adapter_hex_v3 import OperatorAdapterV3, OperatorBatchContext
 from resume_utils_hex_v3 import EMADecayError, save_resume_checkpoint
+import runner_hex_v3
 from runner_hex_v3 import (
     ConsecutiveSkipsError,
     HexTrainingRunner,
+    NonFiniteOptimizerStateError,
     NonFiniteParameterError,
     RunnerConfig,
     TrainingAnomalyDetector,
@@ -1732,6 +1734,158 @@ class TestNonFiniteGradient(unittest.TestCase):
             for p, p0 in zip(runner.ema_model.module.parameters(), ema_before):
                 self.assertTrue(torch.equal(p.detach(), p0))  # EMA not updated with the bad step
 
+
+
+class _HalfModel(nn.Module):
+    """Two float16 weights; forward ignores the input values (the gradient is set by the loss)."""
+
+    def __init__(self, start=(1.0, 2.0)) -> None:
+        super().__init__()
+        self.w = nn.Parameter(torch.tensor(start, dtype=torch.float16))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.w.float().expand(x.shape[0], 2)
+
+
+def _steep_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    # batch of 2: d/dw = (9000, 2); the norm 9000 is finite, 9000**2 is inf in float16
+    return 4500.0 * pred[:, 0].sum() + pred[:, 1].sum()
+
+
+class TestOptimizerStateFinite(unittest.TestCase):
+    """Issue #133: with float16 parameters the gradient norm (accumulated in
+    float32) and the parameters stay finite while a float16 optimizer state
+    overflows; Adam's update of that entry is 0 from then on, the weight
+    freezes silently. Measured red against c5ff9f9 (no check: the run of
+    test_overflowing_adam_state_stops_before_any_checkpoint finishes)."""
+
+    def _runner(self, out: Path, model: nn.Module, optimizer, **cfg) -> HexTrainingRunner:
+        return HexTrainingRunner(
+            RunnerConfig(output_dir=str(out), num_epochs=1, **cfg), model, optimizer,
+            *_make_loaders(n=4, batch_size=2), device="cpu", loss_fn=_steep_loss,
+        )
+
+    def _step(self, runner: HexTrainingRunner, grad) -> None:
+        (p,) = list(runner.raw_model.parameters())
+        p.grad = torch.tensor(grad, dtype=p.dtype)
+        runner._apply_update()
+
+    def test_overflowing_adam_state_stops_before_any_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir)
+            model = _HalfModel()
+            runner = self._runner(out, model, torch.optim.Adam(model.parameters(), lr=1e-3),
+                                  grad_clip_max_norm=float("inf"))
+            ema_before = [p.detach().clone() for p in runner.ema_model.module.parameters()]
+            with self.assertRaisesRegex(NonFiniteOptimizerStateError, r"step 0: \['w\.exp_avg_sq'\]"):
+                runner.run()
+            # the premise: the norm gate let the step through and the weights are finite
+            self.assertTrue(bool(torch.isfinite(model.w).all()))
+            self.assertEqual(sorted(out.rglob("*.pt")), [])
+            for p, p0 in zip(runner.ema_model.module.parameters(), ema_before):
+                self.assertTrue(torch.equal(p.detach(), p0))
+
+    def test_without_the_check_the_weight_freezes_silently(self) -> None:
+        # negative control (opt-out): the same run finishes, the state is inf, the
+        # weight is finite and no longer moves -- what the check exists for
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = _HalfModel()
+            optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+            runner = self._runner(Path(tmpdir), model, optimizer, grad_clip_max_norm=float("inf"),
+                                  check_finite_params=False)
+            runner.run()
+            self.assertTrue(bool(torch.isinf(optimizer.state[model.w]["exp_avg_sq"][0])))
+            self.assertTrue(bool(torch.isfinite(model.w).all()))
+            self.assertEqual(float(model.w[0]), 1.0)  # frozen at its start value
+            self.assertLess(float(model.w[1]), 2.0)  # the healthy entry trained
+
+    def test_default_clip_does_not_bound_the_state_under_l2_weight_decay(self) -> None:
+        # a threshold on grad_clip_max_norm (option A of the issue) would pass this:
+        # clip 1.0, but Adam's L2 decay adds wd * p = 10000 to the clipped gradient
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = _HalfModel(start=(20000.0, 2.0))
+            runner = self._runner(Path(tmpdir), model,
+                                  torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=0.5))
+            self.assertEqual(runner.config.grad_clip_max_norm, 1.0)
+            with self.assertRaisesRegex(NonFiniteOptimizerStateError, r"w\.exp_avg_sq"):
+                self._step(runner, (1.0, 1.0))
+            self.assertTrue(bool(torch.isfinite(model.w).all()))
+
+    def test_the_check_is_optimizer_agnostic(self) -> None:
+        cases = {
+            "square_avg": lambda ps: torch.optim.RMSprop(ps, lr=1e-3, alpha=0.5),
+            "max_exp_avg_sq": lambda ps: torch.optim.Adam(ps, lr=1e-3, amsgrad=True),
+        }
+        for key, make in cases.items():
+            with self.subTest(state=key), tempfile.TemporaryDirectory() as tmpdir:
+                model = _HalfModel()
+                runner = self._runner(Path(tmpdir), model, make(model.parameters()),
+                                      grad_clip_max_norm=float("inf"))
+                with self.assertRaisesRegex(NonFiniteOptimizerStateError, rf"w\.{key}'"):
+                    self._step(runner, (9000.0, 1.0))
+                self.assertTrue(bool(torch.isfinite(model.w).all()))
+
+    def test_no_false_alarm_and_exact_at_the_float16_edge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = _HalfModel()
+            optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+            runner = self._runner(Path(tmpdir), model, optimizer, grad_clip_max_norm=float("inf"))
+            self._step(runner, (300.0, 1.0))  # healthy float16 step: 0.001 * 300**2 = 90
+            state = optimizer.state[model.w]
+            # the largest float16 in every entry is finite (a 2-norm would overflow),
+            # an empty state tensor is ignored, a float32 0-d step counter is read
+            state["exp_avg_sq"] = torch.full((2,), 65504.0, dtype=torch.float16)
+            state["wide"] = [torch.full((64,), -65504.0, dtype=torch.float16), torch.zeros(0, dtype=torch.float16)]
+            runner._check_optimizer_state_finite()
+            state["wide"][0][7] = float("nan")
+            with self.assertRaisesRegex(NonFiniteOptimizerStateError, r"\['w\.wide'\]"):
+                runner._check_optimizer_state_finite()
+
+    def test_names_a_state_of_a_parameter_outside_the_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = _HalfModel()
+            extra = nn.Parameter(torch.ones(2, dtype=torch.float16))
+            optimizer = torch.optim.Adam([model.w, extra], lr=1e-3)
+            runner = self._runner(Path(tmpdir), model, optimizer)
+            optimizer.state[extra]["exp_avg_sq"] = torch.tensor([0.0, float("inf")], dtype=torch.float16)
+            with self.assertRaisesRegex(NonFiniteOptimizerStateError, r"\['<unnamed>\.exp_avg_sq'\]"):
+                runner._check_optimizer_state_finite()
+
+    def test_without_float16_parameters_the_state_is_not_read(self) -> None:
+        # the cost contract: float32/float64/bfloat16 runs pay one dtype comparison
+        # per parameter tensor, the state walk does not run
+        def refuse(_optimizer):
+            raise AssertionError("optimizer state was read without a float16 parameter")
+
+        for dtype in (torch.float32, torch.float64, torch.bfloat16):
+            with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as tmpdir:
+                runner = _make_runner(Path(tmpdir))
+                runner.raw_model.to(dtype)
+                with mock.patch.object(runner_hex_v3, "_optimizer_state_tensors", refuse):
+                    runner._check_optimizer_state_finite()
+        with tempfile.TemporaryDirectory() as tmpdir:  # positive control: float16 does read it
+            model = _HalfModel()
+            runner = self._runner(Path(tmpdir), model, torch.optim.Adam(model.parameters()))
+            with mock.patch.object(runner_hex_v3, "_optimizer_state_tensors", refuse):
+                with self.assertRaisesRegex(AssertionError, "without a float16 parameter"):
+                    runner._check_optimizer_state_finite()
+
+    def test_state_walk_reaches_nested_tensors(self) -> None:
+        a, b = nn.Parameter(torch.zeros(1)), nn.Parameter(torch.zeros(1))
+        t = [torch.full((1,), float(i)) for i in range(5)]
+
+        class _Fake:
+            state = {
+                a: {"flat": t[0], "seq": [t[1], (t[2],)], "nest": {"x": t[3]}, "count": 3, "none": None},
+                b: {"flat": t[4]},
+                "odd": "not a dict",
+            }
+
+        got = sorted((key, float(tensor)) for _, key, tensor in runner_hex_v3._optimizer_state_tensors(_Fake()))
+        self.assertEqual(got, [("flat", 0.0), ("flat", 4.0), ("nest", 3.0), ("seq", 1.0), ("seq", 2.0)])
+        owners = {float(tensor): param for param, _, tensor in runner_hex_v3._optimizer_state_tensors(_Fake())}
+        self.assertIs(owners[4.0], b)
+        self.assertIs(owners[2.0], a)
 
 
 if __name__ == "__main__":

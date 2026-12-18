@@ -93,6 +93,7 @@ RBC = "test_phase1_protocol_hex_v3.TestRefinedBaselineCurve"
 FRR = "test_phase1_protocol_hex_v3.TestFairRefinementAndRichardson"
 ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
 NF = "test_runner_hex_v3.TestNonFiniteGradient"
+OSF = "test_runner_hex_v3.TestOptimizerStateFinite"
 CS = "test_runner_hex_v3.TestConsecutiveSkips"
 SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
 RSE = "test_phase1_protocol_hex_v3.TestRefinementSensitivity"
@@ -553,9 +554,29 @@ MUTANTS = (
            "                        raise\n", "test_ddp_hex_v3.TestWorldSizeOne"),
     Mutant(RU, "            if p.numel() and (p.is_floating_point() or p.is_complex()):\n",
            "            if p.is_floating_point() or p.is_complex():\n", NF),
-    Mutant(RU, "        finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float(\"inf\")))).all()\n",
-           "        finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, 2.0))).all()\n", NF),
+    # (issue #133: the norm moved to the shared _all_finite, same guard, retargeted)
+    Mutant(RU, "    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float(\"inf\")))).all()\n",
+           "    finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, 2.0))).all()\n", NF),
     Mutant(RU, "        if self.config.check_finite_params:\n", "        if True:\n", NF),
+    # Issue #133: with float16 parameters a finite gradient norm does not bound the
+    # optimizer state (Adam/RMSprop square averages overflow, the weight freezes
+    # silently); the state is checked after every applied step, only then.
+    Mutant(RU, "            self._check_optimizer_state_finite()\n", "            pass\n", OSF),
+    Mutant(RU, "        if not any(p.dtype == torch.float16 for group in self.optimizer.param_groups "
+               "for p in group[\"params\"]):\n", "        if True:\n", OSF),
+    Mutant(RU, "        if not any(p.dtype == torch.float16 for group in self.optimizer.param_groups "
+               "for p in group[\"params\"]):\n", "        if False:\n", OSF),
+    Mutant(RU, "                   if t.numel() and (t.is_floating_point() or t.is_complex())]\n",
+           "                   if t.is_floating_point() or t.is_complex()]\n", OSF),
+    Mutant(RU, "        if _all_finite([t for _, _, t in entries]):\n", "        if True:\n", OSF),
+    Mutant(RU, "               if not bool(torch.isfinite(t).all())]\n", "               if True]\n", OSF),
+    Mutant(RU, "        if not isinstance(state, dict):\n            continue\n",
+           "        if not isinstance(state, dict):\n            pass\n", OSF),
+    Mutant(RU, "                elif isinstance(item, dict):\n                    stack.extend(item.values())\n",
+           "                elif isinstance(item, dict):\n                    pass\n", OSF),
+    Mutant(RU, "                elif isinstance(item, (list, tuple)):\n                    stack.extend(item)\n",
+           "                elif isinstance(item, (list, tuple)):\n                    pass\n", OSF),
+    Mutant(RU, "                    yield param, key, item\n", "                    yield None, key, item\n", OSF),
     # (the round-2b is_enabled() guard is gone: since HX102-02 a non-finite norm skips
     # before scaler.step, so a disabled scaler behaves like none and its mutant was
     # equivalent -- M167 survived the full probe on 3ba3835; the behaviour stays pinned by
