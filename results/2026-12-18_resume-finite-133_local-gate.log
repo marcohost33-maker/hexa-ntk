@@ -93,3 +93,22 @@ H. Full mutation probe at 0620042
     other CPU load (contention could fail a test and count a mutant as killed), 2026-12-18T14:03:05Z-15:14:12Z
     (71 min): baseline green, 481/481 killed, exit 0; no mutant SURVIVED, STALE, INVALID or KILLED_ELSEWHERE.
     Log: results/2026-12-18_full-probe-resume-finite-133.log.
+
+I. Codex review of bdde232 (P2, verified) and fix 2e8541d
+ I1 finding: with broadcast_buffers=False the mid-epoch record carries every rank's own buffers; _train_one_epoch
+    copies them over the loaded model state after the resume check, so a NaN running_mean/running_var in a
+    nonzero rank's share bypassed it. Measured on bdde232 (2-rank gloo, NaN in rank 1's net.1.running_var): both
+    ranks resumed and finished; world size 1 with the NaN in rank 0's share: resumed, no error.
+ I2 fix: _resume_local checks the running statistics among the saved rank buffers, with check_finite_params,
+    inside the agreed resume: NonFiniteParameterError on the rank holding it, PeerRankError on its peers.
+    spec/MID_EPOCH_RESUME_v1.md v1.1, DDP_RUNNER v1.9 section 6.
+ I3 tests: TestWorldSizeOne.test_non_finite_norm_statistics_in_the_rank_buffers_are_refused (clean record
+    resumes, NaN refused, opt-out goes on); TestTwoRanks.test_non_finite_norm_statistics_in_rank1_buffers_fail_both
+    (red with the check disabled: both ranks "<no result>" = finished without error; green: ["PeerRankError",
+    "NonFiniteParameterError"]); TestTwoRanks 38/38 OK. Toolkit discovers 1673 tests.
+ I4 mutants: +4 (M184-M187: opt-out off/on, empty selection, no finiteness filter), catalogue 485. M166's site
+    "        if self.config.check_finite_params:\n" became a substring of the new 16-space line (static
+    uniqueness check: non-unique), retargeted to include the following line. 28 affected mutants
+    (M177-M204) and M166 run one by one: all KILLED.
+ I5 own error: the third round's statement that "the resume check covers the normalisation statistics" missed
+    this second copy path; found by the Codex review, not by the self-review.
