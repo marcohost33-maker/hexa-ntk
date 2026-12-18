@@ -46,10 +46,16 @@ D. Own errors of this round
     full probe would have ended with exit 2). Found by the static uniqueness check before any probe ran.
 
 E. Local chain on the working tree of the fix commit (scripts/ci_local.py --group all, mode verify-pins,
-   2026-12-18 09:21-09:30Z): 20/20 steps green, groups evidence, gino, required.
+   2026-12-18, about 09:20-09:28Z): 20/20 steps green, groups evidence, gino, required.
    Toolkit: "Ran 1652 tests ... OK (skipped=8)" (1654 discovered; two setUpClass skips count once each, as on
    main: 1644/1646). Coverage TOTAL 94 %, runner_hex_v3.py 94 %. Engine gate: doctests 49/49, selftests 26/26.
    verify_sources PASS (69 + 21 + 27), ruff clean.
 
-F. Mutation probe: the 13 mutants of C4 run one by one (all KILLED by their named tests). The full probe over
-   the catalogue of 457 is recorded in a separate log when it has finished.
+F. Mutation probe
+ F1 the 13 mutants of C4 run one by one before the commit: all KILLED by their named tests.
+ F2 full probe over the catalogue of 457 in a git worktree at ba673f9, 2026-12-18T11:14:45Z-12:22:02Z (67 min):
+    baseline green, 457/457 killed, exit 0. Log: results/2026-12-18_full-probe-optimizer-state-133.log.
+ F3 a first run of the same probe (start 09:28:55Z) was lost at mutant 21 of 457 when the container restarted;
+    it left a mutant applied in the discarded probe worktree only. No result of that run is used.
+
+G. GitHub CI at ba673f9 (PR #134): gate, tests (cpu), stacked gate, stacked tests (cpu), GINO smoke: 5/5 success.
