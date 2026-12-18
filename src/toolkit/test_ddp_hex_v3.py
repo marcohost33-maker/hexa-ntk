@@ -1547,6 +1547,44 @@ class TestWorldSizeOne(unittest.TestCase):
                 runner._agreed_next(iter(runner.train_loader))
             self.assertIsNone(runner._post_step_error)  # raised once, not again
 
+    def test_float16_optimizer_state_error_stops_before_any_checkpoint(self) -> None:
+        # issue #133 under DDP: the state check runs after the step like the
+        # parameter check, its error is held and raised at the next agreement
+        class Half(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.w = nn.Parameter(torch.tensor((1.0, 2.0), dtype=torch.float16))
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.w.float().expand(x.shape[0], 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapped = DDP(Half())
+            runner = HexTrainingRunner(
+                _config(Path(tmp), distributed=True, num_epochs=1, grad_clip_max_norm=float("inf")),
+                wrapped, torch.optim.Adam(wrapped.parameters(), lr=1e-3),
+                DataLoader(_Data(8, seed=1), batch_size=4), DataLoader(_Data(5, seed=2), batch_size=2),
+                loss_fn=lambda pred, target: 4500.0 * pred[:, 0].sum() + pred[:, 1].sum(),
+            )
+            with self.assertRaisesRegex(_runner_mod.NonFiniteOptimizerStateError, r"\['w\.exp_avg_sq'\]"):
+                runner.run()
+            self.assertTrue(bool(torch.isfinite(wrapped.module.w).all()))
+            self.assertEqual(sorted(Path(tmp).rglob("*.pt")), [])
+
+    def test_non_finite_state_in_the_resume_checkpoint_is_refused_in_the_agreed_resume(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._runner(Path(tmp) / "a", distributed=True, num_epochs=1)
+            first.run()
+            path = Path(tmp) / "a" / "checkpoints" / "resume_last.pt"
+            payload = torch.load(path, weights_only=False)
+            for state in payload["optimizer_state_dict"]["state"].values():
+                state["momentum_buffer"].view(-1)[0] = float("nan")
+            torch.save(payload, path)
+            resumed = self._runner(Path(tmp) / "b", distributed=True, num_epochs=2,
+                                   resume_from=str(path), resume_trusted=True)
+            with self.assertRaisesRegex(_runner_mod.NonFiniteOptimizerStateError, r"momentum_buffer"):
+                resumed.maybe_resume()
+
     def test_own_error_survives_a_failed_rank_identification(self) -> None:
         # Codex P2 on #97: the failure flag is agreed, then the one-hot
         # all-reduce naming the failing ranks fails (a peer disconnects).

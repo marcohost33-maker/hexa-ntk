@@ -94,6 +94,7 @@ FRR = "test_phase1_protocol_hex_v3.TestFairRefinementAndRichardson"
 ME = "test_mid_epoch_resume_hex_v3.TestMidEpochResume"
 NF = "test_runner_hex_v3.TestNonFiniteGradient"
 OSF = "test_runner_hex_v3.TestOptimizerStateFinite"
+RSF = "test_runner_hex_v3.TestResumeStateFinite"
 CS = "test_runner_hex_v3.TestConsecutiveSkips"
 SPP = "test_phase1_protocol_hex_v3.TestComparatorSplitProbe"
 RSE = "test_phase1_protocol_hex_v3.TestRefinementSensitivity"
@@ -566,10 +567,11 @@ MUTANTS = (
                "for p in group[\"params\"]):\n", "        if True:\n", OSF),
     Mutant(RU, "        if not any(p.dtype == torch.float16 for group in self.optimizer.param_groups "
                "for p in group[\"params\"]):\n", "        if False:\n", OSF),
-    Mutant(RU, "                   if t.numel() and (t.is_floating_point() or t.is_complex())]\n",
-           "                   if t.is_floating_point() or t.is_complex()]\n", OSF),
+    # (second round: entries and labels moved into helpers shared with the resume check, retargeted)
+    Mutant(RU, "                if t.numel() and (t.is_floating_point() or t.is_complex())]\n",
+           "                if t.is_floating_point() or t.is_complex()]\n", OSF),
     Mutant(RU, "        if _all_finite([t for _, _, t in entries]):\n", "        if True:\n", OSF),
-    Mutant(RU, "               if not bool(torch.isfinite(t).all())]\n", "               if True]\n", OSF),
+    Mutant(RU, "                if not bool(torch.isfinite(t).all())]\n", "                if True]\n", OSF),
     Mutant(RU, "        if not isinstance(state, dict):\n            continue\n",
            "        if not isinstance(state, dict):\n            pass\n", OSF),
     Mutant(RU, "                elif isinstance(item, dict):\n                    stack.extend(item.values())\n",
@@ -577,6 +579,20 @@ MUTANTS = (
     Mutant(RU, "                elif isinstance(item, (list, tuple)):\n                    stack.extend(item)\n",
            "                elif isinstance(item, (list, tuple)):\n                    pass\n", OSF),
     Mutant(RU, "                    yield param, key, item\n", "                    yield None, key, item\n", OSF),
+    # Second round of #133: a resume checkpoint is checked once after loading (weights, EMA
+    # weights, optimizer state, every dtype); without it an inf float32 state resumed and froze
+    # its weight silently, and load_state_dict casts a finite float32 state above 65504 to inf.
+    Mutant(RU, "        self._check_resumed_state_finite(resume_path)\n", "        pass\n", RSF),
+    Mutant(RU, "        if not self.config.check_finite_params:\n            return\n        weights = ",
+           "        if False:\n            return\n        weights = ", RSF),
+    Mutant(RU, "        if self.ema_model is not None:\n            weights += [",
+           "        if False:\n            weights += [", RSF),
+    Mutant(RU, "for n, p in weights if p.numel() and (p.is_floating_point() or p.is_complex())]\n",
+           "for n, p in weights if p.is_floating_point() or p.is_complex()]\n", RSF),
+    Mutant(RU, "        if not _all_finite([t for _, t in weights]):\n", "        if False:\n", RSF),
+    Mutant(RU, "        if not _all_finite([t for _, _, t in entries]):\n", "        if False:\n", RSF),
+    Mutant(RU, "            bad = [n for n, t in weights if not bool(torch.isfinite(t).all())]\n",
+           "            bad = [n for n, t in weights]\n", RSF),
     # (the round-2b is_enabled() guard is gone: since HX102-02 a non-finite norm skips
     # before scaler.step, so a disabled scaler behaves like none and its mutant was
     # equivalent -- M167 survived the full probe on 3ba3835; the behaviour stays pinned by

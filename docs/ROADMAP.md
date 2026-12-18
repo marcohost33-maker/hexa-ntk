@@ -22,6 +22,32 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Resume prueft den geladenen Zustand auf Endlichkeit; DDP-Beleg und Kostenmessung (2026-12-18, zweite Runde zu
+  #133).** Selbstpruefung von #134 fand drei Luecken. (1) **Resume ohne Endlichkeitspruefung**, gemessen auf `main`
+  523568c: ein float32-Checkpoint mit `exp_avg_sq = inf` wurde angenommen, das Gewicht blieb bis zum Ende eingefroren,
+  der Lauf endete normal und schrieb neue Checkpoints; ein float16-Checkpoint fiel erst nach dem naechsten Schritt auf,
+  mit einer Meldung, die diesem Schritt die Schuld gab. (2) **`Optimizer.load_state_dict` castet den Zustand auf den
+  Parameter-dtype** (torch 2.6.0, ausser `step`): ein endlicher float32-Zustand 1e5 ist in float16-Parametern vor jedem
+  Schritt inf -- ein zweiter Weg zum eingefrorenen Gewicht, den keine Pro-Schritt-Pruefung rechtzeitig sieht. (3) Die
+  DDP-Aussage von v1.8 war unbelegt. Umgesetzt: `HexTrainingRunner._check_resumed_state_finite` direkt nach dem Laden,
+  jeder dtype, Gewichte + EMA-Gewichte + jeder Optimizer-Zustand, `NonFiniteParameterError` /
+  `NonFiniteOptimizerStateError` mit Checkpoint-Pfad und Eintraegen, vor jedem Trainingsschritt; Schalter
+  `check_finite_params`; Puffer bewusst nicht (eine -inf-Maske ist legitim); unter DDP Teil des abgestimmten Ladens.
+  Gemeinsame Hilfsfunktionen `_optimizer_state_entries` / `_non_finite_state_labels`. +5 Tests
+  `TestResumeStateFinite` (4 rot gegen 523568c, 1 Fehler dort: Methode fehlt), +2 DDP-Tests Weltgroesse 1 (Zustandsfehler
+  pro Schritt ohne Checkpoint; Resume-Ablehnung im abgestimmten Laden), +7 Mutanten (Katalog 464), M170/M172 umgezielt.
+  `spec/DDP_RUNNER_v1.md` v1.9. **Kosten jetzt per Skript im Repo** (`scripts/bench_finite_checks.py`, Ergebnis
+  `results/2026-12-18_bench-finite-checks.json`; CPU 4 Threads mit AVX512-FP16, 10.5M-Parameter-MLP, Adam, Batch 64,
+  Median aus 30): float32-Schritt 40.1 ms, Parameterpruefung 9.4 ms (23 %), Zustandspruefung 0.007 ms; float16-Schritt
+  28.4 ms, Parameterpruefung 8.3 ms (29 %), Zustandspruefung 16.2 ms (57 %); Resume-Pruefung einmalig 33 ms. Die
+  gewaehlte `_foreach_norm`-Form ist die schnellste von drei exakten (pro Tensor `isfinite().all()` 17.7 ms,
+  `isfinite(cat)` 58.0 ms). Eigener Messfehler unterwegs: die erste Fassung des Benchmarks skalierte die Gewichte mit
+  0.05, die Aktivierungen liefen in den Denormal-Bereich (float32-Schritt 178 ms statt 40 ms) -- das Skript prueft jetzt
+  Ausgabe und Gradienten und bricht bei einem entarteten Netz ab. Owner-Option, nicht umgesetzt: inf/NaN in
+  Exponentialmittel-Zustaenden ist klebrig (`beta * inf + x = inf`), eine Pruefung alle N Schritte plus vor jedem
+  Checkpoint-Schreiben haelte Checkpoints sauber bei hoechstens N eingefrorenen Schritten (gilt nicht fuer
+  ueberschriebene Zustaende wie LBFGS/Rprop). Keine Regel, keine Schwelle, keine Zeile der Vorregistrierung geaendert.
+  _Evidenz:_ `results/2026-12-18_resume-finite-133_local-gate.log`.
 - [x] **Optimizer-Zustand bei float16-Parametern exakt geprueft (2026-12-18, Issue #133).** Gemessen auf `main`
   c5ff9f9 (torch 2.6.0, CPU): float16-Gewichte, Adam, Gradient 9000 -- die Norm (in float32 akkumuliert) ist
   endlich, das Norm-Gate laesst den Schritt durch, `exp_avg_sq` wird inf, das Gewicht bleibt fuer den Rest des

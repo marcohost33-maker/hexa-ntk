@@ -108,12 +108,14 @@ class ConsecutiveSkipsError(RuntimeError):
 
 
 class NonFiniteParameterError(RuntimeError):
-    """A parameter is NaN/Inf right after the optimizer step.
+    """A parameter is NaN/Inf right after the optimizer step (or in a resume checkpoint).
 
     The step has already written it: there is no rollback. The run stops here,
     before the EMA update and before any checkpoint, so no saved state carries
     the corrupted weights. Raised on the rank that sees it; distributed it is a
     held step error (spec/DDP_RUNNER_v1.md section 3.6) and every rank raises.
+    Also raised by ``maybe_resume`` for a checkpoint whose weights or EMA
+    weights are NaN/Inf, before any training step (section 6).
     """
 
 
@@ -128,6 +130,10 @@ class NonFiniteOptimizerStateError(RuntimeError):
     NonFiniteParameterError sees it. Like a non-finite parameter there is no
     rollback: the run stops before the EMA update and before any checkpoint;
     distributed it is a held step error (spec/DDP_RUNNER_v1.md section 3.6).
+    Also raised by ``maybe_resume``, for every dtype, when the loaded state is
+    NaN/Inf (a checkpoint written before this check, a corrupted file, or a
+    finite float32 state above 65504 that ``Optimizer.load_state_dict`` casts
+    to float16 parameters), before any training step (section 6).
     """
 
 
@@ -1732,6 +1738,7 @@ class HexTrainingRunner:
             ema_decay=self.config.ema_decay if self.ema_model is not None else None,
             metric_name=self.config.best_metric_name,
         )
+        self._check_resumed_state_finite(resume_path)
         if self.ema_model is not None and not report.get("ema_restored"):
             logger.warning(
                 "Resume checkpoint %s carries no EMA state; the EMA average "
@@ -2261,13 +2268,10 @@ class HexTrainingRunner:
         """
         if not any(p.dtype == torch.float16 for group in self.optimizer.param_groups for p in group["params"]):
             return
-        entries = [(param, key, t.detach()) for param, key, t in _optimizer_state_tensors(self.optimizer)
-                   if t.numel() and (t.is_floating_point() or t.is_complex())]
+        entries = self._optimizer_state_entries()
         if _all_finite([t for _, _, t in entries]):
             return
-        names = {id(p): n for n, p in self.raw_model.named_parameters()}
-        bad = [f"{names.get(id(param), '<unnamed>')}.{key}" for param, key, t in entries
-               if not bool(torch.isfinite(t).all())]
+        bad = self._non_finite_state_labels(entries)
         raise NonFiniteOptimizerStateError(
             f"non-finite optimizer state after the optimizer step of training step {self.global_step}: "
             f"{bad[:5]}{' ...' if len(bad) > 5 else ''} (finite gradient norm and finite parameters: a "
@@ -2275,6 +2279,55 @@ class HexTrainingRunner:
             "entry into 0 and the weight freezes silently). Train with AMP (float32 master weights) or "
             "float32/bfloat16 parameters; the run stops before the EMA update and before any checkpoint"
         )
+
+    def _optimizer_state_entries(self) -> List[Tuple[Any, Any, torch.Tensor]]:
+        """(parameter, state key, tensor) for every non-empty floating/complex optimizer state tensor."""
+        return [(param, key, t.detach()) for param, key, t in _optimizer_state_tensors(self.optimizer)
+                if t.numel() and (t.is_floating_point() or t.is_complex())]
+
+    def _non_finite_state_labels(self, entries: List[Tuple[Any, Any, torch.Tensor]]) -> List[str]:
+        """``<parameter name>.<state key>`` of every entry that holds a NaN/Inf."""
+        names = {id(p): n for n, p in self.raw_model.named_parameters()}
+        return [f"{names.get(id(param), '<unnamed>')}.{key}" for param, key, t in entries
+                if not bool(torch.isfinite(t).all())]
+
+    def _check_resumed_state_finite(self, path: Path) -> None:
+        """Refuse a resume checkpoint whose weights, EMA weights or optimizer state hold NaN/Inf.
+
+        Runs once, right after loading, for every dtype (one read of the
+        loaded state), with ``check_finite_params``. Without it a checkpoint
+        written before the per-step checks (an inf Adam state, measured: the
+        resumed float32 weight stayed frozen to the end of the run, the run
+        finished and wrote new checkpoints), a corrupted file, or a finite
+        float32 state above 65504 that ``Optimizer.load_state_dict`` casts to
+        float16 parameters (inf before any step, measured) trains on silently.
+        The per-step checks cannot see a float32 state at all and a float16 one
+        only after the next step, under a message that blames that step.
+        Distributed it runs inside the agreed resume (every rank raises).
+        Buffers are left out: a persistent buffer may hold -inf on purpose
+        (an attention mask).
+        """
+        if not self.config.check_finite_params:
+            return
+        weights = list(self.raw_model.named_parameters())
+        if self.ema_model is not None:
+            weights += [(f"ema:{n}", p) for n, p in self.ema_model.module.named_parameters()]
+        weights = [(n, p.detach()) for n, p in weights if p.numel() and (p.is_floating_point() or p.is_complex())]
+        if not _all_finite([t for _, t in weights]):
+            bad = [n for n, t in weights if not bool(torch.isfinite(t).all())]
+            raise NonFiniteParameterError(
+                f"resume checkpoint {path} holds non-finite weight(s) {bad[:5]}{' ...' if len(bad) > 5 else ''} "
+                "(written before the finiteness checks, or corrupted); refused before any training step"
+            )
+        entries = self._optimizer_state_entries()
+        if not _all_finite([t for _, _, t in entries]):
+            bad = self._non_finite_state_labels(entries)
+            raise NonFiniteOptimizerStateError(
+                f"resume checkpoint {path} holds a non-finite optimizer state {bad[:5]}"
+                f"{' ...' if len(bad) > 5 else ''} (written before the state check of issue #133, corrupted, "
+                "or a float32 state above 65504 cast to float16 parameters by Optimizer.load_state_dict); "
+                "an inf square average freezes its weight silently: refused before any training step"
+            )
 
     def _record_skipped_update(self, batch: Dict[str, Any], loss_val: float, grad_norm_val: float) -> None:
         """A skipped update: log it; unless a scale backoff also capsule + FailureSignature.

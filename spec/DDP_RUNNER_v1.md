@@ -112,6 +112,16 @@ the norm (accumulated in float32) is finite, `exp_avg_sq` is inf, the weight sta
 its start value for the rest of the run, `last.pt` and `resume_last.pt` are written.
 Applies with and without DDP. No change to a run without float16 parameters (AMP keeps
 float32 master weights); no new configuration field, no new collective.
+**Version 1.9** (2026-12-18, second round of issue #133): a resume checkpoint is checked
+once, right after loading, for every dtype: weights, EMA weights and every optimizer state
+tensor must be finite, else `NonFiniteParameterError` / `NonFiniteOptimizerStateError`
+before any training step (section 6). Measured red on 523568c: a float32 checkpoint with
+an inf `exp_avg_sq` resumed, the weight stayed frozen to the end and the run wrote new
+checkpoints; a float16 one was only caught after the next step, under a message that
+blamed that step; and `Optimizer.load_state_dict` casts the state to the parameter dtype,
+so a finite float32 state above 65504 is inf in float16 parameters before any step. DDP
+evidence for v1.8 and v1.9 (world size 1, gloo). Cost now measured with a script in the
+repository (`scripts/bench_finite_checks.py`, section 3.7).
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(distributed=True)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no
 learning claim (`spec/PREREGISTRATION_PHASE1_v1.md` stays DRAFT).
@@ -360,12 +370,24 @@ checkpoint keys carry no `module.` prefix, and validation runs no DDP collective
    clipping, and the default clip of 1.0 with `wd = 0.5`, `p = 20000` gives the same
    inf state. The check is therefore on the state itself, optimizer-agnostic, exact
    like the parameter check (max-abs norm per (device, dtype) group; nested lists
-   and dicts in the state are walked). Cost, measured on the CPU (10.5M-parameter
-   MLP, Adam): without a float16 parameter one dtype comparison per parameter
-   tensor, 0.007 ms against 8.8 ms of the parameter check; with float16 parameters
-   18.3 ms against 8.2 ms (two state tensors per parameter). Not covered: a
-   float32/float64 state that overflows through the weight-decay term (needs
-   `|wd * p|` around 1.8e19 in float32); not measured on CUDA. Pure float16 training
+   and dicts in the state are walked). Cost (v1.9, `scripts/bench_finite_checks.py`,
+   30 timed calls after 3 warm-up calls, median, CPU with 4 threads and AVX512-FP16,
+   denormals flushed, torch 2.6.0; 10.5M-parameter MLP, Adam, batch 64): float32 step
+   40.1 ms, parameter check 9.4 ms (23 % of the step), state check 0.007 ms (no
+   float16 parameter: the state is not read); float16 step 28.4 ms, parameter check
+   8.3 ms (29 %), state check 16.2 ms (57 %, two state tensors per parameter). The
+   chosen form is the fastest of three exact ones measured on the same state: one
+   `torch.isfinite(t).all()` per tensor 17.7 ms, `torch.isfinite(torch.cat(...))`
+   58.0 ms. Pure float16 therefore pays about 0.86 of a step for both checks;
+   `check_finite_params=False` turns both off. A cheaper variant is possible but not
+   taken without an owner decision: an inf or NaN in an exponential-average state is
+   sticky (`beta * inf + finite = inf`), so checking every N steps and before every
+   checkpoint write would keep checkpoints clean at the cost of up to N frozen steps
+   -- it holds for Adam, AMSGrad, RMSprop and momentum, not for states that are
+   overwritten each step (LBFGS, Rprop's previous gradient). Not covered: a
+   float32/float64/bfloat16 state that overflows through the weight-decay term (needs
+   `|wd * p|` around 1.8e19); not measured on CUDA. DDP: world size 1 on gloo,
+   `test_ddp_hex_v3.TestWorldSizeOne.test_float16_optimizer_state_error_stops_before_any_checkpoint`. Pure float16 training
    stays numerically fragile beyond this check (Adam's default `eps = 1e-8` rounds
    to 0 in float16 and a gradient below about 8e-3 underflows `exp_avg_sq`: the
    update is inf or NaN and the parameter check stops the run at that step,
@@ -483,6 +505,21 @@ epoch boundary), the SHA-256 of the adopted `run_id`, and a SHA-256 over the
 names, dtypes, shapes and bytes of the loaded model state must equal rank 0's,
 else `DistributedContractError` on every rank (same path, different bytes: no
 shared file system, a stale copy).
+**v1.9: the loaded state must be finite (issue #133, second round).** Right after
+loading, before any other resume step, with `check_finite_params`: every weight, every
+EMA weight and every floating optimizer state tensor (nested lists and dicts walked),
+for every dtype, else `NonFiniteParameterError` / `NonFiniteOptimizerStateError` naming
+the checkpoint and the entries (`ema:<name>` for EMA weights, `<name>.<state key>` for
+the state). Same exact max-abs test as section 3.7, once per resume (33 ms for the
+10.5M-parameter float32 model, `scripts/bench_finite_checks.py`). Why: a checkpoint
+written before the per-step checks (v1.2 for weights, v1.8 for the float16 state) or a
+corrupted file trains on silently -- measured on 523568c: a float32 `exp_avg_sq` of inf
+resumed, the weight never moved again, the run ended normally; and
+`Optimizer.load_state_dict` casts every state except `step` to the parameter dtype, so
+a finite float32 state above 65504 becomes inf in float16 parameters before the first
+step. Buffers are not checked: a persistent buffer may hold -inf on purpose (an
+attention mask). Distributed the check is part of the agreed load (`run_agreed`): every
+rank raises (`test_non_finite_state_in_the_resume_checkpoint_is_refused_in_the_agreed_resume`).
 **v1.3: every shared state, named (at construction and after a resume).** The weights
 are not the whole state the ranks share. Equal weights with another optimizer state (momentum buffers), learning-rate
 schedule, EMA average or `GradScaler` state pass a weights-only check and diverge the

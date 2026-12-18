@@ -1,0 +1,101 @@
+{
+  "schema": "hexantk/bench-finite-checks/v1",
+  "torch": "2.6.0+cu124",
+  "python": "3.12.3",
+  "machine": "x86_64",
+  "threads": 4,
+  "flush_denormal": true,
+  "reps": 30,
+  "warmup": 3,
+  "model": "50 x Linear(458, 458), Adam, batch 64, CPU",
+  "results": [
+    {
+      "dtype": "float32",
+      "sanity": {
+        "output_rms": 0.49648067355155945,
+        "grads_finite": true,
+        "grads_nonzero": true
+      },
+      "parameters": 10511100,
+      "state_tensors": 300,
+      "state_elements": 21022300,
+      "timings": {
+        "train_step": {
+          "median_ms": 40.1365,
+          "iqr_ms": 6.7196
+        },
+        "check_parameters": {
+          "median_ms": 9.4027,
+          "iqr_ms": 0.3635
+        },
+        "check_optimizer_state": {
+          "median_ms": 0.0071,
+          "iqr_ms": 0.0002
+        },
+        "check_resumed_state": {
+          "median_ms": 32.7953,
+          "iqr_ms": 1.6636
+        },
+        "alt_state_isfinite_per_tensor": {
+          "median_ms": 19.1084,
+          "iqr_ms": 1.2784
+        },
+        "alt_state_isfinite_cat": {
+          "median_ms": 69.7743,
+          "iqr_ms": 5.9838
+        }
+      },
+      "share_of_step": {
+        "check_parameters": 0.2343,
+        "check_optimizer_state": 0.0002,
+        "check_resumed_state": 0.8171,
+        "alt_state_isfinite_per_tensor": 0.4761,
+        "alt_state_isfinite_cat": 1.7384
+      }
+    },
+    {
+      "dtype": "float16",
+      "sanity": {
+        "output_rms": 2.457102060317993,
+        "grads_finite": true,
+        "grads_nonzero": true
+      },
+      "parameters": 10511100,
+      "state_tensors": 300,
+      "state_elements": 21022300,
+      "timings": {
+        "train_step": {
+          "median_ms": 28.3766,
+          "iqr_ms": 3.3726
+        },
+        "check_parameters": {
+          "median_ms": 8.2712,
+          "iqr_ms": 0.5807
+        },
+        "check_optimizer_state": {
+          "median_ms": 16.2408,
+          "iqr_ms": 0.5627
+        },
+        "check_resumed_state": {
+          "median_ms": 24.9132,
+          "iqr_ms": 0.8555
+        },
+        "alt_state_isfinite_per_tensor": {
+          "median_ms": 17.7319,
+          "iqr_ms": 1.4646
+        },
+        "alt_state_isfinite_cat": {
+          "median_ms": 58.0122,
+          "iqr_ms": 4.1779
+        }
+      },
+      "share_of_step": {
+        "check_parameters": 0.2915,
+        "check_optimizer_state": 0.5723,
+        "check_resumed_state": 0.8779,
+        "alt_state_isfinite_per_tensor": 0.6249,
+        "alt_state_isfinite_cat": 2.0444
+      }
+    }
+  ]
+}
