@@ -53,9 +53,15 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   R2-Reaudit, "Adam-Zustand kann inf werden, Parameter bleiben endlich"): im Runner laeuft das Norm-Gate vor
   jedem Optimizer-Schritt; jedes `g_i^2 <= ||g||^2` ist dann endlich, und ein ueberlaufendes `||g||` ist selbst
   inf und ueberspringt den Schritt (torch 2.6.0 auf CPU gemessen: `clip_grad_norm_` liefert inf fuer `g = 1e20` in fp32,
-  auch mit `max_norm=inf`; die Quadratsumme laeuft in der Genauigkeit der Gradienten). N5 (log-log-Interpolation hebt die Front an) war bereits umgesetzt: `refinement_sensitivity`
+  auch mit `max_norm=inf`; die Quadratsumme laeuft in der Genauigkeit der Gradienten). **Korrektur 2026-12-18
+  (Issue #133): die Falsifikation war zu breit.** Sie gilt fuer fp32-, fp64- und bf16-Parameter und fuer fp16 mit
+  `grad_clip_max_norm <= 255` (Default 1.0). Fuer fp16-Parameter wird die Norm in fp32 akkumuliert und bleibt
+  endlich, `exp_avg_sq` liegt aber in fp16: `g = 9000` gibt Norm 9000, `exp_avg_sq = inf`, der Parameter friert
+  still ein (endlich, Update 0). Mit grosser oder abgeschalteter Klemmung ist der Bericht fuer fp16 damit
+  bestaetigt; Optionen A/B/C dort, Owner-Entscheid. N5 (log-log-Interpolation hebt die Front an) war bereits umgesetzt: `refinement_sensitivity`
   berichtet `attained_points` (e_best(t) = min{e_i : t_i <= t}) und `block_envelope` (Front je Block), PR #116/#118.
-  Offen: Spiegelung der Engine nach coworker-dde (Blob c22affb, AGENTS.md). Evidenz:
+  Spiegelung erledigt (2026-12-18): coworker-dde #58 traegt denselben Blob c22affb (coworker-dde main 1d2e5a0,
+  hexa-ntk main 81d980d; per git-Blob beider `main` gemessen, AGENTS.md). Evidenz:
   `results/2026-12-17_nan-gates-129-130_local-gate.log`.
 
 - [x] **Mutationsprobe: Baseline meldet uebersprungene Zieltests (2026-12-10, Befund aus der vollen Probe des
