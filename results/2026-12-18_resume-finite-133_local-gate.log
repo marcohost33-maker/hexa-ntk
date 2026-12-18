@@ -1,0 +1,95 @@
+Issue #133, second and third round (resume finiteness, norm running statistics, EMA of infinite buffers), local gate, 2026-12-18
+environment: Linux container (4 cores, AVX512-FP16), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on
+  the CPU), ruff 0.17.6, neuraloperator 2.0.0 (requirements-operator.txt), torchdata 0.11.0
+base: main 523568c (PR #134). Commits on the branch: fd02452 (second round), 0620042 (third round). No rule,
+threshold, registered value or line of the preregistration changed. No physics result is claimed. CUDA was not
+measured.
+
+A. Defects measured before the fix (probe scripts not committed)
+ A1 (523568c) float32 resume checkpoint with Adam exp_avg_sq[0] = inf: resumed, w[0] unchanged for 2 more epochs,
+    the run finished and wrote last.pt / resume_last.pt again.
+ A2 (523568c) the same with float16 parameters: caught only after the next optimizer step, by the per-step state
+    check, under a message that blames that step.
+ A3 (523568c) Optimizer.load_state_dict casts every state except "step" to the parameter dtype: a finite float32
+    exp_avg_sq of 1e5 is inf in float16 parameters before any step.
+ A4 (523568c) the DDP sentence of DDP_RUNNER v1.8 had no test.
+ A5 (fd02452) BatchNorm1d running_mean[0] = NaN in the resume checkpoint: resumed, the run finished (train mode
+    normalises with the batch statistics), EMA validation logged val_loss=nan in every epoch, no best.pt.
+ A6 (fd02452) create_ema_model(use_buffers=True) with a -inf mask buffer: the EMA mask is NaN after the second
+    update_parameters (torch._foreach_lerp_: -inf - (-inf) = NaN); every EMA forward of the masked model is NaN.
+    torch 2.6.0 lerp also gives NaN for an infinity against a finite value, depending on the weight:
+    lerp(inf, 1, 0.01) = NaN, lerp(1, -inf, 0.5) = NaN, lerp(inf, 1, 0.5) = inf, lerp(1, -inf, 0.01) = -inf.
+    Neither torch AveragedModel nor timm ModelEmaV3 treats this (both lerp every floating entry).
+
+B. Fix
+ B1 HexTrainingRunner._check_resumed_state_finite, right after load_resume, with check_finite_params: weights,
+    EMA weights, running_mean/running_var of every _NormBase layer (model and EMA, lazy layers skipped) and every
+    floating optimizer state tensor, every dtype; NonFiniteParameterError / NonFiniteOptimizerStateError naming
+    the checkpoint and the entries. Other buffers are not checked (a -inf attention mask is legitimate).
+    Distributed: part of the agreed load (run_agreed), every rank raises.
+ B2 ema_hex_v3._exact_on_infinite_buffers wraps get_ema_multi_avg_fn when use_buffers=True: buffer entries with a
+    +/-inf on either side (no NaN) get the exact decay * ema + (1 - decay) * model with a zero weight dropping its
+    term (infinite side wins, opposite infinities NaN, decay 1 keeps, decay 0 takes); finite entries untouched.
+ B3 spec/DDP_RUNNER_v1.md v1.9 (sections 3.7, 5, 6), README counters, ROADMAP, SOURCES (+6 rows at fd02452, +7 at
+    0620042).
+
+C. Tests
+ C1 TestResumeStateFinite 7 tests (5 second round: 4 FAIL + 1 ERROR against 523568c; 2 third round).
+ C2 TestInfiniteBuffers 8 tests in test_ema_hex_v3.py. With ema_hex_v3.py of fd02452: 8 failures = 4 tests with
+    7 failing subtests (mask stays -inf; mixed infinities at decay 0.5/0.99/0.0001; decay 1 and 0; replaced
+    buffers) + the runner's -inf-mask positive control in C1. Negative control, bitwise equality of finite values
+    and use_buffers=False pass on both, as intended; test_parameters_are_left_to_torch (added afterwards) pins
+    torch's own behaviour for parameters and passes on both.
+ C3 test_ddp_hex_v3.TestWorldSizeOne +2 (gloo, world size 1): per-step float16 state error stops before any
+    checkpoint; NaN momentum_buffer in the resume checkpoint refused inside the agreed resume.
+ C4 whole toolkit at the working tree of 0620042 before the README counters: "Ran 1669 tests ... FAILED
+    (failures=4, skipped=8)", the 4 failures being TestDocsContract's README counters (1661 -> 1671, 464 -> 481);
+    after the README update TestDocsContract OK.
+
+D. Mutants
+ D1 catalogue 481 = 457 + 7 (second round, M177-M183) + 17 (third round: M184-M189 running statistics,
+    M190-M200 EMA). Static check: every one of the 481 sites occurs exactly once.
+ D2 the 24 mutants M177-M200 run one by one at the working tree of 0620042: 24/24 KILLED by their named tests.
+    Before that, at fd02452, the 20 affected ones (M170, M172, M177-M183 and 11 more of the finiteness checks):
+    20/20 KILLED.
+ D3 redundant guards removed before the probe, because their mutants were equivalent: "and
+    sub.track_running_stats" (an untracked layer has running_mean None), "e.numel() and" and the dtype filter in
+    the EMA wrapper (isinf of an empty or integer tensor is all False).
+
+E. Cost (scripts/bench_finite_checks.py --reps 30 --warmup 3 --threads 4, denormals flushed, 10.5M-parameter MLP,
+   Adam, batch 64; medians)
+ E1 schema v1 at fd02452 (results/2026-12-18_bench-finite-checks.json): float32 step 40.1 ms, parameter check
+    9.4 ms, state check 0.007 ms, resume check 32.8 ms; float16 step 28.4 ms, parameter check 8.3 ms, state check
+    16.2 ms, resume check 24.9 ms; alternatives on the same state: per-tensor isfinite 19.1 / 17.7 ms,
+    isfinite(cat) 69.8 / 58.0 ms.
+ E2 schema v2 at 0620042 (results/2026-12-18_bench-finite-checks-v2.json, 13:56Z, CPU otherwise idle), model plus
+    a 458 x 458 causal -inf mask: EMA update 4.28 ms (wrapper) vs 2.74 ms (plain torch) in float32, step 45.1 ms;
+    3.51 vs 2.09 ms in float16, step 24.0 ms. Sanity: wrapper keeps the mask, plain torch makes it NaN.
+ E3 falsified on the way: a sum-based finiteness test (float64 or float32 accumulation) instead of the max-abs
+    norm. Measured only relative to the current form while the full probe ran (all forms ~40x slower than idle):
+    sum64 2x slower, sum32 equal. Not taken; no absolute number is claimed from that run.
+
+F. Own errors of this round
+ F1 the README mutation row of fd02452 first claimed "464/464, full probe" before any probe had run; corrected
+    before the commit to "20/464, subset only".
+ F2 the first benchmark scaled the weights by 0.05: activations went denormal (float32 step 178 ms) and float16
+    computed exact zeros; the script now refuses a degenerate network and flushes denormals.
+ F3 the README provenance row still said 27 script entries after bench_finite_checks.py was added at fd02452
+    (verify_sources counted 28); fixed at 0620042.
+ F4 a full probe over 464 at fd02452 (start 13:42:37Z) and a local chain at fd02452 were stopped on purpose when
+    A5/A6 were found; no result of either is used.
+ F5 the second round documented "buffers are left out" as complete; A5 shows that the running statistics of
+    normalisation layers are the exception, and the positive control for the -inf mask exposed A6.
+
+G. Local chain (scripts/ci_local.py --group all, mode verify-pins) at the clean working tree of 0620042,
+   2026-12-18T15:14:19Z-15:23:14Z, after the probe (no other CPU load): 20/20 steps green, groups evidence, gino,
+   required, exit 0. Toolkit: "Ran 1669 tests ... OK (skipped=8)" (1671 discovered; the two setUpClass skips
+   count once each). Coverage TOTAL 94 %, runner_hex_v3.py 94 %, ema_hex_v3.py 100 %. Engine gate: doctests
+   49/49, selftests ok, PASS. verify_sources PASS (69 + 21 + 28), ruff clean. GINO smoke 69 tests OK, dcp and
+   stateful-loader oracles rc=0. GitHub CI on 0620042: 5/5 jobs green.
+
+H. Full mutation probe at 0620042
+ H1 scripts/mutation_probe.py in a git worktree at 0620042 (detached), run as a tracked background task with no
+    other CPU load (contention could fail a test and count a mutant as killed), 2026-12-18T14:03:05Z-15:14:12Z
+    (71 min): baseline green, 481/481 killed, exit 0; no mutant SURVIVED, STALE, INVALID or KILLED_ELSEWHERE.
+    Log: results/2026-12-18_full-probe-resume-finite-133.log.
