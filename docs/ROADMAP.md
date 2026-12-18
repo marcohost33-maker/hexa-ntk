@@ -55,7 +55,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   inf und ueberspringt den Schritt (torch 2.6.0 auf CPU gemessen: `clip_grad_norm_` liefert inf fuer `g = 1e20` in fp32,
   auch mit `max_norm=inf`; die Quadratsumme laeuft in der Genauigkeit der Gradienten). N5 (log-log-Interpolation hebt die Front an) war bereits umgesetzt: `refinement_sensitivity`
   berichtet `attained_points` (e_best(t) = min{e_i : t_i <= t}) und `block_envelope` (Front je Block), PR #116/#118.
-  Offen: Spiegelung der Engine nach coworker-dde (Blob c22affb, AGENTS.md). Evidenz:
+  Spiegelung erledigt (2026-12-18): coworker-dde #58 traegt denselben Blob c22affb (coworker-dde main 1d2e5a0,
+  hexa-ntk main 81d980d; per git-Blob beider `main` gemessen, AGENTS.md). Evidenz:
   `results/2026-12-17_nan-gates-129-130_local-gate.log`.
 
 - [x] **Mutationsprobe: Baseline meldet uebersprungene Zieltests (2026-12-10, Befund aus der vollen Probe des

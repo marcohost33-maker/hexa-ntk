@@ -32,8 +32,9 @@ KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventio
   coworker-dde #53). Zwischen 2026-09-28 (#47) und dem 2026-10-20 waren die Kopien
   auseinandergelaufen (coworker-dde 3a64658 == hexa-ntk vor #47). Gleichheit gilt nur fuer den
   gemessenen Commit-Stand; nach jeder Aenderung hier erneut messen und spiegeln.
-  Seit 2026-12-17 (Issue #129, NaN-Gates der Engine) traegt hexa-ntk den Blob c22affb; coworker-dde
-  traegt bis zur Spiegelung noch 7b2c475 -- die Kopien sind bis dahin **nicht** gleich.
+  Mit #131 (Issue #129, NaN-Gates der Engine, 2026-12-17) wurde der Blob c22affb; Stand 2026-12-18
+  ist die Gleichheit wieder per git-Blob belegt: beide `main` tragen c22affb (hexa-ntk 81d980d,
+  coworker-dde 1d2e5a0 nach coworker-dde #58); zwischen den beiden Merges trug coworker-dde noch 7b2c475.
 
 ## Working agreements
 1. **Reality-Anchor.** "Tests N/N PASS (verified <date>)" statt "sollte gehen". Gate-Logs in `results/` sind die Evidenz.
