@@ -112,3 +112,13 @@ I. Codex review of bdde232 (P2, verified) and fix 2e8541d
     (M177-M204) and M166 run one by one: all KILLED.
  I5 own error: the third round's statement that "the resume check covers the normalisation statistics" missed
     this second copy path; found by the Codex review, not by the self-review.
+
+J. Final evidence at 2e8541d (the Codex fix; 5744ef6 only added section I to this log)
+ J1 full mutation probe in a git worktree at 2e8541d, no other CPU load, 2026-12-18T15:33:15Z-16:42:25Z (69 min):
+    baseline green, 485/485 killed, exit 0; no mutant SURVIVED, STALE, INVALID or KILLED_ELSEWHERE.
+    Log: results/2026-12-18_full-probe-resume-finite-133-codex.log (the 481/481 run at 0620042 stays in
+    results/2026-12-18_full-probe-resume-finite-133.log).
+ J2 local chain (scripts/ci_local.py --group all, mode verify-pins) at the clean tree of 5744ef6, after the probe,
+    2026-12-18T16:42:31Z-16:50:36Z: 20/20 steps green, exit 0. Toolkit "Ran 1671 tests ... OK (skipped=8)"
+    (1673 discovered). Coverage TOTAL 95 %, runner_hex_v3.py 94 %, ema_hex_v3.py 100 %. Engine gate doctests
+    49/49, selftests ok, PASS. GitHub CI on 2e8541d: 5/5 jobs green.
