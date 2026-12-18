@@ -45,7 +45,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   bleiben unberuehrt. Provenance geprueft: kein Orakel und kein Test bindet die Bytes des Moduls, nur
   `SOURCES.md` (neue Zeile). Tests 1646 (+7 `TestEngineNanGates`, +1 in `TestRefinedBaselineCurve`), Mutanten 447
   (+17 Engine, +1 Identitaetspruefung, +4 fuer die Split-Waechter aus #128, die keinen Revert-Nachweis hatten;
-  M191 auf die neue Form umgezielt), jeder einzeln KILLED durch seinen benannten Test. Falsifiziert (Bericht
+  M191 auf die neue Form umgezielt), jeder einzeln KILLED durch seinen benannten Test; volle Probe an 5610999:
+  447/447 KILLED, Baseline gruen, exit 0, 103 min (`results/2026-12-17_full-probe-nan-gates-129-130.log`). Eigener
+  Fehler: CI-Gate rot an 5610999 (ruff E501 in fuenf neuen Mutantenzeilen), behoben in 0eef9f3, Katalog
+  inhaltsgleich. Lokale Kette an 0eef9f3: 20/20 Schritte gruen (4 stateful-loader-Schritte nach Installation des
+  torchdata-Pins nachgeholt). Falsifiziert (Bericht
   R2-Reaudit, "Adam-Zustand kann inf werden, Parameter bleiben endlich"): im Runner laeuft das Norm-Gate vor
   jedem Optimizer-Schritt; jedes `g_i^2 <= ||g||^2` ist dann endlich, und ein ueberlaufendes `||g||` ist selbst
   inf und ueberspringt den Schritt (torch 2.6.0 auf CPU gemessen: `clip_grad_norm_` liefert inf fuer `g = 1e20` in fp32,

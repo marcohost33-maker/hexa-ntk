@@ -1,0 +1,82 @@
+Issues #129 (engine NaN gates) and #130 (identity check of exact refined inputs), PR #131; local gate, 2026-12-17/18
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.6, coverage 7.18.0, neuraloperator 2.0.0 (requirements-operator.txt); torchdata 0.11.0 installed for
+  section D2 only
+commits: 5610999 (fixes, tests, mutants, docs) | 0eef9f3 (ruff E501: new mutants wrapped at 120 columns; catalogue
+  identical tuple for tuple) | the commit of this log (README 447/447, evidence)
+No rule, threshold, registered value or line of the preregistration changed. No physics result is claimed.
+
+A. Defects measured before the fix (engine blob 7b2c475, probe scripts not committed)
+ A1 BestCheckpointPolicy(min_delta=nan | inf | True) accepted; nan/inf then made every later comparison False.
+ A2 save_best_model_checkpoint_raw(metric_value=nan) as first observation: saved, became the best, blocked all later.
+ A3 GAOTConfig: vit_depth/vit_heads/vit_hidden_dim/geometry_embed_dim = nan/inf/2.5/True accepted, patch_size=True,
+    latent_grid_shape () / (0, 32) / (-4, 32) accepted, bool radii accepted.
+ A4 OperatorContext.validate(GAOT): nan coords skipped the diameter check ("diam > 0" False), inf passed it.
+ A5 phase1_protocol_hex_v3._check_exact_input: a NaN field passed ("deviation > band" False); end to end, finite
+    coefficients of alternating sign 1e308 overflow the mode sum (inf - inf = NaN) and only the solver stopped it
+    with "u0 must be finite" for a finite u0.
+
+B. Fix and evidence of each guard (each mutant KILLED by its named test, see C)
+ B1 engine: _is_finite_real / _finite_metric_value (mirror of the toolkit, #40), _require_positive_int, non-finite
+    diameter fails closed; 7 tests in test_hex_timestep_contract.TestEngineNanGates, 17 mutants (M426-M442).
+ B2 phase1: "not deviation <= band"; 1 test in TestRefinedBaselineCurve, 1 mutant (M443); M191 retargeted.
+    Provenance: oracle reports bind their git commit (_source_revision), no oracle or test binds these module
+    bytes; identical for every finite deviation.
+ B3 #128 split guards had no revert mutant: 4 mutants (M444-M447) against TestSplitValidation.
+ B4 falsified report claim (R2 reaudit, "Adam state can become inf while parameters stay finite"): the runner's
+    grad-norm gate runs before every optimizer step; torch 2.6.0 on the CPU, fp32 g = [1e20, 1]:
+    clip_grad_norm_ returns inf (also with max_norm=inf), so the step is skipped; a finite norm bounds every g_i^2.
+ B5 own error: CI gate red at 5610999 (ruff E501, 5 long mutant lines); fixed in 0eef9f3.
+
+C. Full mutation probe (results/2026-12-17_full-probe-nan-gates-129-130.log)
+ git worktree at 5610999, start 2026-12-17T23:19:42Z, end 2026-12-18T01:02:33Z (103 min, in parallel with the
+ first chain run), baseline green, 447/447 KILLED, no INVALID / STALE / KILLED_ELSEWHERE, exit 0.
+ The catalogue at 0eef9f3 equals it tuple for tuple (checked by importing both files).
+
+D. Local CI chain (scripts/ci_local.py --group all) at 0eef9f3
+ D1 2026-12-18T08:15:55Z - 08:24:31Z, verify-pins mode:
+    [ci_local] <<< gate: install: rc=0 (0.3 s)
+    [ci_local] <<< gate: ruff: rc=0 (1.3 s)
+    [ci_local] <<< gate: compile: rc=0 (0.0 s)
+    [ci_local] <<< gate: provenance (SOURCES.md): rc=0 (0.1 s)
+    [ci_local] <<< gate: required GINO smoke when the adapter is present: rc=0 (57.3 s)
+    [ci_local] <<< tests: install (cpu-only torch): rc=0 (0.3 s)
+    [ci_local] <<< tests: engine doctests + selftests: rc=0 (0.2 s)
+    [ci_local] <<< tests: toolkit unit tests + coverage: rc=0 (365.1 s)
+    [ci_local] <<< tests: FV solver + reference case across OpenBLAS kernels: rc=0 (29.5 s)
+    [ci_local] <<< tests: multi-rank jobs under collective-consistency checks: rc=0 (22.6 s)
+    [ci_local] <<< gino-smoke: install optional backend: rc=0 (0.3 s)
+    [ci_local] <<< gino-smoke: real GINO forward and synthetic backward optimizer smoke: rc=0 (17.3 s)
+    [ci_local] <<< dcp: install canonical torch: rc=0 (0.2 s)
+    [ci_local] <<< dcp: 2-rank DDP DCP next-step differential: rc=0 (4.6 s)
+    [ci_local] <<< dcp: topology-change control: rc=0 (6.7 s)
+    [ci_local] <<< dcp: bundle commit and digest protocol: rc=0 (4.6 s)
+    [ci_local] <<< stateful-loader: install pinned recovery stack: rc=1 (0.2 s)
+    [ci_local] <<< stateful-loader: environment evidence: rc=1 (1.2 s)
+    [ci_local] <<< stateful-loader: StatefulDataLoader differential oracle [num-workers=0]: rc=1 (1.4 s)
+    [ci_local] <<< stateful-loader: StatefulDataLoader differential oracle [num-workers=2]: rc=1 (1.4 s)
+    [ci_local] 16/20 steps green, groups ['evidence', 'gino', 'required'], mode verify-pins, python /home/user/hxvenv/bin/python
+    [ci_local] RED: stateful-loader: install pinned recovery stack (rc=1)
+    [ci_local] RED: stateful-loader: environment evidence (rc=1)
+    [ci_local] RED: stateful-loader: StatefulDataLoader differential oracle [num-workers=0] (rc=1)
+    [ci_local] RED: stateful-loader: StatefulDataLoader differential oracle [num-workers=2] (rc=1)
+    engine gate: [ENGINE-GATE] doctests 49/49 | selftests_ok=True | overall=PASS
+    toolkit unit tests: Ran 1644 tests in 360.530s, OK (skipped=8)
+      (1646 discovered = README; 2 classes skipped in setUpClass count once each, as on main: 1636 ran / 1638)
+    coverage: TOTAL                                           7878    345   2934    237    94%
+ D2 the 4 red steps: torchdata==0.11.0 was not installed in this venv (PIN PROBLEM, ModuleNotFoundError);
+    installed with the pin, then --group evidence --only stateful-loader at 0eef9f3:
+    [ci_local] PIN OK torch==2.6.0 (installed 2.6.0)
+    [ci_local] PIN OK numpy==2.5.3 (installed 2.5.3)
+    [ci_local] PIN OK torchdata==0.11.0 (installed 0.11.0)
+    [ci_local] <<< stateful-loader: install pinned recovery stack: rc=0 (0.2 s)
+    [ci_local] <<< stateful-loader: environment evidence: rc=0 (1.3 s)
+    [ci_local] <<< stateful-loader: StatefulDataLoader differential oracle [num-workers=0]: rc=0 (1.9 s)
+    [ci_local] <<< stateful-loader: StatefulDataLoader differential oracle [num-workers=2]: rc=0 (2.0 s)
+    [ci_local] 4/4 steps green, groups ['evidence'], mode verify-pins, python /home/user/hxvenv/bin/python, ONLY steps matching 'stateful-loader' (not the whole chain)
+    exit 0
+ D3 the first chain run (2026-12-17, at 5610999) stopped at the session's 30-minute limit and does not count;
+    its ruff step was red for the reason of B5.
+
+E. GitHub CI at 0eef9f3: gate, tests (cpu), stacked gate, stacked tests (cpu), real GINO forward and synthetic
+   backward optimizer smoke -- all success.
