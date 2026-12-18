@@ -22,6 +22,26 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Laufstatistiken der Normierungsschichten beim Resume; exakte EMA unendlicher Puffereintraege (2026-12-18,
+  dritte Runde zu #133, vor dem Merge von #135).** Selbstpruefung der zweiten Runde, gemessen auf fd02452: (1) ein
+  Checkpoint mit NaN in `running_mean` wurde angenommen, der Lauf endete normal (im Trainingsmodus normiert BatchNorm
+  mit den Batch-Statistiken), die EMA-Validierung meldete jede Epoche `val_loss=nan`, kein `best.pt`. (2) Beim
+  Positivtest mit einer -inf-Maske (Form einer kausalen Attention-Maske) fiel auf: `create_ema_model`
+  (`use_buffers=True`) macht die Maske ab dem zweiten Update NaN -- torch mittelt Parameter und Puffer mit einem
+  `_foreach_lerp_`, `lerp(-inf, -inf, w)` ist NaN, je nach Gewicht auch `lerp(inf, 1, 0.01)` und `lerp(1, -inf, 0.5)`
+  (torch 2.6.0 gemessen); jede EMA-Vorhersage eines maskierten Modells war NaN. Relevant fuer attention-basierte
+  Operatoren (GINOT/GAOT), falls sie Masken als Puffer tragen. Umgesetzt: `_norm_running_stats` (BatchNorm,
+  SyncBatchNorm, InstanceNorm mit Tracking; Modell und EMA; Lazy-Schichten ausgenommen) in der Resume-Pruefung; andere
+  Puffer weiterhin nicht (die -inf-Maske ist legitim). In `ema_hex_v3`: Puffereintraege mit +/-inf auf einer Seite
+  bekommen den exakten Wert von `decay * ema + (1 - decay) * model` (die unendliche Seite gewinnt, entgegengesetzte
+  Unendlichkeiten und NaN bleiben NaN, decay 1 behaelt, decay 0 uebernimmt); endliche Werte bitgleich zu torch;
+  Parameter bleiben bei torch (ein unendlicher Parameter stoppt den Lauf). Keine Upstream-Loesung gefunden (torch
+  `AveragedModel` und timm ModelEmaV3 mitteln gleich). +10 Tests (2 `TestResumeStateFinite`, 8 `TestInfiniteBuffers`;
+  ohne den EMA-Fix 8 rot), +17 Mutanten (Katalog 481), redundante Waechter vorher entfernt (sonst aequivalente
+  Mutanten). Kosten (`results/2026-12-18_bench-finite-checks-v2.json`, mit 458 x 458 -inf-Maske): EMA-Update 4.3 ms
+  gegen 2.7 ms reines torch (float32, Schritt 45.1 ms). Falsifiziert unterwegs: eine summenbasierte statt
+  max-abs-Endlichkeitspruefung brachte unter Last keinen Vorteil (nur relativ gemessen, nicht uebernommen).
+  _Evidenz:_ `results/2026-12-18_resume-finite-133_local-gate.log`.
 - [x] **Resume prueft den geladenen Zustand auf Endlichkeit; DDP-Beleg und Kostenmessung (2026-12-18, zweite Runde zu
   #133).** Selbstpruefung von #134 fand drei Luecken. (1) **Resume ohne Endlichkeitspruefung**, gemessen auf `main`
   523568c: ein float32-Checkpoint mit `exp_avg_sq = inf` wurde angenommen, das Gewicht blieb bis zum Ende eingefroren,

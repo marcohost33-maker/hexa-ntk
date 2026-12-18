@@ -114,8 +114,9 @@ class NonFiniteParameterError(RuntimeError):
     before the EMA update and before any checkpoint, so no saved state carries
     the corrupted weights. Raised on the rank that sees it; distributed it is a
     held step error (spec/DDP_RUNNER_v1.md section 3.6) and every rank raises.
-    Also raised by ``maybe_resume`` for a checkpoint whose weights or EMA
-    weights are NaN/Inf, before any training step (section 6).
+    Also raised by ``maybe_resume`` for a checkpoint whose weights, EMA
+    weights or normalisation running statistics are NaN/Inf, before any
+    training step (section 6).
     """
 
 
@@ -152,6 +153,24 @@ def _all_finite(tensors: List[torch.Tensor]) -> bool:
     finite = [torch.isfinite(torch.stack(torch._foreach_norm(ts, float("inf")))).all()
               for ts in groups.values()]
     return all(bool(f.item()) for f in finite)
+
+
+def _norm_running_stats(module: nn.Module, prefix: str) -> List[Tuple[str, torch.Tensor]]:
+    """``running_mean``/``running_var`` of every normalisation layer that tracks them.
+
+    BatchNorm*/SyncBatchNorm/InstanceNorm* (``_NormBase``); without
+    ``track_running_stats`` the buffers are None and nothing is listed, a lazy
+    layer not yet materialised is skipped. These buffers must be finite,
+    unlike buffers in general (an attention mask may hold -inf on purpose).
+    """
+    found = []
+    for name, sub in module.named_modules():
+        if isinstance(sub, nn.modules.batchnorm._NormBase):
+            for key in ("running_mean", "running_var"):
+                t = getattr(sub, key, None)
+                if isinstance(t, torch.Tensor) and not nn.parameter.is_lazy(t):
+                    found.append((f"{prefix}{name}.{key}" if name else f"{prefix}{key}", t))
+    return found
 
 
 def _optimizer_state_tensors(optimizer: torch.optim.Optimizer) -> Iterator[Tuple[Any, Any, torch.Tensor]]:
@@ -2304,7 +2323,12 @@ class HexTrainingRunner:
         The per-step checks cannot see a float32 state at all and a float16 one
         only after the next step, under a message that blames that step.
         Distributed it runs inside the agreed resume (every rank raises).
-        Buffers are left out: a persistent buffer may hold -inf on purpose
+        Of the buffers only the running statistics of normalisation layers are
+        checked (``running_mean``/``running_var`` of BatchNorm/InstanceNorm with
+        ``track_running_stats``): a NaN there passes training unnoticed (train
+        mode normalises with the batch statistics, measured: the run finished,
+        validation logged ``val_loss=nan`` every epoch, no best checkpoint).
+        Other buffers are left out: a persistent buffer may hold -inf on purpose
         (an attention mask).
         """
         if not self.config.check_finite_params:
@@ -2312,6 +2336,9 @@ class HexTrainingRunner:
         weights = list(self.raw_model.named_parameters())
         if self.ema_model is not None:
             weights += [(f"ema:{n}", p) for n, p in self.ema_model.module.named_parameters()]
+        weights += _norm_running_stats(self.raw_model, "")
+        if self.ema_model is not None:
+            weights += _norm_running_stats(self.ema_model.module, "ema:")
         weights = [(n, p.detach()) for n, p in weights if p.numel() and (p.is_floating_point() or p.is_complex())]
         if not _all_finite([t for _, t in weights]):
             bad = [n for n, t in weights if not bool(torch.isfinite(t).all())]

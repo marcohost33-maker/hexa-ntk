@@ -5,6 +5,7 @@ Tests for the EMA wrapper module.
 """
 from __future__ import annotations
 
+import math
 import unittest
 from unittest import mock
 
@@ -67,6 +68,136 @@ class TestCreateEMA(unittest.TestCase):
         # Now update EMA
         ema.update_parameters(model)
         # EMA should be between old and new (decay=0.999, mostly old)
+
+
+class MaskedModel(nn.Module):
+    """DummyModel plus a mask buffer of the shape of a causal attention mask (-inf above the diagonal)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = nn.Linear(4, 2)
+        self.bn = nn.BatchNorm1d(2)
+        self.register_buffer("mask", torch.triu(torch.full((2, 2), -float("inf")), diagonal=1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.bn(self.linear(x))
+        return h @ torch.softmax(self.mask, dim=-1)
+
+
+def _train(model: nn.Module, ema, steps: int, seed: int = 0) -> None:
+    gen = torch.Generator().manual_seed(seed)
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    for _ in range(steps):
+        x = torch.randn(8, 4, generator=gen)
+        opt.zero_grad()
+        model(x).pow(2).mean().backward()
+        opt.step()
+        ema.update_parameters(model)
+
+
+class TestInfiniteBuffers(unittest.TestCase):
+    """use_buffers=True with a -inf buffer: torch's lerp makes it NaN on the second update
+    (measured red on fd02452: EMA validation val_loss=nan each epoch, the run finished)."""
+
+    def test_minus_inf_mask_stays_and_the_ema_forward_is_finite(self) -> None:
+        torch.manual_seed(0)
+        model = MaskedModel()
+        ema = create_ema_model(model, decay=0.9)
+        _train(model, ema, steps=5)
+        self.assertTrue(torch.equal(ema.module.mask, model.mask))
+        ema.eval()
+        self.assertTrue(bool(torch.isfinite(ema(torch.randn(3, 4))).all()))
+
+    def test_without_the_wrapper_torch_turns_the_mask_nan(self) -> None:
+        # negative control: the plain torch construction this module wraps
+        torch.manual_seed(0)
+        model = MaskedModel()
+        ema = torch.optim.swa_utils.AveragedModel(
+            model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.9), use_buffers=True)
+        _train(model, ema, steps=2)
+        self.assertTrue(bool(torch.isnan(ema.module.mask[0, 1])))
+
+    def test_finite_values_are_bitwise_the_plain_lerp(self) -> None:
+        # the wrapper changes no finite value: parameters, BatchNorm statistics and
+        # the finite mask entries equal the plain torch EMA bit for bit
+        torch.manual_seed(0)
+        model_a, model_b = MaskedModel(), MaskedModel()
+        model_b.load_state_dict(model_a.state_dict())
+        ema_a = create_ema_model(model_a, decay=0.9)
+        ema_b = torch.optim.swa_utils.AveragedModel(
+            model_b, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.9), use_buffers=True)
+        _train(model_a, ema_a, steps=6)
+        _train(model_b, ema_b, steps=6)
+        state_b = ema_b.module.state_dict()
+        for key, value in ema_a.module.state_dict().items():
+            other = state_b[key]
+            finite = torch.isfinite(other) if other.is_floating_point() else torch.ones_like(other, dtype=torch.bool)
+            self.assertTrue(torch.equal(value[finite], other[finite]), key)
+        self.assertTrue(bool(torch.isfinite(ema_a.module.bn.running_var).all()))
+
+    def test_mixed_infinite_entries_get_the_exact_ema(self) -> None:
+        # torch's lerp is NaN for several of these (measured: lerp(inf, 1, 0.01),
+        # lerp(1, -inf, 0.5)); the exact EMA lets the infinite side win, opposite
+        # infinities are NaN, a NaN stays NaN, finite entries are torch's lerp
+        inf, nan = float("inf"), float("nan")
+        before = [-inf, 0.5, inf, 1.0, inf, nan, -inf, nan]
+        after = [-inf, -inf, -inf, 3.0, 1.0, 1.0, nan, -inf]
+        for decay in (0.5, 0.99, 0.0001):
+            with self.subTest(decay=decay):
+                model = nn.Linear(2, 2)
+                model.register_buffer("b", torch.tensor(before))
+                ema = create_ema_model(model, decay=decay)
+                ema.update_parameters(model)  # first call copies
+                model.b.copy_(torch.tensor(after))
+                ema.update_parameters(model)
+                expected = [-inf, -inf, nan, torch.lerp(torch.tensor(1.0), torch.tensor(3.0), 1 - decay).item(),
+                            inf, nan, nan, nan]
+                for got, want in zip(ema.module.b.tolist(), expected):
+                    if math.isnan(want):
+                        self.assertTrue(math.isnan(got), (decay, got, want))
+                    else:
+                        self.assertEqual(got, want, decay)
+
+    def test_decay_one_keeps_and_decay_zero_takes(self) -> None:
+        inf = float("inf")
+        for decay, want in ((1.0, [inf, 2.0, -inf]), (0.0, [1.0, -inf, -inf])):
+            with self.subTest(decay=decay):
+                model = nn.Linear(2, 2)
+                model.register_buffer("b", torch.tensor([inf, 2.0, -inf]))
+                ema = create_ema_model(model, decay=decay)
+                ema.update_parameters(model)
+                model.b.copy_(torch.tensor([1.0, -inf, -inf]))
+                ema.update_parameters(model)
+                self.assertEqual(ema.module.b.tolist(), want)
+
+    def test_parameters_are_left_to_torch(self) -> None:
+        # contract (cost): only buffers are read; an infinite parameter follows torch's
+        # lerp (inf - inf = NaN) -- the runner stops on a non-finite parameter anyway
+        model = nn.Linear(2, 2)
+        with torch.no_grad():
+            model.weight[0, 0] = float("inf")
+        ema = create_ema_model(model, decay=0.99)
+        ema.update_parameters(model)
+        ema.update_parameters(model)
+        self.assertTrue(bool(torch.isnan(ema.module.weight[0, 0])))
+
+    def test_buffers_replaced_by_a_move_are_still_recognised(self) -> None:
+        # Module._apply (to(), float(), ...) swaps the buffer tensors: the buffer set is read per update
+        torch.manual_seed(0)
+        model = MaskedModel()
+        ema = create_ema_model(model, decay=0.9)
+        ema.update_parameters(model)
+        ema.module._apply(lambda t: t.clone())
+        _train(model, ema, steps=2)
+        self.assertTrue(torch.equal(ema.module.mask, model.mask))
+
+    def test_without_use_buffers_the_buffers_are_copied(self) -> None:
+        torch.manual_seed(0)
+        model = MaskedModel()
+        ema = create_ema_model(model, decay=0.9, use_buffers=False)
+        _train(model, ema, steps=3)
+        self.assertTrue(torch.equal(ema.module.mask, model.mask))
+        self.assertTrue(torch.equal(ema.module.bn.running_mean, model.bn.running_mean))
 
 
 class TestScalarFallback(unittest.TestCase):

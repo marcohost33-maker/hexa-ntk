@@ -11,6 +11,10 @@ Measures, for float32 and float16 weights of an MLP (50 x Linear(458, 458),
 * ``_check_resumed_state_finite`` (once per resume, every dtype),
 * two alternative formulations of the same exact test, to justify the chosen
   one: per tensor ``torch.isfinite(t).all()`` and ``torch.isfinite(torch.cat)``.
+* one EMA update (``ema_hex_v3.create_ema_model``, use_buffers=True, with the
+  exact handling of infinite buffer entries) against the plain torch
+  ``AveragedModel`` + ``get_ema_multi_avg_fn``; the model carries one causal
+  -inf mask buffer (458 x 458) so the wrapper has an infinite buffer to treat.
 
 Prints one JSON object: medians and interquartile ranges in milliseconds over
 ``--reps`` timed calls after ``--warmup`` untimed ones, and each check as a
@@ -37,6 +41,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "toolkit"))
+from ema_hex_v3 import create_ema_model  # noqa: E402
 from runner_hex_v3 import HexTrainingRunner, RunnerConfig  # noqa: E402
 
 WIDTH, DEPTH, BATCH = 458, 50, 64
@@ -69,6 +74,7 @@ def _measure(dtype: torch.dtype, reps: int, warmup: int) -> Dict[str, object]:
         for layer in model:
             layer.weight.normal_(0.0, WIDTH ** -0.5)
             layer.bias.zero_()
+    model.register_buffer("mask", torch.triu(torch.full((WIDTH, WIDTH), -float("inf")), diagonal=1))
     model.to(dtype)
     # eps 1e-4: Adam's default 1e-8 rounds to 0 in float16 and a zero gradient
     # entry gives 0/0 = NaN (measured, spec section 3.7)
@@ -99,6 +105,11 @@ def _measure(dtype: torch.dtype, reps: int, warmup: int) -> Dict[str, object]:
         if not (sanity["grads_finite"] and sanity["grads_nonzero"] and 1e-3 < sanity["output_rms"] < 1e3):
             raise RuntimeError(f"benchmark network is degenerate for {dtype}: {sanity}")
         params = [p.detach() for p in model.parameters()]
+        ema = create_ema_model(model, decay=0.999)
+        ema_torch = torch.optim.swa_utils.AveragedModel(
+            model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.999), use_buffers=True)
+        ema.update_parameters(model)  # the first update only copies
+        ema_torch.update_parameters(model)
         states = [t for _, _, t in runner._optimizer_state_entries()]
         timings = {
             "train_step": _timed(step, reps, warmup),
@@ -109,7 +120,11 @@ def _measure(dtype: torch.dtype, reps: int, warmup: int) -> Dict[str, object]:
                 lambda: all(bool(torch.isfinite(t).all()) for t in states), reps, warmup),
             "alt_state_isfinite_cat": _timed(
                 lambda: bool(torch.isfinite(torch.cat([t.reshape(-1) for t in states])).all()), reps, warmup),
+            "ema_update": _timed(lambda: ema.update_parameters(model), reps, warmup),
+            "ema_update_torch_plain": _timed(lambda: ema_torch.update_parameters(model), reps, warmup),
         }
+        sanity["ema_mask_kept"] = bool(torch.equal(ema.module.mask, model.mask))
+        sanity["ema_torch_mask_nan"] = bool(torch.isnan(ema_torch.module.mask).any())
     base = timings["train_step"]["median_ms"]
     return {
         "dtype": str(dtype).replace("torch.", ""),
@@ -134,7 +149,7 @@ def main(argv: List[str] | None = None) -> int:
     torch.set_num_threads(args.threads)
     flush = torch.set_flush_denormal(True)  # denormals would time the FPU's slow path, not the checks
     report = {
-        "schema": "hexantk/bench-finite-checks/v1",
+        "schema": "hexantk/bench-finite-checks/v2",
         "torch": torch.__version__,
         "python": platform.python_version(),
         "machine": platform.machine(),

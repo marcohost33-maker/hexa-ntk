@@ -34,6 +34,7 @@ from runner_hex_v3 import (
     RunnerConfig,
     TrainingAnomalyDetector,
     dump_replay_capsule_safe,
+    _norm_running_stats,
 )
 
 
@@ -51,6 +52,19 @@ class _TinyModel(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.lin(x)
+
+
+class _NormModel(nn.Module):
+    """_TinyModel plus a BatchNorm1d and a -inf mask buffer (the shape of a causal attention mask)."""
+
+    def __init__(self, in_features: int = 4, out_features: int = 2) -> None:
+        super().__init__()
+        self.lin = nn.Linear(in_features, out_features)
+        self.norm = nn.BatchNorm1d(out_features)
+        self.register_buffer("mask", torch.full((out_features,), -float("inf")))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.norm(self.lin(x)) + torch.where(torch.isinf(self.mask), 0.0, self.mask)
 
 
 class _DictDataset(Dataset):
@@ -1895,9 +1909,9 @@ class TestResumeStateFinite(unittest.TestCase):
     stayed frozen to the end and the run wrote new checkpoints; a float16 one
     was caught only after the next optimizer step, blamed on that step."""
 
-    def _checkpoint(self, out: Path, edit, *, model_dtype=torch.float32) -> Path:
+    def _checkpoint(self, out: Path, edit, *, model_dtype=torch.float32, model_cls=_TinyModel) -> Path:
         torch.manual_seed(0)
-        model = _TinyModel().to(model_dtype)
+        model = model_cls().to(model_dtype)
         runner = HexTrainingRunner(
             RunnerConfig(output_dir=str(out), num_epochs=1), model,
             torch.optim.Adam(model.parameters(), lr=1e-3), *_make_loaders(n=4, batch_size=2), device="cpu",
@@ -1910,9 +1924,10 @@ class TestResumeStateFinite(unittest.TestCase):
         torch.save(payload, path)
         return path
 
-    def _resume(self, out: Path, path: Path, *, model_dtype=torch.float32, **cfg) -> HexTrainingRunner:
+    def _resume(self, out: Path, path: Path, *, model_dtype=torch.float32, model_cls=_TinyModel,
+                **cfg) -> HexTrainingRunner:
         torch.manual_seed(1)
-        model = _TinyModel().to(model_dtype)
+        model = model_cls().to(model_dtype)
         return HexTrainingRunner(
             RunnerConfig(output_dir=str(out), num_epochs=3, resume_from=str(path), resume_trusted=True, **cfg),
             model, torch.optim.Adam(model.parameters(), lr=1e-3), *_make_loaders(n=4, batch_size=2),
@@ -1979,6 +1994,48 @@ class TestResumeStateFinite(unittest.TestCase):
                 path = self._checkpoint(root / "a", edit)
                 with self.assertRaisesRegex(NonFiniteParameterError, rf"non-finite weight\(s\) {name}"):
                     self._resume(root / "b", path).maybe_resume()
+
+    def test_non_finite_norm_running_stats_are_refused_but_a_minus_inf_mask_is_not(self) -> None:
+        # measured red on fd02452: a NaN running_mean resumed, the run finished
+        # (train mode uses the batch statistics), validation logged val_loss=nan
+        def stat(key, ema=False):
+            def edit(payload) -> None:
+                state = payload["ema_state_dict"] if ema else payload["model_state_dict"]
+                state[("module." if ema else "") + f"norm.{key}"][1] = float("nan")
+            return edit
+
+        cases = ((stat("running_mean"), r"\['norm\.running_mean'\]"),
+                 (stat("running_var"), r"\['norm\.running_var'\]"),
+                 (stat("running_mean", ema=True), r"\['ema:norm\.running_mean'\]"))
+        for edit, name in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                path = self._checkpoint(root / "a", edit, model_cls=_NormModel)
+                with self.assertRaisesRegex(NonFiniteParameterError, rf"non-finite weight\(s\) {name}"):
+                    self._resume(root / "b", path, model_cls=_NormModel).maybe_resume()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # positive control: the -inf mask buffer resumes and trains
+            root = Path(tmpdir)
+            path = self._checkpoint(root / "a", lambda payload: None, model_cls=_NormModel)
+            runner = self._resume(root / "b", path, model_cls=_NormModel)
+            self.assertIsNotNone(runner.maybe_resume())
+            self.assertTrue(bool(torch.isinf(runner.raw_model.mask).all()))
+            result = runner.run()
+            self.assertTrue(bool(torch.isfinite(runner.raw_model.norm.running_mean).all()))
+            # the EMA keeps the mask -inf (ema_hex_v3), so the EMA validation is finite
+            self.assertTrue(bool(torch.isinf(runner.ema_model.module.mask).all()))
+            self.assertTrue(result["history"]["val"] and all(
+                math.isfinite(v["val_loss"]) and v["used_ema"] for v in result["history"]["val"]))
+
+    def test_norm_running_stats_selection(self) -> None:
+        # untracked statistics, layers without running stats and lazy layers are left out
+        model = nn.Sequential(nn.BatchNorm1d(3), nn.BatchNorm1d(3, track_running_stats=False),
+                              nn.InstanceNorm1d(3, track_running_stats=True), nn.LayerNorm(3),
+                              nn.LazyBatchNorm1d())
+        model.register_buffer("mask", torch.full((3,), -float("inf")))
+        self.assertEqual([n for n, _ in _norm_running_stats(model, "p:")],
+                         ["p:0.running_mean", "p:0.running_var", "p:2.running_mean", "p:2.running_var"])
+        self.assertEqual([n for n, _ in _norm_running_stats(nn.BatchNorm2d(2), "")], ["running_mean", "running_var"])
 
     def test_clean_checkpoint_with_an_empty_parameter_resumes(self) -> None:
         # positive control: a healthy checkpoint passes; an empty parameter (whose

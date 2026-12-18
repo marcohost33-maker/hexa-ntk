@@ -52,6 +52,53 @@ def _validate_decay(decay: Any) -> float:
     return value
 
 
+def _exact_on_infinite_buffers(multi_avg_fn, decay: float, ema_module: Dict[str, nn.Module]):
+    """Wrap ``multi_avg_fn`` so buffer entries with a +/-inf on either side get the exact EMA.
+
+    ``AveragedModel(use_buffers=True)`` averages parameters and buffers with one
+    ``_foreach_lerp_``, and torch's lerp is NaN wherever an infinity meets
+    itself (``inf - inf``) and, depending on the weight, an infinity against a
+    finite value (torch 2.6.0, measured: ``lerp(inf, 1, 0.01)`` and
+    ``lerp(1, -inf, 0.5)`` are NaN). A buffer that holds -inf on purpose (an
+    attention mask) therefore turns NaN on the second update and every EMA
+    forward is NaN (measured: EMA validation ``val_loss=nan`` each epoch, the
+    run finished). The exact value of ``decay * ema + (1 - decay) * model``
+    is used instead, with a zero weight dropping its term: the infinite side
+    wins, opposite infinities are NaN, decay 1 keeps the EMA, decay 0 takes
+    the model. A NaN on either side stays NaN. Finite entries are untouched, so
+    the arithmetic of every finite value is torch's. Only buffers are looked at
+    (one read of the EMA and model buffers per update); parameters go straight
+    to ``multi_avg_fn`` (an infinite parameter stops the runner anyway).
+    """
+    weight = 1.0 - decay
+
+    @torch.no_grad()
+    def update(ema_list, model_list, n_averaged):
+        module = ema_module.get("module")
+        buffers = {b.data_ptr() for b in module.buffers()} if module is not None else set()
+        exact = []
+        for e, m in zip(ema_list, model_list):
+            if e.data_ptr() not in buffers:
+                continue
+            inf_e, inf_m = torch.isinf(e), torch.isinf(m)
+            sel = (inf_e | inf_m) & ~torch.isnan(e) & ~torch.isnan(m)
+            if not bool(sel.any()):
+                continue
+            if weight == 0.0:
+                target = e.clone()
+            elif weight == 1.0:
+                target = m.clone()
+            else:
+                target = torch.where(inf_m, m, e)
+                target = torch.where(inf_e & inf_m & (e != m), torch.full_like(e, float("nan")), target)
+            exact.append((e, sel, target))
+        multi_avg_fn(ema_list, model_list, n_averaged)
+        for e, sel, target in exact:
+            e.copy_(torch.where(sel, target, e))
+
+    return update
+
+
 def create_ema_model(
     model: nn.Module,
     decay: float = 0.9999,
@@ -88,17 +135,23 @@ def create_ema_model(
     - For BatchNorm, either set use_buffers=True (recommended) or call
       torch.optim.swa_utils.update_bn(loader, ema_model) after training.
     - decay outside [0, 1] or non-finite raises ValueError.
+    - With use_buffers=True buffer entries with a +/-inf on either side get
+      the exact EMA (an attention mask stays -inf); torch's lerp makes them NaN.
     """
     decay = _validate_decay(decay)
     try:
         # PyTorch >= 2.0: use fused multi-tensor EMA (faster)
         multi_avg_fn = torch.optim.swa_utils.get_ema_multi_avg_fn(decay)
+        ema_module: Dict[str, nn.Module] = {}
+        if use_buffers:
+            multi_avg_fn = _exact_on_infinite_buffers(multi_avg_fn, decay, ema_module)
         ema_model = torch.optim.swa_utils.AveragedModel(
             model,
             multi_avg_fn=multi_avg_fn,
             device=device,
             use_buffers=use_buffers,
         )
+        ema_module["module"] = ema_model.module
     except AttributeError:
         # PyTorch < 2.0: fallback to scalar avg_fn
         logger.info(

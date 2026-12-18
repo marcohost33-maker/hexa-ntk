@@ -113,15 +113,22 @@ its start value for the rest of the run, `last.pt` and `resume_last.pt` are writ
 Applies with and without DDP. No change to a run without float16 parameters (AMP keeps
 float32 master weights); no new configuration field, no new collective.
 **Version 1.9** (2026-12-18, second round of issue #133): a resume checkpoint is checked
-once, right after loading, for every dtype: weights, EMA weights and every optimizer state
-tensor must be finite, else `NonFiniteParameterError` / `NonFiniteOptimizerStateError`
-before any training step (section 6). Measured red on 523568c: a float32 checkpoint with
+once, right after loading, for every dtype: weights, EMA weights, the running statistics of
+normalisation layers (model and EMA) and every optimizer state tensor must be finite, else
+`NonFiniteParameterError` / `NonFiniteOptimizerStateError` before any training step
+(section 6). Measured red on 523568c: a float32 checkpoint with
 an inf `exp_avg_sq` resumed, the weight stayed frozen to the end and the run wrote new
 checkpoints; a float16 one was only caught after the next step, under a message that
 blamed that step; and `Optimizer.load_state_dict` casts the state to the parameter dtype,
 so a finite float32 state above 65504 is inf in float16 parameters before any step. DDP
 evidence for v1.8 and v1.9 (world size 1, gloo). Cost now measured with a script in the
-repository (`scripts/bench_finite_checks.py`, section 3.7).
+repository (`scripts/bench_finite_checks.py`, section 3.7). Third round (same version, before
+merge): a NaN `running_mean` in the checkpoint resumed and the run finished (train mode uses
+the batch statistics; EMA validation logged `val_loss=nan` each epoch), measured on fd02452;
+and the EMA (`use_buffers=True`) turned a -inf mask buffer NaN on its second update
+(torch's lerp: `-inf - (-inf)`), so every EMA forward of a masked model was NaN.
+`ema_hex_v3.create_ema_model` now gives buffer entries with a +/-inf the exact EMA
+(section 5, "EMA of infinite buffer entries").
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(distributed=True)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no
 learning claim (`spec/PREREGISTRATION_PHASE1_v1.md` stays DRAFT).
@@ -479,6 +486,22 @@ attached as `__context__`): the root cause is no longer replaced by
 - **Failure records.** Each rank writes FailureSignatures and replay capsules to
   `failures/rank{r}/` (the file name is step + kind; ranks on a shared file system
   would overwrite each other).
+- **EMA of infinite buffer entries (v1.9, third round).** The EMA averages parameters
+  and buffers (`use_buffers=True`) with torch's `_foreach_lerp_`, which is NaN where an
+  infinity meets itself and, depending on the weight, where an infinity meets a finite
+  value (torch 2.6.0, measured: `lerp(inf, 1, 0.01)` and `lerp(1, -inf, 0.5)` are NaN).
+  A -inf attention mask buffer turned NaN on the second update, every EMA forward was
+  NaN and no best checkpoint was ever written. `create_ema_model` gives buffer entries
+  with a +/-inf on either side the exact value of `decay * ema + (1 - decay) * model`
+  (a zero weight drops its term): the infinite side wins, opposite infinities and any
+  NaN are NaN. Finite entries keep torch's arithmetic bit for bit
+  (`test_finite_values_are_bitwise_the_plain_lerp`); parameters are left to torch (an
+  infinite parameter stops the run, section 3.6). Cost (`scripts/bench_finite_checks.py`,
+  schema v2, `results/2026-12-18_bench-finite-checks-v2.json`, same model plus one
+  458 x 458 causal -inf mask): one EMA update 4.3 ms against 2.7 ms for plain torch in
+  float32 (step 45.1 ms), 3.5 ms against 2.1 ms in float16 (step 24.0 ms). The rule is
+  elementwise and local; under DDP the EMA buffers are still broadcast from rank 0
+  before every validation (section 4, item 4).
 
 ## 6. Resume
 
@@ -507,17 +530,22 @@ else `DistributedContractError` on every rank (same path, different bytes: no
 shared file system, a stale copy).
 **v1.9: the loaded state must be finite (issue #133, second round).** Right after
 loading, before any other resume step, with `check_finite_params`: every weight, every
-EMA weight and every floating optimizer state tensor (nested lists and dicts walked),
-for every dtype, else `NonFiniteParameterError` / `NonFiniteOptimizerStateError` naming
-the checkpoint and the entries (`ema:<name>` for EMA weights, `<name>.<state key>` for
-the state). Same exact max-abs test as section 3.7, once per resume (33 ms for the
+EMA weight, the `running_mean`/`running_var` of every normalisation layer that tracks them
+(BatchNorm, SyncBatchNorm, InstanceNorm with `track_running_stats`; model and EMA; a lazy
+layer not yet materialised is skipped) and every floating optimizer state tensor (nested
+lists and dicts walked), for every dtype, else `NonFiniteParameterError` /
+`NonFiniteOptimizerStateError` naming the checkpoint and the entries (`ema:<name>` for EMA
+weights and statistics, `<name>.<state key>` for the state). Same exact max-abs test as section 3.7, once per resume (33 ms for the
 10.5M-parameter float32 model, `scripts/bench_finite_checks.py`). Why: a checkpoint
 written before the per-step checks (v1.2 for weights, v1.8 for the float16 state) or a
 corrupted file trains on silently -- measured on 523568c: a float32 `exp_avg_sq` of inf
 resumed, the weight never moved again, the run ended normally; and
 `Optimizer.load_state_dict` casts every state except `step` to the parameter dtype, so
 a finite float32 state above 65504 becomes inf in float16 parameters before the first
-step. Buffers are not checked: a persistent buffer may hold -inf on purpose (an
+step. Of the buffers only those running statistics are checked: a NaN there passes
+training unnoticed (train mode normalises with the batch statistics; measured on fd02452:
+the run finished, EMA validation logged `val_loss=nan` every epoch, no best checkpoint).
+Other buffers are not checked: a persistent buffer may hold -inf on purpose (an
 attention mask). Distributed the check is part of the agreed load (`run_agreed`): every
 rank raises (`test_non_finite_state_in_the_resume_checkpoint_is_refused_in_the_agreed_resume`).
 **v1.3: every shared state, named (at construction and after a resume).** The weights
