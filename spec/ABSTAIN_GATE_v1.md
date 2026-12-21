@@ -116,7 +116,15 @@ row never fails the batch.
   conductivity), not for a hull of the reference data: an empirical box of 50
   reference rows in 6 independent parameters rejects 21 % of in-distribution
   rows by itself (section 9, D5). Its abstentions are reported under their own
-  reason, never folded into alpha.
+  reason, never folded into alpha. For T1 the natural candidates are the
+  physical invariants of the heat semigroup: maximum principle
+  (`sup|u(T)| <= sup|u0|` under zero Dirichlet data and no source term; on grid
+  values only with a tolerance fixed in advance, since node maxima under-read
+  the supremum), and on the torus without source the preserved mean; they reject only physically impossible answers.
+  Their abstentions on in-distribution calibration groups are reported.
+- A cheap physics component for the combined score is a residual of the
+  verified FV operator evaluated on the surrogate's answer, scaled on the
+  reference split like any other component (section 2).
 - Multiple components MUST be combined into one score before calibration
   (section 2), not tested separately and united: a union of tests has no alpha.
 
