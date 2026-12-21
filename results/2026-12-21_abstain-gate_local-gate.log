@@ -1,0 +1,93 @@
+Conformal ABSTAIN gate as an instrument (input 2026-12-21, section 3.5 / stage 2), local gate, 2026-12-21
+environment: Linux container (4 cores, no AVX512-FP16), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on
+  the CPU), ruff 0.17.6, coverage 7.18.0, neuraloperator 2.0.0 (requirements-operator.txt), torchdata 0.11.0
+base: main 151d69c (PR #135). Commits on the branch: 8685694 (gate, tests, oracle, mutants, counters),
+46f563d (spec section 5: physics invariants as hard_reject candidates), then the commit with the README
+mutation row, the probe log and sections A-F of this log; section G was added after the local chain ran on it.
+The engine, the preregistration, every existing contract, threshold, registered value and pin are unchanged.
+The gate is PROPOSED and not part of the preregistration. No physics result is claimed. CUDA was not measured.
+
+A. Input check (scripts/oracles/abstain_gate_input_check_oracle.py,
+   results/2026-12-21_abstain-gate-input-check.json)
+ A1 PhysicsNeMo 2.3.0 KNNScorer executed from the wheel's distance.py (SHA-256 9eac46a7...a218a56f76; the wheel
+    itself needs torch>=2.13.0, this repository pins 2.6.0, so only that file was loaded, by path, under
+    torch 2.6.0): knn_novelty_scores matches score() and reference_scores() for normalize True/False and
+    k in {1, 10, 299, 400} to max abs 1.8e-15. One NaN row in a batch of 5: KNNScorer raises "ValueError: Query
+    features must contain only finite values." for the whole batch; knn_novelty_scores scores that row +inf and
+    the other four as before.
+ A2 the input's threshold rule (torch.quantile(scores, k/n, "higher"), min(1.0, ...)) on alpha in
+    {1/100, 1/20, 1/10, 1/5}, n = 1..200 (800 cases, each checked against torch.quantile): exact rank in 135,
+    one rank too high in 538, k > n answered with the maximum (no guarantee) in 127; worst case n = 1,
+    alpha = 1/100: coverage 1/2, shortfall 0.49 below 1 - alpha. The gate refuses n = 10 at alpha = 1/20
+    (needs 19 groups).
+ A3 calibration on samples instead of buildings (200 trials, buildings of 5 correlated variants, reference 60 /
+    calibration 40 / test 200 buildings, alpha 1/10, exact acceptance 37/41 = 0.9024): false abstentions per
+    building 0.1979 (input), 0.0925 (group maxima, SE 0.0037), 0.1998 (one sample per group); per sample 0.0978,
+    0.0422, 0.0997 (SE 0.0035). Group maxima hold per building, one sample per group holds per sample.
+ A4 union with an empirical box of 50 reference rows in 6 independent parameters: +0.2165 false abstentions
+    (Monte Carlo), exact 0.2134, bound 2d/(n+1) = 0.2353, on top of alpha.
+ A5 normalize=True: 88.5 % of queries scaled by 10 are accepted (normalize=False: 0.5 %).
+ A6 the input's statements "hexa-ntk enthaelt weder CN noch OOD-Gates" and "nutzt Forward-Euler-Zeitkontrakte"
+    are false for main 151d69c (stress_hex_v3.py OOD regimes, ABSTAIN verdicts in the spectral audit, the
+    time-step contract of test_hex_timestep_contract.py).
+
+B. Implementation
+ B1 src/toolkit/abstain_gate_hex_v3.py (numpy only, 506 statements): exact rank k = ceil((n+1)(1-alpha)) from a
+    Fraction alpha (str = exact decimal, float at its exact binary value), refused when k > n; one combined score
+    (component maxima after per-component scaling on the reference split) instead of a union of tests;
+    calibration on group maxima (simultaneous per group) or one_sample_per_group (per sample); p-values
+    (1 + #{M >= s}) / (n + 1), accept <=> s <= threshold <=> p > alpha; reasons non_finite, hard_reject,
+    unknown_stratum, novelty, accept; Mondrian per stratum (each group in exactly one stratum);
+    leakage check reference / calibration / test; conditional validity P(coverage < 1 - alpha - eps) exact from
+    the binomial tail, and the smallest n from which every larger n up to n_max holds the bound (the tail is a
+    sawtooth in n); blocked exact k-NN (at most 2^22 elements per block); record to_dict/from_dict with float
+    hex, digests, and re-checked rank and threshold.
+ B2 spec/ABSTAIN_GATE_v1.md v1.0 PROPOSED (13 sections incl. planning table and input check D1-D9).
+ B3 scripts/oracles/abstain_gate_input_check_oracle.py (A1-A5), README counters, ROADMAP (done + open owner
+    decision), SOURCES (+5 rows; the spec row updated at 46f563d, these rows are not on main).
+
+C. Tests
+ C1 src/toolkit/test_abstain_gate_hex_v3.py: 52 tests in 10 classes, "OK" under -W error; branch coverage of
+    abstain_gate_hex_v3.py 100 %. Exact exchangeability oracle: of n+1 exchangeable groups exactly k are
+    accepted (leave one group out), the input's quantile "higher" accepts k+1. Exact binomial check of the
+    conditional validity; sawtooth at alpha 1/20, eps 0.05: n = 32..38 hold the bound with k = n, n = 39 fails.
+    k-NN against brute force, with blocking forced small; AURC against all tie orders by brute force.
+ C2 whole toolkit: 1725 tests discovered (1673 + 52).
+
+D. Mutants
+ D1 catalogue 506 = 485 + 21 (M486-M506, abstain_gate_hex_v3.py). Static check: every one of the 506 sites
+    occurs exactly once in its module.
+ D2 the 21 new mutants run one by one: 21/21 KILLED by their named tests.
+
+E. Own errors of this round (all before the commit 8685694; found by the self-review unless noted)
+ E1 AURC first closed tie blocks at their end; the self-review replaced that by the mean over the orders within
+    each tie block (cumulative loss interpolated linearly). Mutant M503, which restores the old form, then ran
+    KILLED_ELSEWHERE (killed by test_e_aurc_is_never_negative, not by its named test) and exposed what the old
+    form had been wrong about: for losses (0, 1, 1) with a perfect ranking it gave E-AURC = -1/18. Regression
+    test_perfect_ranking_has_zero_e_aurc (7/18 for both), now among M503's named tests.
+ E2 group_maxima (first a Python loop) claimed in a comment that NaN propagates; a NaN first in its group was
+    overwritten by the group's next value. NaN is now refused, the maxima use np.maximum.at.
+ E3 the k-NN score was blocked over queries only (256 rows against every reference row and feature at once),
+    so its memory grew with N x d without bound; now blocked over queries and references, at most 2^22
+    elements (32 MiB in float64) per block.
+ E4 the reference split was not part of the leakage check; it is now (calibration and test).
+ E5 an unused scan constant removed.
+ E6 mutant M495 (rank check in from_dict) first survived: the tampered-record test only failed through the
+    redundant threshold_float field. The test now writes a consistent threshold / threshold_float pair at the
+    wrong rank. Found by the mutant run.
+ E7 the Mondrian spanning-group test first passed through InsufficientCalibrationError; it now makes the
+    spanning group explicit (groups[20] = 0).
+ E8 a docstring and a test first claimed "n = 33 fails" for the sawtooth; measured: 32..38 hold, 39 fails.
+
+F. Full mutation probe
+ F1 scripts/mutation_probe.py in a git worktree at 8685694 (detached), run as a tracked background task,
+    2026-12-21T19:58:38Z-21:06:04Z (67 min). No other CPU load apart from short commands (git, gh, one
+    verify_sources run, text edits) in the main checkout. Baseline green, 506/506 killed, exit 0; no mutant
+    SURVIVED, STALE, INVALID or KILLED_ELSEWHERE. M486-M506 each killed by their named tests.
+    Log: results/2026-12-21_full-probe-abstain-gate.log.
+ F2 46f563d changes only spec/ABSTAIN_GATE_v1.md and its SOURCES row, which no mutant touches; the probe at
+    8685694 therefore covers every mutated module of the final tree.
+ F3 GitHub CI on 46f563d (before the README row was updated): gate, stacked gate and the GINO smoke green;
+    tests (cpu) and stacked tests (cpu) red with exactly one failure each,
+    TestDocsContract.test_readme_mutant_count_current [485] != [506] (Ran 1723 tests, failures=1). That row
+    was left at 485/485 on purpose until this probe had run.

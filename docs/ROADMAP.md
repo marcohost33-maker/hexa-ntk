@@ -40,7 +40,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   ein Inferenz-Gate). Selbstpruefung: der eigene Erstentwurf schloss Gleichstandsbloecke am Ende ab und gab fuer
   Verluste (0, 1, 1) bei perfekter Ordnung E-AURC = -1/18 (Mutant M503 fand es, Regressionstest); ein Manipulations-
   test war nur ueber ein redundantes Feld rot (M495 ueberlebte zuerst, Test geschaerft).
-  _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`.
+  _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsprobe 506/506 (`results/2026-12-21_full-probe-abstain-gate.log`).
 
 - [x] **Laufstatistiken der Normierungsschichten beim Resume; exakte EMA unendlicher Puffereintraege (2026-12-18,
   dritte Runde zu #133, vor dem Merge von #135).** Selbstpruefung der zweiten Runde, gemessen auf fd02452: (1) ein
