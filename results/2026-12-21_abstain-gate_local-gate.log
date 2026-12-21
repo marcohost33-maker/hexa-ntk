@@ -4,7 +4,8 @@ environment: Linux container (4 cores, no AVX512-FP16), Python 3.12.3, numpy 2.5
 base: main 151d69c (PR #135). Commits on the branch: 8685694 (gate, tests, oracle, mutants, counters),
 46f563d (spec section 5: physics invariants as hard_reject candidates), then the commit with the README
 mutation row, the probe log and sections A-F of this log (329f000), then the change of section G after the
-GPT review of #138; sections G-I were added as the work went on.
+GPT review of #138 (a7ba293) and 12ddf0a (spec section 5, oracle part F); sections G-J were added as the
+work went on.
 The engine, the preregistration, every existing contract, threshold, registered value and pin are unchanged.
 The gate is PROPOSED and not part of the preregistration. No physics result is claimed. CUDA was not measured.
 
@@ -110,3 +111,33 @@ G. GPT review of #138 (007acc2, 2026-12-21 20:44) and change
     of it is used.
  G3 the review also proposed to document "21 of 506 as a tested subset" while the README still said 485; that is
     superseded by the full probe of section F.
+
+H. Full mutation probe at a7ba293 (after G)
+ H1 scripts/mutation_probe.py in a git worktree at a7ba293 (detached), tracked background task,
+    2026-12-21T21:11:04Z-22:21:03Z (70 min). No other CPU load apart from short commands (git, gh, two
+    verify_sources runs, one ruff run, text edits, Drive reads). Baseline green, 506/506 killed, exit 0; no
+    mutant SURVIVED, STALE, INVALID or KILLED_ELSEWHERE; M488 killed by
+    test_float_alpha_is_read_as_its_shortest_decimal. Log: results/2026-12-21_full-probe-abstain-gate-float-alpha.log
+    (the run at 8685694 stays in results/2026-12-21_full-probe-abstain-gate.log).
+ H2 12ddf0a and the commit after it change no mutated module (spec, oracle, SOURCES, README, ROADMAP, results).
+ H3 GitHub CI: a7ba293 5/5 jobs green, 12ddf0a 5/5 jobs green.
+
+I. Variant in "Systemaudit Hausatelier und HEXA-GENPIX" (Drive, 2026-12-21 20:29)
+ I1 the document proposes a SurrogateAbstentionGate for HEXA-NTK with PhysicsNeMo 2.3: KNNScorer(k=10,
+    normalize=True) with threshold quantile(reference_scores(), 0.99) * 1.5, DensityScorer(method="pce") with
+    percentiles warn 90 / reject 97, a FeatureSchema and unit identity check, a conservation residual against
+    mass_tol = 1e-4, and .max() over a call's rows. The PhysicsNeMo names exist in the 2.3.0 wheel (source read).
+ I2 oracle part F (seed 61, 200 trials, buildings of 5 variants, normalize=True, offset 3, reference 60 /
+    calibration 40 / test 200 buildings): the unscaled 0.99 quantile of the leave-one-out reference scores is
+    exceeded by 0.0454 of fresh in-distribution samples (nominal 0.01), by 0.0152 with the whole building left
+    out; with the factor 1.5: 0.0062 per sample, 0.0162 per building (max over variants); gate alpha 1/10 on
+    group maxima: 0.0930 per building (guarantee <= 0.1, exact 4/41 = 0.0976). Under the shift [2, 0, 0, 0]
+    the gate abstains on 0.1412 of out-of-distribution buildings, the variant on 0.0237; not a power comparison
+    (different false levels; both with normalize=True, D7). Parts A-E of the oracle reproduced bit for bit.
+ I3 read, not run: DensityScorer.score raises ValueError on a non-finite row (whole batch); the variant checks
+    pred and tokens for finiteness but not geom_vec. DensityScorer.percentiles: "not a false-positive
+    probability" (its own docstring).
+ I4 taken over in spec section 5: the optional warn level from the conformal p-value (abstain + warn <=
+    alpha_warn without new calibration) and the caller's feature contract (schema checked before scoring).
+    Spec section 9 lists V1-V4. The document's Pillow identifiers (CVE-2026-112398, -112405) agree with the
+    GitHub advisories checked in this session.

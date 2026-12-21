@@ -209,6 +209,36 @@ Measured with `scripts/oracles/abstain_gate_input_check_oracle.py`, log
 | D8 | 0.7282 K -> 0.0319 K, 100 % OOD, 96 % ID, AURC 0.1996 | no code, data or seed in the input; not reproducible here; 24/40 = 60 % coverage is arithmetic only | not measured |
 | D9 | "in hexa-ntk einbauen" with PhysicsNeMo 2.3 | PhysicsNeMo 2.3.0 requires torch >= 2.13.0, this repository pins torch 2.6.0; the gate needs numpy only and matches `KNNScorer` to 1.8e-15 | wheel metadata, (A) |
 
+Variant in "Systemaudit Hausatelier und HEXA-GENPIX" (2026-12-21 20:29,
+`SurrogateAbstentionGate`). Its PhysicsNeMo names exist in 2.3.0 (`KNNScorer`,
+`DensityScorer(method="pce", pce_components)`, `calibrate`, `percentiles`,
+`FeatureSchema.names/version/hash`; source read), the wheel still needs torch
+>= 2.13.0 (D9). Measured in part F of the oracle (grouped synthetic data,
+normalize=True as in the audit):
+
+- V1 the k-NN threshold `quantile(reference_scores(), 0.99) * 1.5` uses the
+  fitted reference itself, leave-one-out, where a building's siblings stay
+  neighbours: the unscaled 0.99 quantile is exceeded by 4.54 % of fresh
+  in-distribution samples (nominal 1 %; 1.52 % with the whole building left
+  out). With the factor 1.5: 0.62 % per sample, 1.62 % per building. The level
+  comes from the factor and the data, not from a stated alpha.
+- V2 `DensityScorer.percentiles` with warn 90 / reject 97: in PhysicsNeMo's own
+  words "not a false-positive probability" (resolution 100/N); united with V1
+  and the residual test there is no alpha (D5, D6). The warn level of section 5
+  gives the same two-level policy with a bound.
+- V3 `geom_vec` is not checked for finiteness: `DensityScorer.score` raises
+  `ValueError` for the whole batch (source read, not run), as D1.
+- V4 one decision per call (`.max()` over its rows), compared with a
+  per-sample threshold: abstains more often per building than per sample
+  (1.62 % against 0.62 %).
+- Kept: schema and unit identity before scoring (section 5, feature contract),
+  the conservation residual as `hard_reject` with a tolerance fixed in advance
+  (`mass_tol = 1e-4` needs a unit and a scale), the two-level policy.
+- Under the shift of part F the gate at alpha 1/10 abstains on 14.1 % of
+  out-of-distribution buildings, the variant on 2.4 %. That is no power
+  comparison: the false levels differ (9.3 % against 1.6 % per building), and
+  both suffer from normalize=True (D7).
+
 Strengths of the input that this contract keeps: a gate that abstains instead
 of answering, PhysicsNeMo's exact k-NN semantics, a physics-residual signal, a
 split by building, AURC as the evaluation metric, preregistering the gate before

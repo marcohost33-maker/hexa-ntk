@@ -42,7 +42,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   test war nur ueber ein redundantes Feld rot (M495 ueberlebte zuerst, Test geschaerft). Nach der GPT-Nachpruefung
   von #138: ein Float-alpha wird als kuerzeste Dezimalzahl gelesen (0.3 = 3/10), gleiche Raenge wie Q-Forge; binaer
   gelesen lag der Rang in 256 von 19 800 Faellen (alpha 1..99 %, n 1..200) einen hoeher (konservativ).
-  _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsprobe 506/506 (`results/2026-12-21_full-probe-abstain-gate.log`).
+  Variante im "Systemaudit Hausatelier und HEXA-GENPIX" (20:29) gemessen (Oracle Teil F): `quantile(0.99) * 1.5`
+  auf Leave-one-out-Referenzwerten -- ungeskaliert 4.54 % statt 1 % Fehlablehnung (Geschwister bleiben Nachbarn),
+  mit 1.5 dann 1.62 % je Gebaeude ohne festgelegtes alpha; uebernommen: Warnstufe ueber p-Werte, Feature-Vertrag.
+  _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsproben 506/506 an 8685694 und a7ba293
+  (`results/2026-12-21_full-probe-abstain-gate.log`, `results/2026-12-21_full-probe-abstain-gate-float-alpha.log`).
 
 - [x] **Laufstatistiken der Normierungsschichten beim Resume; exakte EMA unendlicher Puffereintraege (2026-12-18,
   dritte Runde zu #133, vor dem Merge von #135).** Selbstpruefung der zweiten Runde, gemessen auf fd02452: (1) ein

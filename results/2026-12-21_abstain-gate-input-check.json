@@ -115,5 +115,20 @@
     "normalize=False": {
       "accepted_share_of_10x_scaled_queries": 0.005
     }
+  },
+  "F_systemaudit_variant": {
+    "setup": "200 trials, buildings with 5 correlated variants, dim 4, offset 3.0, reference 60 / calibration 40 (gate only) / test 200 buildings, k-NN k=10 normalize=True as in the audit, OOD shift [2.0, 0.0, 0.0, 0.0], gate alpha 1/10 on group maxima",
+    "id_false_abstain": {
+      "per_sample_unscaled_q99_of_loo_reference_scores (nominal 1 %)": 0.0454,
+      "per_sample_unscaled_q99_with_the_whole_building_left_out": 0.0152,
+      "per_sample_audit_q99_times_1.5": 0.0062,
+      "per_building_audit_q99_times_1.5_max_over_variants": 0.0162,
+      "per_building_gate_group_max (guarantee <= 0.1, exact 4/41)": 0.093
+    },
+    "ood_buildings_abstained": {
+      "audit_q99_times_1.5": 0.0237,
+      "gate_group_max": 0.1412
+    },
+    "reading": "the audit's false-abstain level is set by the factor 1.5, not by a stated alpha; leave-one-out on the fitted reference keeps a building's siblings as neighbours"
   }
 }
