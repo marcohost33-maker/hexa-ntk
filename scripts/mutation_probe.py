@@ -115,6 +115,16 @@ PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
 EN = "src/hexantk_v3.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
+AG = "abstain_gate_hex_v3.py"
+AGR = "test_abstain_gate_hex_v3.TestAlphaAndRank"
+AGX = "test_abstain_gate_hex_v3.TestExactExchangeability"
+AGD = "test_abstain_gate_hex_v3.TestCalibrateAndDecide"
+AGK = "test_abstain_gate_hex_v3.TestKnnNoveltyScores"
+AGG = "test_abstain_gate_hex_v3.TestScalesAndGroups"
+AGM = "test_abstain_gate_hex_v3.TestMondrian"
+AGC = "test_abstain_gate_hex_v3.TestRiskCoverage"
+AGV = "test_abstain_gate_hex_v3.TestConditionalValidity"
+AGS = "test_abstain_gate_hex_v3.TestSelectiveReport"
 _SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
                 " and _is_method(inspect.getattr_static(cls, attr, None))\n")
 RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
@@ -1488,6 +1498,54 @@ MUTANTS = (
            expect=("test_min_val_groups_must_be_an_int",)),
     Mutant(DS, "    if not min_val_groups >= 1:\n", "    if not min_val_groups >= 0:\n", SV,
            expect=("test_min_val_groups_must_be_an_int",)),
+    # spec/ABSTAIN_GATE_v1.md (2026-12-21): one mutant per guarantee-bearing line of the conformal gate,
+    # several of them the defects of the input's section 3.5 put back.
+    Mutant(AG, "    k = math.ceil((n + 1) * (1 - a))\n", "    k = math.floor((n + 1) * (1 - a))\n", AGR,
+           expect=("test_rank_matches_exact_formula",)),
+    Mutant(AG, "    if k > n:\n        raise InsufficientCalibrationError(",
+           "    k = min(k, n)\n    if k > n:\n        raise InsufficientCalibrationError(", AGR,
+           expect=("test_minimum_group_counts", "test_input_rule_min_one_is_invalid_below_n_min")),
+    Mutant(AG, "        value = Fraction(as_float)\n", "        value = Fraction(repr(as_float))\n", AGR,
+           expect=("test_float_alpha_is_taken_at_its_binary_value",)),
+    Mutant(AG, "threshold=ordered[rank - 1],", "threshold=ordered[min(rank, len(ordered) - 1)],", AGX,
+           expect=("test_exactly_k_of_n_plus_one_singletons", "test_exactly_k_of_n_plus_one_groups")),
+    Mutant(AG, "    group_ids, maxima = group_maxima(combined, labels)\n",
+           "    group_ids, maxima = tuple(str(i) for i in range(len(labels))), combined\n", AGX,
+           expect=("test_exactly_k_of_n_plus_one_groups",)),
+    Mutant(AG, "        novel = combined > self.threshold\n", "        novel = combined >= self.threshold\n", AGD,
+           expect=("test_equality_accepts_and_next_float_abstains", "test_accept_iff_p_value_above_alpha")),
+    Mutant(AG, '        at_least = maxima.size - np.searchsorted(maxima, combined, side="left")\n',
+           '        at_least = maxima.size - np.searchsorted(maxima, combined, side="right")\n', AGD,
+           expect=("test_accept_iff_p_value_above_alpha",)),
+    Mutant(AG, "        check_disjoint_groups(reference=sorted(reference), calibration=labels)\n", "        pass\n",
+           AGD, expect=("test_calibration_contract",)),
+    Mutant(AG, "        check_disjoint_groups(reference=sorted(self.reference_groups or ()),\n",
+           "        check_disjoint_groups(reference=(),\n", AGD, expect=("test_test_group_leakage",)),
+    Mutant(AG, '            "threshold": (threshold, maxima[rank - 1]),\n',
+           '            "threshold": (threshold, threshold),\n', AGD, expect=("test_tampered_records_fail_closed",)),
+    Mutant(AG, "                    dist[diag - q0, diag - r0] = np.inf\n", "                    pass\n", AGK,
+           expect=("test_leave_one_out_excludes_only_the_row_itself", "test_matches_brute_force")),
+    Mutant(AG, "    valid = np.isfinite(q).all(axis=1) & np.isfinite(q_norms)\n",
+           "    valid = np.ones(q.shape[0], dtype=bool)\n", AGK, expect=("test_bad_query_rows_abstain_alone",)),
+    Mutant(AG, "            out.append(str(int(label)))\n", '            out.append(f"i{int(label)}")\n', AGG,
+           expect=("test_labels_are_canonical_and_typed",)),
+    Mutant(AG, "    if np.isnan(values).any():\n", "    if False:\n", AGG, expect=("test_group_maxima",)),
+    Mutant(AG, "        if home.setdefault(label, stratum) != stratum:\n", "        if False:\n", AGM,
+           expect=("test_contract",)),
+    Mutant(AG, "    return GateDecision(abstain=~finite | hard | ~known | novel,",
+           "    return GateDecision(abstain=~finite | hard | novel,", AGM,
+           expect=("test_unknown_stratum_abstains_per_row",)),
+    Mutant(AG, "    cumulative = before[block] + (position - starts[block]) * (block_sum / sizes)[block]\n",
+           "    cumulative = np.cumsum(sorted_loss)\n", AGC,
+           expect=("test_aurc_with_ties_is_the_mean_over_tie_orders",)),
+    Mutant(AG, "    return math.fsum(cumulative / position) / n\n",
+           "    return math.fsum(np.diff(np.r_[0, ends + 1]) * np.cumsum(sorted_loss)[ends] / (ends + 1)) / n\n", AGC,
+           expect=("test_aurc_with_ties_is_the_mean_over_tie_orders", "test_perfect_ranking_has_zero_e_aurc")),
+    Mutant(AG, "    x = float(1 - alpha) - eps\n", "    x = float(1 - alpha) + eps\n", AGV,
+           expect=("test_matches_exact_binomial_tail",)),
+    Mutant(AG, "    if not (np.isfinite(loss[accepted]).all() and (loss[accepted] >= 0).all()):\n",
+           "    if False:\n", AGS, expect=("test_contract",)),
+    Mutant(AG, "rows[int(rng.integers(len(rows)))]", "rows[0]", AGG, expect=("test_one_sample_per_group",)),
 )
 
 

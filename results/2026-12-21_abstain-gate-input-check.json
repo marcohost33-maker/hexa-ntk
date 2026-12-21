@@ -1,0 +1,119 @@
+{
+  "oracle": "abstain_gate_input_check_oracle",
+  "environment": {
+    "python": "3.12.3",
+    "numpy": "2.5.3",
+    "torch": "2.6.0+cu124"
+  },
+  "A_physicsnemo_knnscorer": {
+    "status": "run",
+    "distance_py_sha256": "9eac46a7efc09a21322a550887af3b4e990dcadc209fa8456841d3a218a56f76",
+    "torch": "2.6.0+cu124",
+    "parity": [
+      {
+        "normalize": true,
+        "k": 1,
+        "max_abs_diff_score": 2.220446049250313e-16,
+        "max_abs_diff_reference_scores": 2.220446049250313e-16
+      },
+      {
+        "normalize": true,
+        "k": 10,
+        "max_abs_diff_score": 2.220446049250313e-16,
+        "max_abs_diff_reference_scores": 3.3306690738754696e-16
+      },
+      {
+        "normalize": true,
+        "k": 299,
+        "max_abs_diff_score": 4.440892098500626e-16,
+        "max_abs_diff_reference_scores": 4.440892098500626e-16
+      },
+      {
+        "normalize": true,
+        "k": 400,
+        "max_abs_diff_score": 4.440892098500626e-16,
+        "max_abs_diff_reference_scores": 4.440892098500626e-16
+      },
+      {
+        "normalize": false,
+        "k": 1,
+        "max_abs_diff_score": 8.881784197001252e-16,
+        "max_abs_diff_reference_scores": 4.440892098500626e-16
+      },
+      {
+        "normalize": false,
+        "k": 10,
+        "max_abs_diff_score": 8.881784197001252e-16,
+        "max_abs_diff_reference_scores": 8.881784197001252e-16
+      },
+      {
+        "normalize": false,
+        "k": 299,
+        "max_abs_diff_score": 1.7763568394002505e-15,
+        "max_abs_diff_reference_scores": 1.7763568394002505e-15
+      },
+      {
+        "normalize": false,
+        "k": 400,
+        "max_abs_diff_score": 1.7763568394002505e-15,
+        "max_abs_diff_reference_scores": 1.7763568394002505e-15
+      }
+    ],
+    "parity_max_abs_diff": 1.7763568394002505e-15,
+    "knnscorer_batch_with_one_nan_row": "ValueError: Query features must contain only finite values.",
+    "knn_novelty_scores_same_batch": [
+      0.723692,
+      0.781495,
+      "inf",
+      0.679394,
+      0.780122
+    ]
+  },
+  "B_input_threshold_rule": {
+    "grid": "alpha in {1/100, 1/20, 1/10, 1/5}, n = 1..200",
+    "exact_rank": 135,
+    "one_rank_too_high": 538,
+    "k_greater_n_uses_maximum": 127,
+    "worst_case_k_greater_n": {
+      "n": 1,
+      "alpha": "1/100",
+      "coverage": "1/2",
+      "shortfall_below_1_minus_alpha": 0.49
+    },
+    "torch_quantile_checked_cases": 800
+  },
+  "B_gate_refuses_n10_alpha_1_20": "alpha=1/20 needs at least 19 calibration groups, got 10; with fewer no finite threshold has the guarantee",
+  "C_group_vs_sample_calibration": {
+    "setup": "200 trials, buildings with 5 correlated variants, dim 4, reference 60 / calibration 40 / test 200 buildings, k-NN k=10 normalize=False, alpha 1/10",
+    "building_false_abstain_rate": {
+      "input_sample_level": 0.1979,
+      "gate_group_max": 0.0925,
+      "gate_one_sample_per_group": 0.1998
+    },
+    "sample_false_abstain_rate": {
+      "input_sample_level": 0.0978,
+      "gate_group_max": 0.0422,
+      "gate_one_sample_per_group": 0.0997
+    },
+    "exact_acceptance_k_over_n_plus_1": "37/41 = 0.9024 (group max: per building; one sample per group: per sample)",
+    "monte_carlo_standard_error": {
+      "building_gate_group_max": 0.0037,
+      "sample_gate_one_per_group": 0.0035
+    }
+  },
+  "D_union_with_box_test": {
+    "setup": "6 independent uniform parameters, box = min/max of 50 reference rows, ID test rows",
+    "extra_false_abstain_monte_carlo": 0.2165,
+    "extra_false_abstain_exact": 0.2134,
+    "bound_2d_over_n_plus_1": 0.2353,
+    "consequence": "the union with the box test abstains on about this share of in-distribution rows on top of alpha; physical admissibility belongs in hard_reject with fixed contract bounds"
+  },
+  "E_normalize_magnitude_blind_spot": {
+    "normalize=True": {
+      "accepted_share_of_10x_scaled_queries": 0.885
+    },
+    "normalize=False": {
+      "accepted_share_of_10x_scaled_queries": 0.005
+    }
+  }
+}

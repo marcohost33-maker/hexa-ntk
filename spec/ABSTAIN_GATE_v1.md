@@ -1,0 +1,233 @@
+# Conformal ABSTAIN Gate v1
+
+**Version:** 1.0  
+**Status:** PROPOSED instrument, active after merge. Not part of
+`PREREGISTRATION_PHASE1_v1.md`: whether T1 or a later phase uses it is an owner
+decision (section 12), and no registered rule, threshold or value changes with it.  
+**Scope:** deciding per query whether a learned operator may answer or must hand
+the case to the numerical reference solver, with a stated statistical guarantee.
+No trained model, no physics result.  
+**Implementation:** `src/toolkit/abstain_gate_hex_v3.py` (numpy only), tests in
+`src/toolkit/test_abstain_gate_hex_v3.py`, input check in
+`scripts/oracles/abstain_gate_input_check_oracle.py`.
+
+## 1. Purpose
+
+A surrogate (GINO, GAOT, any neural operator) is only useful in a building or
+simulation workflow if it says when it does not know. The gate turns a novelty
+score into ACCEPT / ABSTAIN with a guarantee on false abstention for
+in-distribution cases, and the evaluation reports what the gate costs and buys,
+per stratum. Origin: the input "Technische Gesamtpruefung NIGIN / HEXA-GENPIX"
+of 2026-12-21 proposed a PhysicsNeMo-2.3-based gate for this repository (its
+section 3.5, Stufe 2). Section 9 lists what of that proposal holds; this
+contract is the corrected form.
+
+## 2. Terms
+
+- **Group:** the unit of exchangeability, e.g. all variants of one building, one
+  geometry or one case family. Group labels are int (not bool) or non-empty str
+  and are compared as str (7 and "7" are the same group, fail-closed).
+- **Splits:** reference (fits the scorer and the component scales), calibration
+  (fits the threshold), test (evaluation or deployment). The three MUST be
+  group-disjoint.
+- **Component score:** one novelty number per sample and component, larger =
+  more novel (k-NN distance, a balance residual, a density score).
+- **Combined score:** `s = max_j c_j / scale_j`, with `scale_j > 0` fitted on
+  the reference split (`component_scales_from_reference`: per-component median).
+  One component needs no scale (scale 1).
+- **Group score:** the maximum combined score of a group's samples.
+- **Rank:** `k = ceil((n + 1)(1 - alpha))` for n calibration groups, computed
+  exactly (`fractions.Fraction`). alpha given as str ("0.05", "1/20") is the
+  decimal value; a float is its exact binary value (0.3 is slightly below 3/10
+  and gives k = 8 instead of 7 for n = 9).
+- **Threshold:** `tau` = the k-th smallest calibration group score.
+
+## 3. Guarantee
+
+**Statement.** If (C1) the calibration groups and a new group are exchangeable
+as whole groups (including their number of samples), (C2) the scorer and the
+scales were fitted only on reference groups, and (C3) k <= n, then
+
+    P(every sample of the new group is accepted) >= k / (n + 1) >= 1 - alpha,
+
+and for continuous, tie-free group scores the left side equals k / (n + 1) <=
+1 - alpha + 1 / (n + 1).
+
+**Proof sketch.** Under C1 and C2 the n + 1 group scores are exchangeable, so
+the new group's score is equally likely to take each rank among them; it is at
+most the k-th smallest of the other n in at least k of the n + 1 rank positions
+(ties only add acceptances). Accepting at equality (`s <= tau`) is part of the
+statement. A sample is accepted whenever its whole group is, so the per-sample
+acceptance probability has the same lower bound.
+
+**Calibration-conditional view.** Given one calibration draw the acceptance rate
+of new groups is Beta(k, n + 1 - k) distributed (Vovk 2012), so
+`P(rate < 1 - alpha - epsilon) = P(Binomial(n, 1 - alpha - epsilon) >= k)`
+(`conditional_miscoverage_probability`). The probability is a sawtooth in n;
+`calibration_groups_for_conditional_validity` returns the n from which on every
+larger n (up to a horizon) meets delta, not a fragile single hit (section 7).
+
+**k > n.** No finite threshold has the guarantee; calibration MUST be refused
+(`InsufficientCalibrationError`), never fall back to the maximum. Minimum:
+`n_min = ceil((1 - alpha) / alpha)`, 19 groups for alpha = 1/20, 9 for 1/10.
+
+**Not guaranteed.** Detection power on shifted queries (a scorer can be blind to
+a shift, section 10); the prediction error of accepted queries; anything for a
+new group that is not exchangeable with the calibration groups (a building type
+absent from calibration is exactly such a case, which is why Mondrian strata
+exist, section 6); abstentions for other reasons (section 5).
+
+## 4. Calibration protocol (MUST)
+
+1. Split by group into reference, calibration and test; `check_disjoint_groups`
+   or `calibrate_abstain_gate(..., reference_groups=...)` and
+   `AbstainGate.check_test_groups` enforce disjointness and raise
+   `GroupLeakageError`.
+2. Fit the scorer and the component scales on reference groups only. Calibration
+   scores are computed against the reference fit (for k-NN:
+   `knn_novelty_scores(reference, calibration)`), never leave-one-out: a
+   leave-one-out score uses N - 1 references and is not exchangeable with a test
+   score that uses N.
+3. Calibration scores MUST be finite; a non-finite calibration score is an error,
+   not a silently dropped sample.
+4. The threshold is the k-th smallest group score; the gate stores all n sorted
+   group scores (`calibration_maxima`), so the threshold, the p-values and
+   `at_alpha` are reproducible from the record.
+5. Choose the guarantee before calibrating. Group maxima (default) bound the
+   probability that ANY sample of a new group abstains. For a per-sample
+   guarantee (a randomly drawn sample of a new group is accepted with
+   probability >= 1 - alpha) calibrate on `one_sample_per_group(groups, seed)`
+   instead (single subsampling, Dunn, Wasserman and Ramdas 2023): fewer
+   abstentions per sample, more per group (section 9, D4). Calibrating on all
+   samples of a group with a sample-level quantile has neither guarantee.
+
+## 5. Decision
+
+Reasons, first match wins: `non_finite` (a component is NaN or infinite),
+`hard_reject` (the caller's admissibility check), `unknown_stratum` (Mondrian
+only), `novelty` (`s > tau`), else `accept`. Each row is decided alone: one bad
+row never fails the batch.
+
+- **p-value:** `p = (1 + #{group scores >= s}) / (n + 1)`; accept <=> `s <= tau`
+  <=> `p > alpha` (exact identity, tested). p is NaN for `non_finite` and
+  `unknown_stratum` rows (no statistical statement).
+- **hard_reject** is outside the guarantee. It is for fixed physical
+  admissibility (a parameter outside the solver contract, a negative
+  conductivity), not for a hull of the reference data: an empirical box of 50
+  reference rows in 6 independent parameters rejects 21 % of in-distribution
+  rows by itself (section 9, D5). Its abstentions are reported under their own
+  reason, never folded into alpha.
+- Multiple components MUST be combined into one score before calibration
+  (section 2), not tested separately and united: a union of tests has no alpha.
+
+## 6. Mondrian strata
+
+`calibrate_mondrian` fits one gate per stratum (geometry kind, building type,
+shift axis); each needs `n_min` groups of its own, every group lies in exactly
+one stratum, all strata share one combined-score definition. Then
+`P(accept | stratum) >= 1 - alpha` for each stratum (Vovk et al. 2005), instead
+of only on average over strata. `decide_mondrian` abstains with
+`unknown_stratum` for a stratum without a gate.
+
+## 7. Planning the number of calibration groups
+
+| alpha | epsilon | delta | n (every larger n holds, horizon 5000) | k |
+|---|---|---|---|---|
+| 1/20 | 0.02 | 0.10 | 201 | 192 |
+| 1/20 | 0.02 | 0.05 | 360 | 343 |
+| 1/20 | 0.05 | 0.10 | 22 | 22 |
+| 1/20 | 0.05 | 0.05 | 61 | 59 |
+| 1/10 | 0.02 | 0.10 | 380 | 343 |
+| 1/10 | 0.02 | 0.05 | 650 | 586 |
+| 1/10 | 0.05 | 0.10 | 60 | 55 |
+| 1/10 | 0.05 | 0.05 | 110 | 100 |
+
+At `n_min` the realised rate falls below 1 - alpha with probability 0.377
+(alpha = 1/20, n = 19) and 0.387 (alpha = 1/10, n = 9): the marginal guarantee
+holds, a single calibration draw is often below it.
+
+## 8. Evaluation (MUST report per stratum)
+
+- **Risk-coverage curve** (`risk_coverage_curve`): achievable operating points,
+  samples of equal novelty enter together (order-invariant).
+- **AURC** (`aurc`): `(1/n) sum_k E[r_k]` with r_k the selective risk of the k
+  least novel samples (Geifman et al. 2019); within a tie block E is the mean
+  over all orders of the block. It equals the usual AURC without ties, does not
+  depend on input order, and is never below the oracle. **E-AURC** =
+  `aurc - optimal_aurc >= 0`. (A first draft closed tie blocks at their end and
+  scored the oracle that way: for losses (0, 1, 1) and a perfect ranking it gave
+  E-AURC = -1/18; the regression test pins the fix.)
+- **Selective report** (`selective_report`): per stratum n, accepted count,
+  coverage, selective risk, full risk, AURC, E-AURC and abstentions by reason.
+  Coverage MUST stand beside risk: a model that abstains often can show a low
+  selective risk (HEXA-GENPIX recommendation, "Ein Modell kann sonst durch
+  haeufige Ablehnung besonders gut aussehen"). Strata MUST NOT be pooled into one
+  verdict (`STRESS_SHIFT_CONTRACT_v1.md`); detection power is measured per shift
+  axis there, never claimed by the gate.
+
+## 9. Input check (2026-12-21, section 3.5 of the input)
+
+Measured with `scripts/oracles/abstain_gate_input_check_oracle.py`, log
+`results/2026-12-21_abstain-gate-input-check.json`.
+
+| # | Input element | Finding | Evidence |
+|---|---|---|---|
+| D1 | `KNNScorer` per sample, `non_finite` mask -> ABSTAIN | PhysicsNeMo 2.3.0 `KNNScorer.score` raises `ValueError` for the whole batch on one non-finite row; the mask is never reached | executed (A) |
+| D2 | `torch.quantile(scores, k/n, interpolation="higher")` | reads the (k+1)-th smallest score when k < n: one rank too high in 538 of 800 grid points | executed with torch 2.6.0 (B) |
+| D3 | `min(1.0, ceil((n+1)(1-alpha))/n)` | when k > n it silently uses the maximum: P(accept) = n/(n+1) < 1 - alpha (127 grid points, worst shortfall 0.49) | (B); the gate refuses |
+| D4 | calibration on samples, groups only in a comment | buildings with 5 correlated variants, alpha = 0.10: 19.8 % of ID buildings get an abstention (per sample 9.8 %); group maxima 9.25 % per building (exact 4/41 = 9.76 %); one sample per group 9.97 % per sample, 20.0 % per building | Monte Carlo (C) |
+| D5 | union with a box of reference parameters | +21.3 % ID abstention (6 parameters, 50 reference rows; exact 1 - (49/51)^6) | (D) |
+| D6 | union with a PDE-residual test | a second test without its own calibration breaks alpha the same way; as a scaled component of the combined score it keeps the guarantee and adds physics-based power | design (section 5) |
+| D7 | `normalize=True` default | a pure magnitude shift is invisible: 88.5 % of 10x scaled queries accepted, 0.5 % with `normalize=False` | (E) |
+| D8 | 0.7282 K -> 0.0319 K, 100 % OOD, 96 % ID, AURC 0.1996 | no code, data or seed in the input; not reproducible here; 24/40 = 60 % coverage is arithmetic only | not measured |
+| D9 | "in hexa-ntk einbauen" with PhysicsNeMo 2.3 | PhysicsNeMo 2.3.0 requires torch >= 2.13.0, this repository pins torch 2.6.0; the gate needs numpy only and matches `KNNScorer` to 1.8e-15 | wheel metadata, (A) |
+
+Strengths of the input that this contract keeps: a gate that abstains instead
+of answering, PhysicsNeMo's exact k-NN semantics, a physics-residual signal, a
+split by building, AURC as the evaluation metric, preregistering the gate before
+T1 numbers exist.
+
+## 10. k-NN scorer
+
+`knn_novelty_scores` is the mean Euclidean distance to the k nearest reference
+rows, the definition of PhysicsNeMo 2.3.0 `KNNScorer` (k capped at N, rows
+divided by `||x|| + 1e-8` when `normalize`, leave-one-out excludes only the row
+itself and caps k at N - 1), computed exactly from coordinate differences in
+float64 blocks of at most 2^22 elements. Non-finite rows or norms score +inf.
+`normalize=True` keeps only the direction of a feature vector; for physical
+inputs whose magnitude matters use standardized features with
+`normalize=False`, or add the magnitude as its own component.
+
+## 11. Record
+
+`AbstainGate.to_dict()` writes schema `hexantk-abstain-gate/v1`: alpha as an exact
+fraction string, n_groups, rank, threshold and sorted calibration maxima as
+float hex, component names and scales, SHA-256 digests of the calibration and
+reference labels, the group size range. Labels are written only with
+`include_group_labels=True`. `from_dict` recomputes rank and threshold and
+checks every redundant field; a mismatch is a `GateContractError`.
+
+## 12. Open owner decisions
+
+1. Adopt the gate for T1 / a later phase (would need a preregistration
+   amendment before any T1 number exists), and with which alpha.
+2. Group definition for the hexa-ntk cases (geometry family, boundary-condition
+   family) and the strata for Mondrian calibration.
+3. Feature source: k-NN on input parameters / geometry descriptors now, operator
+   latents later (needs a trained operator).
+4. Whether a PhysicsNeMo environment (torch >= 2.13) is ever wanted beside this
+   repository's torch 2.6.0 pin.
+
+## 13. References
+
+- Vovk, Gammerman, Shafer (2005), Algorithmic Learning in a Random World (Mondrian conformal).
+- Vovk (2012), Conditional validity of inductive conformal predictors, PMLR 25.
+- Lei, G'Sell, Rinaldo, Tibshirani, Wasserman (2018), JASA, arXiv:1604.04173.
+- Angelopoulos, Bates (2021), A Gentle Introduction to Conformal Prediction, arXiv:2107.07511.
+- Bates, Candes, Lei, Romano, Sesia (2023), Testing for outliers with conformal p-values, Ann. Statist. 51(1).
+- Dunn, Wasserman, Ramdas (2023), Distribution-free prediction sets for two-layer hierarchical models, JASA, arXiv:1809.07441.
+- Geifman, El-Yaniv (2017), arXiv:1705.08500; Geifman, Uziel, El-Yaniv (2019), ICLR, arXiv:1805.08206.
+- Jaeger et al. (2023), ICLR, arXiv:2211.15259 (tie handling in failure detection).
+- Traub et al. (2024), NeurIPS, arXiv:2407.01032 (AUGRC, limits of AURC).
+- Sun, Ming, Zhu, Li (2022), Out-of-distribution detection with deep nearest neighbors, ICML, arXiv:2204.06507.
+- NVIDIA PhysicsNeMo v2.3.0 CHANGELOG (guardrails removed, `KNNScorer`), `physicsnemo/experimental/uq/ood/distance.py`.

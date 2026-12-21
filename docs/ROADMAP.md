@@ -22,6 +22,26 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Conformal-ABSTAIN-Gate als Instrument (2026-12-21, PROPOSED, nicht Teil der Vorregistrierung).** Anlass: Input
+  "Technische Gesamtpruefung NIGIN / HEXA-GENPIX" (2026-12-21), Abschnitt 3.5 / Stufe 2 schlug ein
+  PhysicsNeMo-2.3-Gate "in hexa-ntk einbauen" vor. Geprueft und korrigiert statt uebernommen:
+  `spec/ABSTAIN_GATE_v1.md`, `src/toolkit/abstain_gate_hex_v3.py` (numpy), 52 Tests, 21 Mutanten. Split-Conformal auf
+  Gruppen-Maxima, Rang k = ceil((n+1)(1-alpha)) exakt, bei k > n verweigert; mehrere Scores als ein skalierter Score;
+  Mondrian je Stratum; wahlweise ein Fall je Gruppe (Pro-Sample-Garantie); AURC als Mittel ueber Gleichstands-Ordnungen, E-AURC >= 0; Bericht je Stratum mit Abdeckung neben
+  dem Risiko; Record mit allen Gruppen-Maxima, `from_dict` prueft Rang und Schwelle nach. Gemessen
+  (`results/2026-12-21_abstain-gate-input-check.json`): PhysicsNeMo-2.3.0-`KNNScorer` bricht bei einer NaN-Zeile den
+  ganzen Batch ab (ValueError) -- die Pro-Zeile-Maske des Inputs greift nie; unser k-NN weicht 1.8e-15 ab;
+  `torch.quantile(k/n, "higher")` liest in 538/800 Rasterpunkten den (k+1)-ten Wert, `min(1.0, ...)` nimmt bei k > n
+  still das Maximum (127 Punkte, Unterdeckung bis 0.49); Sample- statt Gebaeude-Kalibrierung: 19.8 % statt 9.25 %
+  Fehlablehnung je ID-Gebaeude bei alpha = 0.10 (exakt 4/41 = 9.76 %; ein Fall je Gruppe: 9.97 % je Sample); Box-Test als Vereinigung +21.3 % ID-Ablehnung; `normalize=True`
+  akzeptiert 88.5 % zehnfach skalierter Anfragen. PhysicsNeMo 2.3.0 verlangt torch >= 2.13.0 (Repo: 2.6.0), daher
+  kein Import. Falsifiziert: "hexa-ntk enthaelt weder Crank-Nicolson noch OOD-Gates" (CN in `hex_fv_solver_hex_v3.py`
+  und `spectral_audit_hex_v3.py`, OOD-Regime in `stress_hex_v3.py`, ABSTAIN-Urteile im Spektral-Audit; offen war nur
+  ein Inferenz-Gate). Selbstpruefung: der eigene Erstentwurf schloss Gleichstandsbloecke am Ende ab und gab fuer
+  Verluste (0, 1, 1) bei perfekter Ordnung E-AURC = -1/18 (Mutant M503 fand es, Regressionstest); ein Manipulations-
+  test war nur ueber ein redundantes Feld rot (M495 ueberlebte zuerst, Test geschaerft).
+  _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`.
+
 - [x] **Laufstatistiken der Normierungsschichten beim Resume; exakte EMA unendlicher Puffereintraege (2026-12-18,
   dritte Runde zu #133, vor dem Merge von #135).** Selbstpruefung der zweiten Runde, gemessen auf fd02452: (1) ein
   Checkpoint mit NaN in `running_mean` wurde angenommen, der Lauf endete normal (im Trainingsmodus normiert BatchNorm
@@ -1070,6 +1090,16 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   `TestDocsContract.test_engine_is_inside_the_lint_gate`. _Evidenz: coworker-dde-Fix-PR + Engine-Gate PASS._
 
 ## Offen
+
+- [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
+  (1) fuer T1 oder eine spaetere Phase uebernehmen (Vorregistrierungs-Nachtrag VOR jeder T1-Zahl) und mit welchem
+  alpha; (2) Gruppen- und Strata-Definition (Geometrie-, Randbedingungsfamilie); (3) Merkmalsquelle (Eingabeparameter
+  jetzt, Operator-Latents erst mit trainiertem Operator); (4) ob neben dem torch-2.6.0-Pin je eine
+  PhysicsNeMo-Umgebung (torch >= 2.13) gewuenscht ist. Planung: fuer alpha = 1/20, epsilon = 0.05, delta = 0.05
+  ab n = 61 Kalibriergruppen (Spec Abschnitt 7). Nebenbefund: `requirements-operator.txt` zieht Pillow transitiv
+  (matplotlib) ungepinnt, aufgeloest 2026-12-21 zu 13.0.0 (enthaelt die Fixes der GitHub-Advisories GHSA-5x8w-8jj5-q52h,
+  GHSA-8g5g-8vmr-9782, GHSA-cp9v-662q-vvx9; die CVE-Nummern dazu nennen parallele Pruefungen uneinheitlich);
+  eine Untergrenze waere Defense-in-Depth, der Code des Repos nutzt PIL nicht.
 
 - [ ] **Engine-Abdeckung als Gate? (Gesamtbericht 2026-10-27, HXB-09).** Gemessen, nicht gegated:
   Branch-Coverage `src/hexantk_v3.py` 86 % (Engine-Gate allein) / 87 % (mit Toolkit-Tests),
