@@ -38,8 +38,12 @@ contract is the corrected form.
 - **Group score:** the maximum combined score of a group's samples.
 - **Rank:** `k = ceil((n + 1)(1 - alpha))` for n calibration groups, computed
   exactly (`fractions.Fraction`). alpha given as str ("0.05", "1/20") is the
-  decimal value; a float is its exact binary value (0.3 is slightly below 3/10
-  and gives k = 8 instead of 7 for n = 9).
+  decimal value; a float is read as its shortest round-trip decimal (`repr`:
+  0.3 is 3/10), so the rank is the one of the decimal written in a config or
+  JSON file and agrees with Q-Forge. Taken at its binary value
+  (0.29999999999999998889...), 0.3 would give k = 8 instead of 7 for n = 9: on
+  alpha = 1 %..99 %, n = 1..200 that happens in 256 of 19 800 cases, always one
+  rank higher. The record stores alpha as numerator/denominator.
 - **Threshold:** `tau` = the k-th smallest calibration group score.
 
 ## 3. Guarantee

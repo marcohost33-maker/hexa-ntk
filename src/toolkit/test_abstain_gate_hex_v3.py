@@ -103,14 +103,31 @@ class TestAlphaAndRank(unittest.TestCase):
                 with self.assertRaises(InsufficientCalibrationError):
                     conformal_rank(n_min - 1, alpha)
 
-    def test_float_alpha_is_taken_at_its_binary_value(self) -> None:
-        # 0.3 is 0.29999999999999998889...: (n + 1)(1 - alpha) is slightly above 7.
+    def test_float_alpha_is_read_as_its_shortest_decimal(self) -> None:
+        # The binary value of 0.3 is 0.29999999999999998889...: taken at that value, (n + 1)(1 - alpha)
+        # is slightly above 7 for n = 9 and the rank 8, one above the rank of the decimal 0.3 that a
+        # config or JSON file states and that Q-Forge computes (GPT review of #138, 2026-12-21).
         self.assertEqual(alpha_fraction("0.3"), Fraction(3, 10))
-        self.assertLess(alpha_fraction(0.3), Fraction(3, 10))
+        self.assertEqual(alpha_fraction(0.3), Fraction(3, 10))
         self.assertEqual(conformal_rank(9, "0.3"), 7)
-        self.assertEqual(conformal_rank(9, 0.3), 8)
+        self.assertEqual(conformal_rank(9, 0.3), 7)
+        self.assertEqual(alpha_fraction(0.1 + 0.2), Fraction("0.30000000000000004"))
         self.assertEqual(alpha_fraction(np.float64(0.25)), Fraction(1, 4))
+        self.assertEqual(alpha_fraction(np.float32(0.3)), Fraction("0.30000001192092896"))
         self.assertEqual(alpha_fraction(" 1/20 "), Fraction(1, 20))
+        # Percent grid alpha = 1 % .. 99 %, n = 1 .. 200: float and decimal str give the same rank or both
+        # refuse (374 refusals). Taken at the binary value the float differed in 256 of these 19 800 cases,
+        # always one rank higher (conservative, never below the decimal rank).
+        for p in range(1, 100):
+            as_float, as_str = float(f"0.{p:02d}"), f"{p}/100"
+            self.assertEqual(alpha_fraction(as_float), alpha_fraction(as_str))
+            for n in range(1, 201):
+                k = math.ceil((n + 1) * (1 - Fraction(p, 100)))
+                if k > n:
+                    with self.assertRaises(InsufficientCalibrationError):
+                        conformal_rank(n, as_float)
+                else:
+                    self.assertEqual(conformal_rank(n, as_float), k)
 
     def test_invalid_alpha_and_n_fail_closed(self) -> None:
         for alpha in (True, np.bool_(False), 1j, math.nan, math.inf, 0, 1, 0.0, 1.0, -0.1, "abc", "1/0", None,

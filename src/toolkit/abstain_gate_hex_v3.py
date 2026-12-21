@@ -111,11 +111,13 @@ def _is_bool(value: Any) -> bool:
 def alpha_fraction(alpha: Any) -> Fraction:
     """Return ``alpha`` as an exact fraction in (0, 1).
 
-    A str is parsed exactly ("0.05" and "1/20" are 1/20). A float is taken at its
-    exact binary value (0.05 is slightly above 1/20, 0.3 slightly below 3/10), so
-    the rank is exact for the alpha the caller actually passed; pass a str or a
-    Fraction to get the decimal value. bool, complex, NaN, inf and values outside
-    (0, 1) are refused.
+    A str is parsed exactly ("0.05" and "1/20" are 1/20). A float is read as its
+    shortest round-trip decimal, ``repr`` (0.3 is 3/10, not the binary
+    0.29999999999999998889...), so a float from a config or JSON gives the rank
+    of the decimal written there, the same rank as Q-Forge and as the str, and
+    the record states that decimal. Other real types are widened to float first
+    (np.float32(0.3) is 0.30000001192092896); pass a str or a Fraction for any
+    other value. bool, complex, NaN, inf and values outside (0, 1) are refused.
     """
     if isinstance(alpha, str):
         try:
@@ -130,7 +132,7 @@ def alpha_fraction(alpha: Any) -> Fraction:
         as_float = float(alpha)
         if not math.isfinite(as_float):
             raise GateContractError(f"alpha must be finite, got {alpha!r}")
-        value = Fraction(as_float)
+        value = Fraction(repr(as_float))
     if not (0 < value < 1):
         raise GateContractError(f"alpha must lie in (0, 1), got {alpha!r}")
     return value

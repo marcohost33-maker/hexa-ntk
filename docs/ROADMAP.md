@@ -39,7 +39,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   und `spectral_audit_hex_v3.py`, OOD-Regime in `stress_hex_v3.py`, ABSTAIN-Urteile im Spektral-Audit; offen war nur
   ein Inferenz-Gate). Selbstpruefung: der eigene Erstentwurf schloss Gleichstandsbloecke am Ende ab und gab fuer
   Verluste (0, 1, 1) bei perfekter Ordnung E-AURC = -1/18 (Mutant M503 fand es, Regressionstest); ein Manipulations-
-  test war nur ueber ein redundantes Feld rot (M495 ueberlebte zuerst, Test geschaerft).
+  test war nur ueber ein redundantes Feld rot (M495 ueberlebte zuerst, Test geschaerft). Nach der GPT-Nachpruefung
+  von #138: ein Float-alpha wird als kuerzeste Dezimalzahl gelesen (0.3 = 3/10), gleiche Raenge wie Q-Forge; binaer
+  gelesen lag der Rang in 256 von 19 800 Faellen (alpha 1..99 %, n 1..200) einen hoeher (konservativ).
   _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsprobe 506/506 (`results/2026-12-21_full-probe-abstain-gate.log`).
 
 - [x] **Laufstatistiken der Normierungsschichten beim Resume; exakte EMA unendlicher Puffereintraege (2026-12-18,

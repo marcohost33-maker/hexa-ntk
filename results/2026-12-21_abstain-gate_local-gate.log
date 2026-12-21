@@ -3,7 +3,8 @@ environment: Linux container (4 cores, no AVX512-FP16), Python 3.12.3, numpy 2.5
   the CPU), ruff 0.17.6, coverage 7.18.0, neuraloperator 2.0.0 (requirements-operator.txt), torchdata 0.11.0
 base: main 151d69c (PR #135). Commits on the branch: 8685694 (gate, tests, oracle, mutants, counters),
 46f563d (spec section 5: physics invariants as hard_reject candidates), then the commit with the README
-mutation row, the probe log and sections A-F of this log; section G was added after the local chain ran on it.
+mutation row, the probe log and sections A-F of this log (329f000), then the change of section G after the
+GPT review of #138; sections G-I were added as the work went on.
 The engine, the preregistration, every existing contract, threshold, registered value and pin are unchanged.
 The gate is PROPOSED and not part of the preregistration. No physics result is claimed. CUDA was not measured.
 
@@ -33,7 +34,8 @@ A. Input check (scripts/oracles/abstain_gate_input_check_oracle.py,
 
 B. Implementation
  B1 src/toolkit/abstain_gate_hex_v3.py (numpy only, 506 statements): exact rank k = ceil((n+1)(1-alpha)) from a
-    Fraction alpha (str = exact decimal, float at its exact binary value), refused when k > n; one combined score
+    Fraction alpha (str = exact decimal; a float at 8685694 at its binary value, since G1 as its shortest decimal),
+    refused when k > n; one combined score
     (component maxima after per-component scaling on the reference split) instead of a union of tests;
     calibration on group maxima (simultaneous per group) or one_sample_per_group (per sample); p-values
     (1 + #{M >= s}) / (n + 1), accept <=> s <= threshold <=> p > alpha; reasons non_finite, hard_reject,
@@ -91,3 +93,20 @@ F. Full mutation probe
     tests (cpu) and stacked tests (cpu) red with exactly one failure each,
     TestDocsContract.test_readme_mutant_count_current [485] != [506] (Ran 1723 tests, failures=1). That row
     was left at 485/485 on purpose until this probe had run.
+
+G. GPT review of #138 (007acc2, 2026-12-21 20:44) and change
+ G1 finding (verified here): a float alpha was read at its binary value, Q-Forge reads the shortest decimal. On
+    alpha = 1 %..99 % (float("0.pp")) and n = 1..200 the binary reading gives another outcome than the decimal
+    in 256 of 19 800 cases, always one rank higher (never lower, never a refusal of its own); the decimal refuses
+    in 374 cases. Example n = 9: "0.3" rank 7, float 0.3 rank 8. Not a validity defect (the binary reading is
+    conservative), but the record then stated alpha = 5404319552844595/18014398509481984 and the rank disagreed
+    with Q-Forge for the same config value. The review's count (256) and its 374 match these.
+ G2 change: alpha_fraction reads a float as Fraction(repr(float(alpha))): 0.3 is 3/10, 0.1 + 0.2 is
+    0.30000000000000004, np.float32(0.3) widened is 0.30000001192092896. The record keeps alpha as
+    numerator/denominator. Spec section 2 updated. test_float_alpha_is_read_as_its_shortest_decimal replaces the
+    binary-value test and checks the whole percent grid against the exact decimal rank (52 tests, branch coverage
+    100 %). M488 now puts the binary reading back; the 21 mutants M486-M506 run one by one: 21/21 KILLED by their
+    named tests. SOURCES: 4 rows appended. The chain started at 329f000 was stopped before the change; no result
+    of it is used.
+ G3 the review also proposed to document "21 of 506 as a tested subset" while the README still said 485; that is
+    superseded by the full probe of section F.
