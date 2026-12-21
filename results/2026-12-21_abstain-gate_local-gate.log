@@ -4,8 +4,8 @@ environment: Linux container (4 cores, no AVX512-FP16), Python 3.12.3, numpy 2.5
 base: main 151d69c (PR #135). Commits on the branch: 8685694 (gate, tests, oracle, mutants, counters),
 46f563d (spec section 5: physics invariants as hard_reject candidates), then the commit with the README
 mutation row, the probe log and sections A-F of this log (329f000), then the change of section G after the
-GPT review of #138 (a7ba293) and 12ddf0a (spec section 5, oracle part F); sections G-J were added as the
-work went on.
+GPT review of #138 (a7ba293), 12ddf0a (spec section 5, oracle part F) and ae2d6c8 (second probe, part F
+numbers); sections G-J were added as the work went on, J after the local chain ran on ae2d6c8.
 The engine, the preregistration, every existing contract, threshold, registered value and pin are unchanged.
 The gate is PROPOSED and not part of the preregistration. No physics result is claimed. CUDA was not measured.
 
@@ -141,3 +141,11 @@ I. Variant in "Systemaudit Hausatelier und HEXA-GENPIX" (Drive, 2026-12-21 20:29
     alpha_warn without new calibration) and the caller's feature contract (schema checked before scoring).
     Spec section 9 lists V1-V4. The document's Pillow identifiers (CVE-2026-112398, -112405) agree with the
     GitHub advisories checked in this session.
+
+J. Local chain (scripts/ci_local.py --group all, mode verify-pins) at the clean tree of ae2d6c8, after both probes
+   and the oracle run (no other CPU load), 2026-12-21T22:22:49Z-22:31:46Z: 20/20 steps green, groups evidence,
+   gino, required, exit 0. Toolkit: "Ran 1723 tests ... OK (skipped=8)" (1725 discovered; the two setUpClass
+   skips count once each). Coverage TOTAL 95 %, abstain_gate_hex_v3.py 100 % (506 statements, 200 branches).
+   Engine gate doctests 49/49, selftests ok, PASS. verify_sources PASS (71 + 22 + 29, 122 files), ruff clean.
+   GINO smoke 69 tests OK, FV solver across OpenBLAS kernels 5 x 126 OK, multi-rank jobs 91 OK, dcp and
+   stateful-loader oracles rc=0. An earlier chain started at 329f000 was stopped on purpose (section G2).
