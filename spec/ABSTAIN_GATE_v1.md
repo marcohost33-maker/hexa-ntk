@@ -124,13 +124,28 @@ row never fails the batch.
   physical invariants of the heat semigroup: maximum principle
   (`sup|u(T)| <= sup|u0|` under zero Dirichlet data and no source term; on grid
   values only with a tolerance fixed in advance, since node maxima under-read
-  the supremum), and on the torus without source the preserved mean; they reject only physically impossible answers.
-  Their abstentions on in-distribution calibration groups are reported.
+  the supremum), and on the torus without source the preserved mean; they
+  reject only physically impossible answers. Their abstentions on
+  in-distribution calibration groups are reported.
 - A cheap physics component for the combined score is a residual of the
   verified FV operator evaluated on the surrogate's answer, scaled on the
   reference split like any other component (section 2).
 - Multiple components MUST be combined into one score before calibration
   (section 2), not tested separately and united: a union of tests has no alpha.
+- **Warn level (optional):** a second level `alpha_warn > alpha` needs no new
+  calibration: abstain if `p <= alpha`, warn if `alpha < p <= alpha_warn`,
+  accept otherwise. Conformal p-values are valid at every level
+  (`P(p <= t) <= t`), so on in-distribution groups abstain and warn together
+  stay at most `alpha_warn`. Percentile cut-offs of a density score
+  (PhysicsNeMo `DensityScorer.percentiles`, "not a false-positive
+  probability" in its own documentation) united with a k-NN threshold do not
+  have this property (section 9).
+- **Feature contract (caller, before scoring):** the gate sees scores, not
+  features. The caller MUST check that a query's features follow the schema the
+  scorer was fitted on (names, order, units, version; e.g. PhysicsNeMo
+  `FeatureSchema.hash`) and refuse a mismatch as a contract error or
+  `hard_reject`, never let it through as a novelty score. Keep that schema
+  digest next to the gate record, which holds component names and scales only.
 
 ## 6. Mondrian strata
 

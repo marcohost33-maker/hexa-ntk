@@ -15,6 +15,9 @@ B  The input's threshold rule q = min(1, ceil((n+1)(1-alpha))/n) with
 C  Group-level (building) against sample-level calibration, Monte Carlo.
 D  Union with a box test on reference parameters, Monte Carlo and exact.
 E  normalize=True against a pure magnitude shift.
+F  The variant in "Systemaudit Hausatelier und HEXA-GENPIX" (2026-12-21 20:29): k-NN threshold
+   quantile(reference_scores(), 0.99) * 1.5 on the fitted reference itself (leave one out, siblings of a
+   building stay neighbours), decision = max over a call's rows; Monte Carlo against the gate.
 
 Usage: python -I scripts/oracles/abstain_gate_input_check_oracle.py [--physicsnemo-distance PATH] [--out JSON]
 """
@@ -217,6 +220,53 @@ def part_e() -> Dict[str, Any]:
     return out
 
 
+def part_f() -> Dict[str, Any]:
+    rng = np.random.default_rng(61)
+    trials, variants, dim, k = 200, 5, 4, 10
+    n_ref, n_cal, n_test = 60, 40, 200
+    offset, ood_shift = 3.0, np.array([2.0, 0.0, 0.0, 0.0])
+    keys = ("loo_q99_unscaled_sample", "loo_group_q99_unscaled_sample", "audit_sample", "audit_building",
+            "gate_group_max_building", "audit_ood_building", "gate_ood_building")
+    acc: Dict[str, list] = {key: [] for key in keys}
+    for _ in range(trials):
+        ref = buildings(rng, n_ref, variants, dim) + offset
+        loo = knn_novelty_scores(ref, None, k, normalize=True, leave_one_out=True)
+        group_loo = np.concatenate([
+            knn_novelty_scores(np.delete(ref, slice(b * variants, (b + 1) * variants), axis=0),
+                               ref[b * variants:(b + 1) * variants], k, normalize=True)
+            for b in range(n_ref)])
+        tau_audit = float(np.quantile(loo, 0.99)) * 1.5
+        cal = knn_novelty_scores(ref, buildings(rng, n_cal, variants, dim) + offset, k, normalize=True)
+        tau_gate = calibrate_abstain_gate(cal, np.repeat(np.arange(n_cal), variants), ALPHA).threshold
+        test = knn_novelty_scores(ref, buildings(rng, n_test, variants, dim) + offset, k, normalize=True)
+        ood = knn_novelty_scores(ref, buildings(rng, n_test, variants, dim) + offset + ood_shift, k,
+                                 normalize=True)
+        acc["loo_q99_unscaled_sample"].append(float((test > np.quantile(loo, 0.99)).mean()))
+        acc["loo_group_q99_unscaled_sample"].append(float((test > np.quantile(group_loo, 0.99)).mean()))
+        acc["audit_sample"].append(float((test > tau_audit).mean()))
+        acc["audit_building"].append(float((test.reshape(n_test, variants).max(axis=1) > tau_audit).mean()))
+        acc["gate_group_max_building"].append(float((test.reshape(n_test, variants).max(axis=1) > tau_gate).mean()))
+        acc["audit_ood_building"].append(float((ood.reshape(n_test, variants).max(axis=1) > tau_audit).mean()))
+        acc["gate_ood_building"].append(float((ood.reshape(n_test, variants).max(axis=1) > tau_gate).mean()))
+    mean = {key: round(float(np.mean(v)), 4) for key, v in acc.items()}
+    return {
+        "setup": f"{trials} trials, buildings with {variants} correlated variants, dim {dim}, offset {offset}, "
+                 f"reference {n_ref} / calibration {n_cal} (gate only) / test {n_test} buildings, k-NN k={k} "
+                 f"normalize=True as in the audit, OOD shift {ood_shift.tolist()}, gate alpha 1/10 on group maxima",
+        "id_false_abstain": {
+            "per_sample_unscaled_q99_of_loo_reference_scores (nominal 1 %)": mean["loo_q99_unscaled_sample"],
+            "per_sample_unscaled_q99_with_the_whole_building_left_out": mean["loo_group_q99_unscaled_sample"],
+            "per_sample_audit_q99_times_1.5": mean["audit_sample"],
+            "per_building_audit_q99_times_1.5_max_over_variants": mean["audit_building"],
+            "per_building_gate_group_max (guarantee <= 0.1, exact 4/41)": mean["gate_group_max_building"],
+        },
+        "ood_buildings_abstained": {"audit_q99_times_1.5": mean["audit_ood_building"],
+                                    "gate_group_max": mean["gate_ood_building"]},
+        "reading": "the audit's false-abstain level is set by the factor 1.5, not by a stated alpha; "
+                   "leave-one-out on the fitted reference keeps a building's siblings as neighbours",
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--physicsnemo-distance", default=None)
@@ -237,6 +287,7 @@ def main() -> int:
         "C_group_vs_sample_calibration": part_c(),
         "D_union_with_box_test": part_d(),
         "E_normalize_magnitude_blind_spot": part_e(),
+        "F_systemaudit_variant": part_f(),
     }
     text = json.dumps(result, indent=2, sort_keys=False)
     if args.out:
