@@ -45,6 +45,13 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Variante im "Systemaudit Hausatelier und HEXA-GENPIX" (20:29) gemessen (Oracle Teil F): `quantile(0.99) * 1.5`
   auf Leave-one-out-Referenzwerten -- ungeskaliert 4.54 % statt 1 % Fehlablehnung (Geschwister bleiben Nachbarn),
   mit 1.5 dann 1.62 % je Gebaeude ohne festgelegtes alpha; uebernommen: Warnstufe ueber p-Werte, Feature-Vertrag.
+  Haertung 2026-12-23 nach zwei Pruefungen an cd6a9da (interne Pruefung F1-F7, externer Patch), jeder Befund zuerst
+  reproduziert: veraenderte Skala im Record nahm jeden Score an; mit anderem `normalize` bewertete Anfragen
+  500/500 angenommen; Float-p bei Gleichheit und das alte Warnstufen-Rezept (NaN) widersprachen dem Gate; eine
+  NaN-Schwelle und maskierte Eintraege wurden angenommen; fehlende Referenznamen schalteten die Leckpruefung ab.
+  Jetzt: `record_digest` ueber ein geschlossenes Schema, Pflichtargument `scorer`, Stratum im Record,
+  Vertragspruefung bei jeder Konstruktion, `from_split_record`, eine gemeinsame Entscheidungsfunktion. 94 Tests,
+  100 % Zweigabdeckung des Moduls, 21/21 Gate-Mutanten einzeln KILLED; volle Mutationsprobe am neuen Kopf offen.
   _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsproben 506/506 an 8685694 und a7ba293
   (`results/2026-12-21_full-probe-abstain-gate.log`, `results/2026-12-21_full-probe-abstain-gate-float-alpha.log`).
 
