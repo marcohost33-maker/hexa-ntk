@@ -675,5 +675,114 @@ class TestSelectiveReport(unittest.TestCase):
         self.assertEqual(REASONS[-1], "accept")
 
 
+class TestIndependentAudit(unittest.TestCase):
+    def setUp(self):
+        self.g = calibrate(range(9), reference_groups=["held"])
+        self.r = self.g.to_dict(include_group_labels=True)
+
+    def test_reference_marker_mandatory(self):
+        del self.r["reference_groups"], self.r["reference_digest"]
+        with self.assertRaises(GateContractError):
+            AbstainGate.from_dict(self.r)
+
+    def test_external_split_prevents_null_downgrade(self):
+        del self.r["reference_groups"]
+        self.r["reference_digest"] = None
+        with self.assertRaises(GateContractError):
+            AbstainGate.from_split_record(self.r, expected_calibration=range(9), expected_reference=["held"])
+
+    def test_external_groups_checked(self):
+        for cal, ref in [(range(1, 10), ["held"]), (range(9), ["wrong"]), (range(9), None)]:
+            with self.subTest(cal=cal, ref=ref), self.assertRaises(GateContractError):
+                AbstainGate.from_split_record(self.r, expected_calibration=cal, expected_reference=ref)
+        g = AbstainGate.from_split_record(self.r, expected_calibration=[*range(9), "0"],
+                                          expected_reference=["held"])
+        g.check_test_groups(["fresh"])
+        with self.assertRaises(GroupLeakageError):
+            g.check_test_groups(["held"])
+
+    def test_reference_free_design(self):
+        g = calibrate(range(9))
+        record = g.to_dict(include_group_labels=True)
+        self.assertEqual(g, AbstainGate.from_split_record(record, expected_calibration=range(9),
+                                                          expected_reference=None))
+        with self.assertRaises(GateContractError):
+            AbstainGate.from_split_record(g.to_dict(), expected_calibration=range(9), expected_reference=None)
+
+    def test_dropped_reference_labels(self):
+        del self.r["reference_groups"]
+        with self.assertRaises(GateContractError):
+            AbstainGate.from_dict(self.r).check_test_groups(["held"])
+
+    def test_dropped_calibration_labels(self):
+        del self.r["calibration_groups"]
+        with self.assertRaises(GateContractError):
+            AbstainGate.from_dict(self.r)
+
+    def test_duplicated_labels_in_record(self):
+        self.r["calibration_groups"].append("0")
+        with self.assertRaises(GateContractError):
+            AbstainGate.from_dict(self.r)
+
+    def test_reassembled_overlap(self):
+        self.r.update(reference_groups=["0"], reference_digest=gate_module._labels_digest(["0"]))
+        with self.assertRaises(GroupLeakageError):
+            AbstainGate.from_dict(self.r)
+
+    def test_invalid_record_scalars(self):
+        for field, bad in (("rank", 9.0), ("n_groups", 9.0), ("threshold", "0x1p2000"),
+                           ("component_names", [[]])):
+            with self.subTest(field=field), self.assertRaises(GateContractError):
+                AbstainGate.from_dict(dict(self.r, **{field: bad}))
+
+    def test_group_metadata_preserves_unicode(self):
+        g = calibrate([1, 2], ["a", "a\0"], "1/2")
+        self.assertEqual(g.group_size_range, (1, 1))
+
+    def test_empty_mondrian(self):
+        with self.assertRaises(InsufficientCalibrationError):
+            calibrate_mondrian([], [], [], "1/10")
+
+    def test_mondrian_inconsistent_alpha(self):
+        with self.assertRaises(GateContractError):
+            decide_mondrian({"a": self.g, "b": self.g.at_alpha("1/5")}, [1], ["a"])
+
+    def test_mondrian_duplicate_groups(self):
+        with self.assertRaises(GroupLeakageError):
+            decide_mondrian({"a": self.g, "b": self.g}, [1], ["a"])
+
+    def test_risk_overflow(self):
+        with np.errstate(over="raise", invalid="raise"):
+            v = np.finfo(float).max
+            for x in ([1, 1], [1, 2]):
+                r = selective_report(self.g.decide(x), [v, v])["all"]
+                self.assertEqual([r[k] for k in ("selective_risk", "full_risk", "aurc", "e_aurc")], [v, v, v, 0.0])
+                self.assertEqual(risk_coverage_curve(x, [v, v])[-1][-1], v)
+            self.assertEqual(risk_coverage_curve([1, 2], [1e-300, v])[-1][0], 1e-300)
+
+    def test_rounding_does_not_decide(self):
+        g = calibrate([1, 2], alpha="0.66666666666666666")
+        d = g.decide([2])
+        self.assertEqual(d.p_values[0], float(g.alpha))
+        self.assertEqual(d.reasons, ("accept",))
+        self.assertEqual(g.at_alpha("2/3").decide([2]).reasons, ("novelty",))
+
+    def test_inf_is_not_tied_to_largest_float(self):
+        d = self.g.decide([np.finfo(float).max, np.inf])
+        self.assertEqual(selective_report(d, [0, 1])["all"]["aurc"], 0.25)
+
+    def test_group_coverage_differs_from_pooled_rows(self):
+        d = self.g.decide([0, 0, 9, 1])
+        result = selective_report(d, [1] * 4, test_groups=["x", "x", "x", "y"], gate=self.g)["all"]
+        self.assertEqual(result["coverage"], 0.75)
+        self.assertEqual(result["group_coverage"], 0.5)
+        self.assertEqual(result["groups"], 2)
+        self.assertEqual(result["groups_all_accepted"], 1)
+
+    def test_zero_dimensional_labels(self):
+        with self.assertRaises(GateContractError):
+            self.g.check_test_groups(np.array(5))
+
+
 if __name__ == "__main__":
     unittest.main()

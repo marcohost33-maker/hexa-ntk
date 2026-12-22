@@ -16,12 +16,12 @@ building, one geometry, one case family): the group score is the maximum combine
 score of its samples and the threshold is the k-th smallest of the n group scores,
 k = ceil((n + 1)(1 - alpha)), computed exactly from the value of alpha. If the
 calibration groups and a new group are exchangeable and the scorer and the component
-scales were fitted on other groups, then
+scales were fixed independently, then for finite scores and novelty alone
 
     P(every sample of the new group is accepted) >= 1 - alpha,
 
 and for continuous, tie-free group scores this probability is k / (n + 1) <=
-1 - alpha + 1 / (n + 1). Given one calibration draw the realised acceptance rate is
+1 - alpha + 1 / (n + 1). For conditionally IID continuous scores, across calibration draws the acceptance rate is
 Beta(k, n + 1 - k) distributed (``conditional_miscoverage_probability``). If k > n
 no finite threshold has the guarantee and calibration is refused
 (``InsufficientCalibrationError``) instead of falling back to the maximum.
@@ -64,6 +64,7 @@ __all__ = [
     "selective_report",
 ]
 
+from collections import Counter
 import hashlib
 import json
 import math
@@ -197,7 +198,7 @@ def _acceptance_quantile_point(alpha: Fraction, epsilon: Any) -> float:
 def conditional_miscoverage_probability(n: Any, alpha: Any, epsilon: Any) -> float:
     """P(realised acceptance rate < 1 - alpha - epsilon) over the calibration draw.
 
-    For continuous, tie-free group scores the acceptance rate of new in-distribution
+    For IID continuous group scores given the fit, the acceptance rate of new in-distribution
     groups, conditional on the calibration set, is Beta(k, n + 1 - k) (Vovk 2012);
     its CDF at x is P(Binomial(n, x) >= k). A planning aid for the number of
     calibration groups, not a property of a measured run.
@@ -363,6 +364,8 @@ def component_scales_from_reference(reference_scores: Any) -> np.ndarray:
 def _label_sequence(values: Any, name: str) -> List[Any]:
     if isinstance(values, (str, bytes)) or not isinstance(values, (Sequence, np.ndarray)):
         raise GateContractError(f"{name} must be a sequence of labels")
+    if isinstance(values, np.ndarray) and values.ndim != 1:
+        raise GateContractError(f"{name} must be one-dimensional")
     return list(values)
 
 
@@ -444,7 +447,8 @@ class GateDecision:
     """Per-sample outcome of ``AbstainGate.decide`` or ``decide_mondrian``.
 
     ``p_values``: conformal p-value (1 + #{group maxima >= s}) / (n + 1) of the
-    combined score; accept <=> s <= threshold <=> p > alpha. NaN where the row
+    combined score, rounded for reporting. Use decide (or at_alpha then decide)
+    for exact rank decisions. A hard rejection can override a high p. NaN where the row
     abstains for a non-statistical reason (non-finite score, unknown stratum).
     """
 
@@ -558,6 +562,25 @@ class AbstainGate:
         return record
 
     @classmethod
+    def from_split_record(cls, record: Mapping[str, Any], *, expected_calibration: Any,
+                          expected_reference: Any) -> "AbstainGate":
+        """Read a labelled record against an independently supplied split.
+
+        Use the experiment manifest, never fields copied from the record.
+        Pass None only when the design uses no reference fit. Repeated rows
+        in the design may share a group. Compare unique group memberships.
+        """
+        gate = cls.from_dict(record)
+        calibration = frozenset(_group_labels(expected_calibration, None, "expected_calibration"))
+        reference = (None if expected_reference is None else
+                     frozenset(_group_labels(expected_reference, None, "expected_reference")))
+        if not calibration or calibration != gate.calibration_groups:
+            raise GateContractError("calibration groups differ from the independent split")
+        if reference != gate.reference_groups:
+            raise GateContractError("reference groups differ from the independent split")
+        return gate
+
+    @classmethod
     def from_dict(cls, record: Mapping[str, Any]) -> "AbstainGate":
         """Rebuild a gate record and re-check it (rank, threshold, digests, scales)."""
         if not isinstance(record, Mapping) or record.get("schema") != GATE_SCHEMA:
@@ -572,7 +595,7 @@ class AbstainGate:
             size_range = tuple(_count(v, "group_size_range") for v in _list(record["group_size_range"], "sizes"))
         except GateContractError:
             raise
-        except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+        except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
             raise GateContractError(f"malformed gate record: {exc!r}") from None
         if not maxima or not all(math.isfinite(v) for v in maxima) or list(maxima) != sorted(maxima):
             raise GateContractError("calibration_maxima must be non-empty, finite and sorted")
@@ -584,6 +607,8 @@ class AbstainGate:
             "alpha_float": (record.get("alpha_float", float(alpha)), float(alpha)),
             "threshold_float": (record.get("threshold_float", threshold), threshold),
         }
+        for key in ("rank", "n_groups"):
+            _count(record.get(key), key)
         for key, (stored, expected) in checks.items():
             if _is_bool(stored) or stored != expected:
                 raise GateContractError(f"record {key} {stored!r} != recomputed {expected!r}")
@@ -591,12 +616,21 @@ class AbstainGate:
         if len(size_range) != 2 or size_range[0] > size_range[1]:
             raise GateContractError(f"group_size_range must be [min, max], got {list(size_range)!r}")
         digest = record.get("calibration_digest")
-        ref_digest = record.get("reference_digest")
+        if "reference_digest" not in record:
+            raise GateContractError("missing reference_digest, use explicit null only without a reference fit")
+        ref_digest = record["reference_digest"]
         if not isinstance(digest, str) or not _HEX64.fullmatch(digest) or not (
                 ref_digest is None or isinstance(ref_digest, str) and _HEX64.fullmatch(ref_digest)):
             raise GateContractError("calibration_digest / reference_digest must be 64 lower-case hex digits")
         groups = _labels_from_record(record, "calibration_groups", digest, len(maxima))
         reference = _labels_from_record(record, "reference_groups", ref_digest, None)
+        if (reference is not None and groups is None) or (
+                groups is not None and ref_digest is not None and reference is None):
+            raise GateContractError("partial group labels cannot support leakage checks")
+        if reference is not None:
+            if not reference:
+                raise GateContractError("empty reference set")
+            check_disjoint_groups(reference=sorted(reference), calibration=sorted(groups))
         return cls(alpha=alpha, rank=rank, threshold=threshold, calibration_maxima=maxima, component_names=names,
                    component_scales=scales, calibration_digest=digest, reference_digest=ref_digest,
                    group_size_range=(size_range[0], size_range[1]), calibration_groups=groups,
@@ -613,7 +647,10 @@ def _labels_from_record(record: Mapping[str, Any], key: str, digest: Optional[st
                         n: Optional[int]) -> Optional[frozenset]:
     if key not in record:
         return None
-    labels = set(_group_labels(_list(record[key], key), None, key))
+    raw = _group_labels(_list(record[key], key), None, key)
+    labels = set(raw)
+    if len(labels) != len(raw):
+        raise GateContractError(f"duplicate labels in {key}")
     if (n is not None and len(labels) != n) or digest is None or _labels_digest(labels) != digest:
         raise GateContractError(f"{key} do not match their digest / group count")
     return frozenset(labels)
@@ -648,10 +685,10 @@ def _reason(finite: bool, hard: bool, known: bool, novel: bool) -> str:
 
 
 def _check_components(names: Tuple[str, ...], scales: Tuple[float, ...]) -> None:
-    if not names or len(names) != len(scales) or len(set(names)) != len(names):
-        raise GateContractError(f"component names {names!r} must be unique and match {len(scales)} scales")
     if not all(isinstance(n, str) and n for n in names):
         raise GateContractError("component names must be non-empty str")
+    if not names or len(names) != len(scales) or len(set(names)) != len(names):
+        raise GateContractError(f"component names {names!r} must be unique and match {len(scales)} scales")
     if not all(math.isfinite(s) and s > 0 for s in scales):
         raise GateContractError(f"component scales must be finite and > 0, got {scales!r}")
 
@@ -699,7 +736,7 @@ def calibrate_abstain_gate(calibration_scores: Any, calibration_groups: Any, alp
     group_ids, maxima = group_maxima(combined, labels)
     rank = conformal_rank(len(group_ids), alpha)
     ordered = tuple(float(v) for v in np.sort(maxima))
-    sizes = np.unique(np.array(labels), return_counts=True)[1]
+    sizes = np.array(list(Counter(labels).values()))
     return AbstainGate(alpha=alpha_fraction(alpha), rank=rank, threshold=ordered[rank - 1],
                        calibration_maxima=ordered, component_names=names, component_scales=scales,
                        calibration_digest=_labels_digest(labels),
@@ -735,6 +772,8 @@ def calibrate_mondrian(calibration_scores: Any, calibration_groups: Any, calibra
     matrix = _score_matrix(calibration_scores, "calibration_scores", None)
     labels = _group_labels(calibration_groups, matrix.shape[0], "calibration_groups")
     strata = _strata(calibration_strata, matrix.shape[0])
+    if not labels:
+        raise InsufficientCalibrationError("no Mondrian samples")
     home: Dict[str, str] = {}
     for label, stratum in zip(labels, strata):
         if home.setdefault(label, stratum) != stratum:
@@ -755,6 +794,14 @@ def decide_mondrian(gates: Mapping[str, AbstainGate], scores: Any, strata: Any, 
     if not isinstance(gates, Mapping) or not gates or not all(isinstance(g, AbstainGate) for g in gates.values()):
         raise GateContractError("gates must be a non-empty mapping of stratum -> AbstainGate")
     first = next(iter(gates.values()))
+    seen = set()
+    for g in gates.values():
+        if g.alpha != first.alpha or g.reference_digest != first.reference_digest:
+            raise GateContractError("Mondrian gates require a common alpha and reference")
+        if g.calibration_groups is not None:
+            if not seen.isdisjoint(g.calibration_groups):
+                raise GroupLeakageError("overlapping calibration groups across strata")
+            seen.update(g.calibration_groups)
     if any((g.component_names, g.component_scales) != (first.component_names, first.component_scales)
            for g in gates.values()):
         raise GateContractError("all stratum gates must share component names and scales")
@@ -804,6 +851,14 @@ def _ranked(novelty: Any, losses: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarr
     return sorted_score, sorted_loss, np.r_[0, ends[:-1] + 1], ends
 
 
+def _safe_mean(values: np.ndarray) -> float:
+    # Losses are finite, nonnegative. Preserve the standard path at ordinary scales.
+    peak = float(values.max())
+    if peak <= np.finfo(float).max / (2 * values.size):
+        return float(values.mean())
+    return peak * min(1.0, math.fsum(values / peak) / values.size)
+
+
 def risk_coverage_curve(novelty: Any, losses: Any) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Achievable operating points: (threshold, coverage, selective risk), ascending.
 
@@ -814,6 +869,15 @@ def risk_coverage_curve(novelty: Any, losses: Any) -> Tuple[np.ndarray, np.ndarr
     """
     sorted_score, sorted_loss, _, ends = _ranked(novelty, losses)
     accepted = ends + 1
+    if sorted_loss.max() > np.finfo(float).max / (2 * sorted_loss.size):
+        # Incremental prefix mean avoids both overflowing a sum and scaling
+        # early small losses by a much larger, later observation.
+        means = np.empty_like(sorted_loss)
+        mean = 0.0
+        for i, value in enumerate(sorted_loss):
+            mean += (float(value) - mean) / (i + 1)
+            means[i] = mean
+        return sorted_score[ends], accepted / sorted_score.shape[0], means[ends]
     return sorted_score[ends], accepted / sorted_score.shape[0], np.cumsum(sorted_loss)[ends] / accepted
 
 
@@ -828,6 +892,10 @@ def aurc(novelty: Any, losses: Any) -> float:
     """
     _, sorted_loss, starts, ends = _ranked(novelty, losses)
     n = sorted_loss.shape[0]
+    peak = float(sorted_loss.max())
+    if peak > np.finfo(float).max / (2 * n):
+        # Positive rescaling preserves the tie order and scales all risks linearly.
+        return peak * min(1.0, aurc(novelty, _real_array(losses, "losses", ndim=(1,)) / peak))
     sizes = ends - starts + 1
     block_sum = np.add.reduceat(sorted_loss, starts)
     before = np.r_[0.0, np.cumsum(block_sum)[:-1]]
@@ -866,7 +934,7 @@ def selective_report(decision: GateDecision, losses: Any, strata: Any = None, *,
         gates = [gate] if isinstance(gate, AbstainGate) else list(gate.values()) if isinstance(gate, Mapping) else []
         if not gates:
             raise GateContractError("a leakage check needs the gate (or the Mondrian gates)")
-        _group_labels(test_groups, n, "test_groups")
+        group_ids = _group_labels(test_groups, n, "test_groups")
         for one in gates:
             one.check_test_groups(test_groups)
     labels = ["all"] * n if strata is None else _strata(strata, n)
@@ -876,16 +944,22 @@ def selective_report(decision: GateDecision, losses: Any, strata: Any = None, *,
         acc = idx[accepted[idx]]
         full = loss[idx]
         complete = bool(np.isfinite(full).all() and (full >= 0).all())
-        area = aurc(np.nan_to_num(decision.combined_scores[idx], nan=np.inf), full) if complete else None
+        ranked_scores = np.nan_to_num(decision.combined_scores[idx], nan=np.inf, posinf=np.inf, neginf=-np.inf)
+        area = aurc(ranked_scores, full) if complete else None
         best = optimal_aurc(full) if complete else None
         report[stratum] = {
             "n": int(idx.size),
             "accepted": int(acc.size),
             "coverage": acc.size / idx.size,
-            "selective_risk": float(loss[acc].mean()) if acc.size else None,
-            "full_risk": float(full.mean()) if complete else None,
+            "selective_risk": _safe_mean(loss[acc]) if acc.size else None,
+            "full_risk": _safe_mean(full) if complete else None,
             "aurc": area,
             "e_aurc": None if area is None else area - best,
             "abstain_reasons": {r: sum(decision.reasons[i] == r for i in idx) for r in REASONS if r != "accept"},
         }
+        if test_groups is not None:
+            ids = {group_ids[i] for i in idx}
+            rejected = {group_ids[i] for i in idx if not accepted[i]}
+            count = len(ids) - len(rejected)
+            report[stratum].update(groups=len(ids), groups_all_accepted=count, group_coverage=count / len(ids))
     return report
