@@ -64,8 +64,10 @@ most the k-th smallest of the other n in at least k of the n + 1 rank positions
 statement. A sample is accepted whenever its whole group is, so the per-sample
 acceptance probability has the same lower bound.
 
-**Calibration-conditional view.** Given one calibration draw the acceptance rate
-of new groups is Beta(k, n + 1 - k) distributed (Vovk 2012), so
+**Calibration-conditional view.** For IID continuous group scores (given the
+scorer; exchangeability alone gives only the marginal statement above) the
+acceptance rate of new groups given one calibration draw is
+Beta(k, n + 1 - k) distributed (Vovk 2012), so
 `P(rate < 1 - alpha - epsilon) = P(Binomial(n, 1 - alpha - epsilon) >= k)`
 (`conditional_miscoverage_probability`). The probability is a sawtooth in n;
 `calibration_groups_for_conditional_validity` returns the n from which on every
@@ -93,7 +95,8 @@ exist, section 6); abstentions for other reasons (section 5).
    leave-one-out score uses N - 1 references and is not exchangeable with a test
    score that uses N.
 3. Calibration scores MUST be finite; a non-finite calibration score is an error,
-   not a silently dropped sample.
+   not a silently dropped sample. A masked array entry is an error everywhere
+   (`np.asarray` would score the value under the mask); pass NaN for a missing value.
 4. The threshold is the k-th smallest group score; the gate stores all n sorted
    group scores (`calibration_maxima`), so the threshold, the p-values and
    `at_alpha` are reproducible from the record.
@@ -104,17 +107,32 @@ exist, section 6); abstentions for other reasons (section 5).
    instead (single subsampling, Dunn, Wasserman and Ramdas 2023): fewer
    abstentions per sample, more per group (section 9, D4). Calibrating on all
    samples of a group with a sample-level quantile has neither guarantee.
+6. State the scorer: `scorer=` is a required argument of the calibration, a
+   `KnnScorer` or a mapping with every setting that changes a score (for several
+   components: of all of them). `decide`, `decide_mondrian` and
+   `from_split_record` refuse other settings and a missing scorer. An explicit
+   `scorer=None` calibrates an unbound gate, for which nothing notices that the
+   queries were scored differently (measured: calibrated with `normalize=False`
+   and queried with the default, 500 of 500 shifted queries were accepted).
 
 ## 5. Decision
 
 Reasons, first match wins: `non_finite` (a component is NaN or infinite),
 `hard_reject` (the caller's admissibility check), `unknown_stratum` (Mondrian
-only), `novelty` (`s > tau`), else `accept`. Each row is decided alone: one bad
+only), `novelty` (not `s <= tau`), else `accept`. Acceptance needs a true
+`s <= tau`; a NaN on either side abstains. Each row is decided alone: one bad
 row never fails the batch.
 
-- **p-value:** `p = (1 + #{group scores >= s}) / (n + 1)`; accept <=> `s <= tau`
-  <=> `p > alpha` (exact identity, tested). p is NaN for `non_finite` and
-  `unknown_stratum` rows (no statistical statement).
+- **p-value:** `p = (1 + #{group scores >= s}) / (n + 1)`. p and the reported
+  threshold are NaN for every row without a statistical statement (`non_finite`,
+  `hard_reject`, `unknown_stratum`), so for each row of a decision
+  `not abstain` <=> `reason == "accept"` <=> `combined_scores <= thresholds` <=>
+  `p_values > alpha` (tested). The float p is rounded to keep the last one, for
+  the exact alpha of the deciding gate and for `float(alpha)`: the plain quotient
+  0.05 is above Fraction(1, 20). It moves by at most two float steps and only
+  near alpha. For any other level the float p can be wrong at equality; use
+  `at_alpha(level).decide(...)`. Write a policy on p as "accept if p > level",
+  never as "else accept" after `p <= level`: NaN fails both comparisons.
 - **hard_reject** is outside the guarantee. It is for fixed physical
   admissibility (a parameter outside the solver contract, a negative
   conductivity), not for a hull of the reference data: an empirical box of 50
@@ -133,8 +151,12 @@ row never fails the batch.
 - Multiple components MUST be combined into one score before calibration
   (section 2), not tested separately and united: a union of tests has no alpha.
 - **Warn level (optional):** a second level `alpha_warn > alpha` needs no new
-  calibration: abstain if `p <= alpha`, warn if `alpha < p <= alpha_warn`,
-  accept otherwise. Conformal p-values are valid at every level
+  calibration. With the same scores, `hard_reject` and scorer, take
+  `base = gate.decide(...)` and `strict = gate.at_alpha(alpha_warn).decide(...)`:
+  accept if `not strict.abstain`, else warn if `not base.abstain`, else abstain
+  (Mondrian: `at_alpha` on every stratum gate). Both decisions carry the
+  non-statistical abstentions, so none of them becomes a warning or an
+  acceptance. Conformal p-values are valid at every level
   (`P(p <= t) <= t`), so on in-distribution groups abstain and warn together
   stay at most `alpha_warn`. Percentile cut-offs of a density score
   (PhysicsNeMo `DensityScorer.percentiles`, "not a false-positive
@@ -144,8 +166,9 @@ row never fails the batch.
   features. The caller MUST check that a query's features follow the schema the
   scorer was fitted on (names, order, units, version; e.g. PhysicsNeMo
   `FeatureSchema.hash`) and refuse a mismatch as a contract error or
-  `hard_reject`, never let it through as a novelty score. Keep that schema
-  digest next to the gate record, which holds component names and scales only.
+  `hard_reject`, never let it through as a novelty score. Put that schema digest
+  into the scorer settings, then the record binds it. The columns of a score
+  matrix are taken in the order of `component_names`; the gate cannot see a swap.
 
 ## 6. Mondrian strata
 
@@ -154,7 +177,10 @@ shift axis); each needs `n_min` groups of its own, every group lies in exactly
 one stratum, all strata share one combined-score definition. Then
 `P(accept | stratum) >= 1 - alpha` for each stratum (Vovk et al. 2005), instead
 of only on average over strata. `decide_mondrian` abstains with
-`unknown_stratum` for a stratum without a gate.
+`unknown_stratum` for a stratum without a gate. The gates of one decision MUST
+share alpha, reference, component names and scales and scorer; each names its
+stratum and is refused under another key, and a calibration group in two strata is
+refused when the labels are present.
 
 ## 7. Planning the number of calibration groups
 
@@ -185,7 +211,9 @@ holds, a single calibration draw is often below it.
   scored the oracle that way: for losses (0, 1, 1) and a perfect ranking it gave
   E-AURC = -1/18; the regression test pins the fix.)
 - **Selective report** (`selective_report`): per stratum n, accepted count,
-  coverage, selective risk, full risk, AURC, E-AURC and abstentions by reason.
+  coverage, selective risk, full risk, AURC, E-AURC and abstentions by reason;
+  with `test_groups` also the number of groups, of groups accepted as a whole and
+  their share (`group_coverage`, the quantity of section 3).
   Coverage MUST stand beside risk: a model that abstains often can show a low
   selective risk (HEXA-GENPIX recommendation, "Ein Modell kann sonst durch
   haeufige Ablehnung besonders gut aussehen"). Strata MUST NOT be pooled into one
@@ -203,7 +231,7 @@ Measured with `scripts/oracles/abstain_gate_input_check_oracle.py`, log
 | D2 | `torch.quantile(scores, k/n, interpolation="higher")` | reads the (k+1)-th smallest score when k < n: one rank too high in 538 of 800 grid points | executed with torch 2.6.0 (B) |
 | D3 | `min(1.0, ceil((n+1)(1-alpha))/n)` | when k > n it silently uses the maximum: P(accept) = n/(n+1) < 1 - alpha (127 grid points, worst shortfall 0.49) | (B); the gate refuses |
 | D4 | calibration on samples, groups only in a comment | buildings with 5 correlated variants, alpha = 0.10: 19.8 % of ID buildings get an abstention (per sample 9.8 %); group maxima 9.25 % per building (exact 4/41 = 9.76 %); one sample per group 9.97 % per sample, 20.0 % per building | Monte Carlo (C) |
-| D5 | union with a box of reference parameters | +21.3 % ID abstention (6 parameters, 50 reference rows; exact 1 - (49/51)^6) | (D) |
+| D5 | union with a box of reference parameters | the box alone abstains on 21.3 % of ID rows (6 parameters, 50 reference rows; exact 1 - (49/51)^6); on top of a gate only its share among the accepted rows counts | (D) |
 | D6 | union with a PDE-residual test | a second test without its own calibration breaks alpha the same way; as a scaled component of the combined score it keeps the guarantee and adds physics-based power | design (section 5) |
 | D7 | `normalize=True` default | a pure magnitude shift is invisible: 88.5 % of 10x scaled queries accepted, 0.5 % with `normalize=False` | (E) |
 | D8 | 0.7282 K -> 0.0319 K, 100 % OOD, 96 % ID, AURC 0.1996 | no code, data or seed in the input; not reproducible here; 24/40 = 60 % coverage is arithmetic only | not measured |
@@ -255,14 +283,36 @@ float64 blocks of at most 2^22 elements. Non-finite rows or norms score +inf.
 inputs whose magnitude matters use standardized features with
 `normalize=False`, or add the magnitude as its own component.
 
+`KnnScorer(reference, k, normalize=...)` keeps its own copy of the reference; its
+`score` and its `settings` (definition, effective k, normalize and offset, shape and
+SHA-256 of the reference rows in order) come from one object. Leave-one-out scores
+are not reachable through it (section 4, step 2).
+
 ## 11. Record
 
 `AbstainGate.to_dict()` writes schema `hexantk-abstain-gate/v1`: alpha as an exact
 fraction string, n_groups, rank, threshold and sorted calibration maxima as
-float hex, component names and scales, SHA-256 digests of the calibration and
-reference labels, the group size range. Labels are written only with
-`include_group_labels=True`. `from_dict` recomputes rank and threshold and
-checks every redundant field; a mismatch is a `GateContractError`.
+float hex, component names and scales, scorer settings and stratum (null if not
+bound), SHA-256 digests of the calibration and reference labels, the group size
+range and `record_digest`. Labels are written only with
+`include_group_labels=True`. The key set is closed. `from_dict` recomputes rank and
+threshold and checks every redundant field; a mismatch is a `GateContractError`.
+The same contract is checked on every construction of an `AbstainGate`.
+
+- **`record_digest`** is the SHA-256 of the canonical JSON (sorted keys) of all
+  fields except itself and the two label lists, which their own digests bind. It
+  detects accidental change (an edited scale, a mixed-up field), **not deliberate
+  forgery**: whoever edits a record can recompute it. Against that, keep the
+  digest in the experiment manifest and compare.
+- **Labels:** both lists or none. A record without labels scores, but
+  `check_test_groups` refuses it. Where the splits are at hand, read the record
+  with `from_split_record(record, expected_calibration=..., expected_reference=...,
+  expected_scorer=...)` and take the expectations from the manifest, not from the
+  record: only that notices a record whose reference was removed as a whole.
+- **Not seen by the record:** whether the scores passed to `decide` were really
+  computed by the stated scorer (`KnnScorer` keeps both together), the order of the
+  score columns, whether the labels describe the rows that were scored, and edits
+  of a gate in memory by code.
 
 ## 12. Open owner decisions
 
