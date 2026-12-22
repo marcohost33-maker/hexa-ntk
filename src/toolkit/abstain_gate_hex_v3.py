@@ -16,12 +16,13 @@ building, one geometry, one case family): the group score is the maximum combine
 score of its samples and the threshold is the k-th smallest of the n group scores,
 k = ceil((n + 1)(1 - alpha)), computed exactly from the value of alpha. If the
 calibration groups and a new group are exchangeable and the scorer and the component
-scales were fixed independently, then for finite scores and novelty alone
+scales were fitted on other groups, then for finite scores and the novelty test alone
 
     P(every sample of the new group is accepted) >= 1 - alpha,
 
 and for continuous, tie-free group scores this probability is k / (n + 1) <=
-1 - alpha + 1 / (n + 1). For conditionally IID continuous scores, across calibration draws the acceptance rate is
+1 - alpha + 1 / (n + 1). For IID continuous group scores (given the scorer) the
+realised acceptance rate, over the calibration draw, is
 Beta(k, n + 1 - k) distributed (``conditional_miscoverage_probability``). If k > n
 no finite threshold has the guarantee and calibration is refused
 (``InsufficientCalibrationError``) instead of falling back to the maximum.
@@ -49,6 +50,7 @@ __all__ = [
     "conditional_miscoverage_probability",
     "calibration_groups_for_conditional_validity",
     "knn_novelty_scores",
+    "KnnScorer",
     "component_scales_from_reference",
     "group_maxima",
     "check_disjoint_groups",
@@ -88,6 +90,13 @@ _KNN_NORM_EPS = 1e-8
 _KNN_BLOCK_ELEMENTS = 1 << 22
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+
+#: The closed key set of a gate record. Labels are optional and bound by their own digests.
+_RECORD_KEYS = frozenset({
+    "schema", "alpha", "alpha_float", "n_groups", "rank", "threshold", "threshold_float", "calibration_maxima",
+    "component_names", "component_scales", "scorer", "stratum", "calibration_digest", "reference_digest",
+    "group_size_range", "record_digest"})
+_LABEL_KEYS = frozenset({"calibration_groups", "reference_groups"})
 
 
 class GateContractError(ValueError):
@@ -241,7 +250,18 @@ def calibration_groups_for_conditional_validity(alpha: Any, epsilon: Any, delta:
 # --------------------------------------------------------------------------- arrays
 
 
+def _refuse_masked(values: Any, name: str, depth: int = 2) -> None:
+    """``np.asarray`` drops a mask and would score the value under it; also inside nested sequences."""
+    if isinstance(values, np.ma.MaskedArray):
+        if np.ma.getmaskarray(values).any():
+            raise GateContractError(f"{name} has masked entries; pass NaN for a missing value")
+    elif depth and isinstance(values, Sequence) and not isinstance(values, (str, bytes, range)):
+        for value in values:
+            _refuse_masked(value, name, depth - 1)
+
+
 def _real_array(values: Any, name: str, *, ndim: Tuple[int, ...]) -> np.ndarray:
+    _refuse_masked(values, name)
     try:
         array = np.asarray(values)
     except (TypeError, ValueError) as exc:  # ragged nested sequences and the like
@@ -340,6 +360,47 @@ def knn_novelty_scores(reference: Any, query: Any = None, k: int = 10, *, normal
     if q.shape[0]:
         out[valid] = _knn_mean(ref, q, k_eff, exclude_self=leave_one_out)
     return out
+
+
+class KnnScorer:
+    """``knn_novelty_scores`` with a fixed reference, k and normalize, and the settings that name them.
+
+    Score calibration and queries with ``score`` and pass the scorer itself as
+    ``scorer=`` to ``calibrate_abstain_gate`` and ``AbstainGate.decide``: the scores and
+    the settings bound in the record then come from one object. ``settings`` holds every
+    parameter that determines a score: the definition, the effective k, normalize and
+    its offset, and the shape and SHA-256 of the reference rows in their order (another
+    row order is another reference, although it moves scores only by rounding).
+    """
+
+    def __init__(self, reference: Any, k: Any = 10, *, normalize: bool = True) -> None:
+        rows = np.array(_real_array(reference, "reference", ndim=(2,)), dtype="<f8", order="C") + 0.0  # -0.0 -> 0.0
+        knn_novelty_scores(rows, rows[:1], k, normalize=normalize)  # refuses what scoring would refuse
+        rows.flags.writeable = False
+        self._rows, self._k, self._normalize = rows, min(int(k), rows.shape[0]), normalize
+        self._digest = hashlib.sha256(rows.tobytes()).hexdigest()
+
+    @property
+    def settings(self) -> Dict[str, Any]:
+        return {"kind": "knn-mean-euclidean/v1", "k": self._k, "normalize": self._normalize,
+                "norm_eps": _KNN_NORM_EPS, "reference_shape": list(self._rows.shape),
+                "reference_sha256": self._digest}
+
+    def score(self, query: Any) -> np.ndarray:
+        return knn_novelty_scores(self._rows, query, self._k, normalize=self._normalize)
+
+
+def _scorer_settings(scorer: Any) -> Optional[str]:
+    """Canonical JSON of the scorer settings; None stays None (explicitly unbound)."""
+    if scorer is None:
+        return None
+    settings = scorer.settings if isinstance(scorer, KnnScorer) else scorer
+    if not isinstance(settings, Mapping) or not settings:
+        raise GateContractError(f"scorer must be a KnnScorer, a non-empty mapping or None, got {scorer!r}")
+    try:
+        return json.dumps(dict(settings), sort_keys=True, ensure_ascii=True, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise GateContractError(f"scorer settings must be plain JSON values: {exc}") from None
 
 
 def component_scales_from_reference(reference_scores: Any) -> np.ndarray:
@@ -446,10 +507,15 @@ def one_sample_per_group(groups: Any, seed: Any) -> np.ndarray:
 class GateDecision:
     """Per-sample outcome of ``AbstainGate.decide`` or ``decide_mondrian``.
 
+    ``abstain`` is the decision, and ``reasons[i] == "accept"`` <=> ``not abstain[i]``.
+
     ``p_values``: conformal p-value (1 + #{group maxima >= s}) / (n + 1) of the
-    combined score, rounded for reporting. Use decide (or at_alpha then decide)
-    for exact rank decisions. A hard rejection can override a high p. NaN where the row
-    abstains for a non-statistical reason (non-finite score, unknown stratum).
+    combined score, NaN where the row abstains for a non-statistical reason
+    (``non_finite``, ``hard_reject``, ``unknown_stratum``). accept <=> p > alpha, for
+    the exact alpha of the deciding gate and for ``float(alpha)`` (see
+    ``AbstainGate.p_values``). For any other level use ``at_alpha(level).decide``.
+    Accept on a true ``p > alpha``, never on the failure of ``p <= alpha``: NaN fails both.
+    ``thresholds`` is NaN in the same rows, so accept <=> combined_scores <= thresholds.
     """
 
     abstain: np.ndarray
@@ -473,7 +539,10 @@ class AbstainGate:
 
     ``calibration_maxima`` are the n sorted group scores; ``threshold`` is the
     rank-th of them. Group labels stay in memory for leakage checks and are written
-    by ``to_dict`` only on request.
+    by ``to_dict`` only on request. ``scorer`` is the canonical JSON of the scorer
+    settings, None for a gate that was explicitly calibrated without them; ``stratum``
+    is the stratum of a ``calibrate_mondrian`` gate. Every construction
+    (``dataclasses.replace`` included) re-checks the contract.
     """
 
     alpha: Fraction
@@ -485,8 +554,13 @@ class AbstainGate:
     calibration_digest: str
     reference_digest: Optional[str]
     group_size_range: Tuple[int, int]
+    scorer: Optional[str]
+    stratum: Optional[str] = None
     calibration_groups: Optional[frozenset] = None
     reference_groups: Optional[frozenset] = None
+
+    def __post_init__(self) -> None:
+        _check_gate(self)
 
     @property
     def n_groups(self) -> int:
@@ -498,35 +572,53 @@ class AbstainGate:
         return _combine(matrix, self.component_scales)
 
     def p_values(self, combined: Any) -> np.ndarray:
-        """Conformal p-values of 1-D COMBINED scores (``combined_scores``); NaN for non-finite ones."""
+        """Conformal p-values of 1-D COMBINED scores (``combined_scores``); NaN for non-finite ones.
+
+        Rounded so that the float decides like the gate: p > alpha <=> s <= threshold,
+        for the exact ``alpha`` and for ``float(alpha)``. Plain rounding breaks that at
+        equality (1/20 rounds up, so float(1/20) > Fraction(1, 20)). The correction is at
+        most two float steps and serves this gate's alpha only.
+        """
         combined = _real_array(combined, "combined", ndim=(1,))
         maxima = np.asarray(self.calibration_maxima)
         at_least = maxima.size - np.searchsorted(maxima, combined, side="left")
         p = (1.0 + at_least) / (maxima.size + 1.0)
+        nearest = float(self.alpha)
+        above = math.nextafter(nearest, 1.0)
+        not_above = nearest if Fraction(nearest) <= self.alpha else math.nextafter(nearest, 0.0)
+        p = np.where(combined <= self.threshold, np.maximum(p, above), np.minimum(p, not_above))
         return np.where(np.isfinite(combined), p, np.nan)
+
+    def check_scorer(self, scorer: Any) -> None:
+        """``GateContractError`` unless ``scorer`` has exactly the settings the gate was calibrated with."""
+        given = _scorer_settings(scorer)
+        if given != self.scorer:
+            raise GateContractError(f"scorer settings {given} differ from the calibrated ones {self.scorer}")
 
     def at_alpha(self, alpha: Any) -> "AbstainGate":
         """The same calibration at another alpha (threshold re-read from the stored maxima)."""
         rank = conformal_rank(self.n_groups, alpha)
         return replace(self, alpha=alpha_fraction(alpha), rank=rank, threshold=self.calibration_maxima[rank - 1])
 
-    def decide(self, scores: Any, *, hard_reject: Any = None) -> GateDecision:
+    def decide(self, scores: Any, *, hard_reject: Any = None, scorer: Any = None) -> GateDecision:
         """ABSTAIN if a component is not finite, the caller's hard check fails, or the
-        combined score exceeds the threshold (a score equal to it is accepted).
+        combined score is not at or below the threshold (a score equal to it is accepted).
+
+        ``scorer``: the scorer (or its settings) that produced ``scores``; it must equal
+        the calibrated one, and a gate bound to a scorer refuses a call without it. The
+        gate cannot see how a bare array was computed, ``KnnScorer`` keeps both together.
 
         ``hard_reject`` (bool per row) is the caller's admissibility check, e.g. a
         physical parameter outside the solver contract. It is outside the conformal
         guarantee: its abstentions on in-distribution groups add to alpha and are
         reported under their own reason.
         """
+        self.check_scorer(scorer)
         matrix = _score_matrix(scores, "scores", len(self.component_names))
-        hard = _hard_reject(hard_reject, matrix.shape[0])
+        n = matrix.shape[0]
         combined = _combine(matrix, self.component_scales)
-        finite = np.isfinite(combined)
-        novel = combined > self.threshold
-        reasons = tuple(_reason(f, h, True, v) for f, h, v in zip(finite, hard, novel))
-        return GateDecision(abstain=~finite | hard | novel, reasons=reasons, combined_scores=combined,
-                            thresholds=np.full(matrix.shape[0], self.threshold), p_values=self.p_values(combined))
+        return _decision(combined, _hard_reject(hard_reject, n), np.ones(n, dtype=bool),
+                         np.full(n, self.threshold), self.p_values(combined))
 
     def check_test_groups(self, test_groups: Any) -> None:
         """``GroupLeakageError`` if a test group was used for calibration or for the reference fit."""
@@ -537,7 +629,12 @@ class AbstainGate:
                               test=sorted(set(_group_labels(test_groups, None, "test_groups"))))
 
     def to_dict(self, *, include_group_labels: bool = False) -> Dict[str, Any]:
-        """JSON-ready record (floats as exact hex); group labels only on request."""
+        """JSON-ready record (floats as exact hex); group labels only on request.
+
+        ``record_digest`` covers every field except the label lists, which their own
+        digests bind, so a record keeps its digest when the labels are left out. It
+        detects accidental change, not a forger, who can recompute it (spec section 11).
+        """
         record: Dict[str, Any] = {
             "schema": GATE_SCHEMA,
             "alpha": f"{self.alpha.numerator}/{self.alpha.denominator}",
@@ -549,10 +646,13 @@ class AbstainGate:
             "calibration_maxima": [float(v).hex() for v in self.calibration_maxima],
             "component_names": list(self.component_names),
             "component_scales": [float(s).hex() for s in self.component_scales],
+            "scorer": None if self.scorer is None else json.loads(self.scorer),
+            "stratum": self.stratum,
             "calibration_digest": self.calibration_digest,
             "reference_digest": self.reference_digest,
             "group_size_range": list(self.group_size_range),
         }
+        record["record_digest"] = _record_digest(record)
         if include_group_labels:
             if self.calibration_groups is None:
                 raise GateContractError("this gate carries no calibration labels")
@@ -563,14 +663,17 @@ class AbstainGate:
 
     @classmethod
     def from_split_record(cls, record: Mapping[str, Any], *, expected_calibration: Any,
-                          expected_reference: Any) -> "AbstainGate":
-        """Read a labelled record against an independently supplied split.
+                          expected_reference: Any, expected_scorer: Any = None) -> "AbstainGate":
+        """Read a labelled record against an independently supplied split and scorer.
 
-        Use the experiment manifest, never fields copied from the record.
-        Pass None only when the design uses no reference fit. Repeated rows
-        in the design may share a group. Compare unique group memberships.
+        Take the expectations from the experiment manifest, never from the record.
+        ``expected_reference=None`` states that the design has no reference fit,
+        ``expected_scorer=None`` that the gate was calibrated unbound; a record that
+        says otherwise is refused. Unique group memberships are compared, so several
+        rows of the design may share a group.
         """
         gate = cls.from_dict(record)
+        gate.check_scorer(expected_scorer)
         calibration = frozenset(_group_labels(expected_calibration, None, "expected_calibration"))
         reference = (None if expected_reference is None else
                      frozenset(_group_labels(expected_reference, None, "expected_reference")))
@@ -582,9 +685,15 @@ class AbstainGate:
 
     @classmethod
     def from_dict(cls, record: Mapping[str, Any]) -> "AbstainGate":
-        """Rebuild a gate record and re-check it (rank, threshold, digests, scales)."""
+        """Rebuild a gate from its record: closed key set, digest, then the contract of ``_check_gate``."""
         if not isinstance(record, Mapping) or record.get("schema") != GATE_SCHEMA:
             raise GateContractError(f"not a {GATE_SCHEMA} record")
+        missing, unknown = _RECORD_KEYS - set(record), set(record) - _RECORD_KEYS - _LABEL_KEYS
+        if missing or unknown:
+            raise GateContractError(
+                f"gate record: missing keys {sorted(missing)}, unknown keys {sorted(map(str, unknown))}")
+        if record["record_digest"] != _record_digest(record):
+            raise GateContractError("record_digest does not match the record")
         try:
             num, den = (int(part) for part in str(record["alpha"]).split("/"))
             alpha = alpha_fraction(Fraction(num, den))
@@ -597,44 +706,69 @@ class AbstainGate:
             raise
         except (KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
             raise GateContractError(f"malformed gate record: {exc!r}") from None
-        if not maxima or not all(math.isfinite(v) for v in maxima) or list(maxima) != sorted(maxima):
-            raise GateContractError("calibration_maxima must be non-empty, finite and sorted")
-        rank = conformal_rank(len(maxima), alpha)
         checks = {
-            "n_groups": (record.get("n_groups"), len(maxima)),
-            "rank": (record.get("rank"), rank),
-            "threshold": (threshold, maxima[rank - 1]),
-            "alpha_float": (record.get("alpha_float", float(alpha)), float(alpha)),
-            "threshold_float": (record.get("threshold_float", threshold), threshold),
+            "n_groups": (_count(record["n_groups"], "n_groups"), len(maxima)),
+            "alpha_float": (record["alpha_float"], float(alpha)),
+            "threshold_float": (record["threshold_float"], threshold),
         }
-        for key in ("rank", "n_groups"):
-            _count(record.get(key), key)
         for key, (stored, expected) in checks.items():
-            if _is_bool(stored) or stored != expected:
+            if _is_bool(stored) or not stored == expected:
                 raise GateContractError(f"record {key} {stored!r} != recomputed {expected!r}")
-        _check_components(names, scales)
-        if len(size_range) != 2 or size_range[0] > size_range[1]:
-            raise GateContractError(f"group_size_range must be [min, max], got {list(size_range)!r}")
-        digest = record.get("calibration_digest")
-        if "reference_digest" not in record:
-            raise GateContractError("missing reference_digest, use explicit null only without a reference fit")
-        ref_digest = record["reference_digest"]
-        if not isinstance(digest, str) or not _HEX64.fullmatch(digest) or not (
-                ref_digest is None or isinstance(ref_digest, str) and _HEX64.fullmatch(ref_digest)):
-            raise GateContractError("calibration_digest / reference_digest must be 64 lower-case hex digits")
-        groups = _labels_from_record(record, "calibration_groups", digest, len(maxima))
-        reference = _labels_from_record(record, "reference_groups", ref_digest, None)
-        if (reference is not None and groups is None) or (
-                groups is not None and ref_digest is not None and reference is None):
-            raise GateContractError("partial group labels cannot support leakage checks")
+        return cls(alpha=alpha, rank=record["rank"], threshold=threshold, calibration_maxima=maxima,
+                   component_names=names, component_scales=scales, calibration_digest=record["calibration_digest"],
+                   reference_digest=record["reference_digest"], group_size_range=size_range,
+                   scorer=_scorer_settings(record["scorer"]), stratum=record["stratum"],
+                   calibration_groups=_labels_from_record(record, "calibration_groups"),
+                   reference_groups=_labels_from_record(record, "reference_groups"))
+
+
+def _record_digest(record: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical JSON of all fields but the digest itself and the label lists."""
+    core = {k: v for k, v in record.items() if k != "record_digest" and k not in _LABEL_KEYS}
+    try:
+        payload = json.dumps(core, sort_keys=True, ensure_ascii=True, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise GateContractError(f"gate record is not plain JSON: {exc}") from None
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
+
+
+def _check_gate(gate: AbstainGate) -> None:
+    """The contract between the fields of a gate, whoever builds it (spec section 11)."""
+    maxima = gate.calibration_maxima
+    if not maxima or not all(math.isfinite(v) for v in maxima) or list(maxima) != sorted(maxima):
+        raise GateContractError("calibration_maxima must be non-empty, finite and sorted")
+    if not isinstance(gate.alpha, Fraction):
+        raise GateContractError(f"alpha must be a Fraction, got {gate.alpha!r}")
+    rank = conformal_rank(len(maxima), gate.alpha)
+    if _count(gate.rank, "rank") != rank:
+        raise GateContractError(f"rank {gate.rank!r} != recomputed {rank}")
+    if not gate.threshold == maxima[rank - 1]:  # a NaN threshold equals nothing
+        raise GateContractError(f"threshold {gate.threshold!r} != recomputed {maxima[rank - 1]!r}")
+    _check_components(gate.component_names, gate.component_scales)
+    if len(gate.group_size_range) != 2 or gate.group_size_range[0] > gate.group_size_range[1]:
+        raise GateContractError(f"group_size_range must be (min, max), got {gate.group_size_range!r}")
+    if gate.stratum is not None and not (isinstance(gate.stratum, str) and gate.stratum):
+        raise GateContractError(f"stratum must be None or a non-empty str, got {gate.stratum!r}")
+    digest, ref_digest = gate.calibration_digest, gate.reference_digest
+    if not isinstance(digest, str) or not _HEX64.fullmatch(digest) or not (
+            ref_digest is None or isinstance(ref_digest, str) and _HEX64.fullmatch(ref_digest)):
+        raise GateContractError("calibration_digest / reference_digest must be 64 lower-case hex digits")
+    groups, reference = gate.calibration_groups, gate.reference_groups
+    if groups is None:
         if reference is not None:
-            if not reference:
-                raise GateContractError("empty reference set")
-            check_disjoint_groups(reference=sorted(reference), calibration=sorted(groups))
-        return cls(alpha=alpha, rank=rank, threshold=threshold, calibration_maxima=maxima, component_names=names,
-                   component_scales=scales, calibration_digest=digest, reference_digest=ref_digest,
-                   group_size_range=(size_range[0], size_range[1]), calibration_groups=groups,
-                   reference_groups=reference)
+            raise GateContractError("partial group labels cannot support leakage checks")
+        return
+    if len(groups) != len(maxima) or _labels_digest(groups) != digest:
+        raise GateContractError("calibration_groups do not match their digest / group count")
+    if reference is None:
+        if ref_digest is not None:
+            raise GateContractError("partial group labels cannot support leakage checks")
+        return
+    if not reference:
+        raise GateContractError("empty reference set: pass None only without a reference fit")
+    if _labels_digest(reference) != ref_digest:
+        raise GateContractError("reference_groups do not match their digest")
+    check_disjoint_groups(reference=sorted(reference), calibration=sorted(groups))
 
 
 def _list(value: Any, name: str) -> list:
@@ -643,16 +777,13 @@ def _list(value: Any, name: str) -> list:
     return value
 
 
-def _labels_from_record(record: Mapping[str, Any], key: str, digest: Optional[str],
-                        n: Optional[int]) -> Optional[frozenset]:
+def _labels_from_record(record: Mapping[str, Any], key: str) -> Optional[frozenset]:
     if key not in record:
         return None
     raw = _group_labels(_list(record[key], key), None, key)
     labels = set(raw)
     if len(labels) != len(raw):
         raise GateContractError(f"duplicate labels in {key}")
-    if (n is not None and len(labels) != n) or digest is None or _labels_digest(labels) != digest:
-        raise GateContractError(f"{key} do not match their digest / group count")
     return frozenset(labels)
 
 
@@ -668,20 +799,33 @@ def _combine(matrix: np.ndarray, scales: Sequence[float]) -> np.ndarray:
 def _hard_reject(hard_reject: Any, n: int) -> np.ndarray:
     if hard_reject is None:
         return np.zeros(n, dtype=bool)
+    _refuse_masked(hard_reject, "hard_reject")
     hard = np.asarray(hard_reject)
     if hard.dtype != np.bool_ or hard.shape != (n,):
         raise GateContractError(f"hard_reject must be a bool array of shape ({n},)")
     return hard
 
 
-def _reason(finite: bool, hard: bool, known: bool, novel: bool) -> str:
+def _reason(finite: bool, hard: bool, known: bool, within: bool) -> str:
     if not finite:
         return "non_finite"
     if hard:
         return "hard_reject"
     if not known:
         return "unknown_stratum"
-    return "novelty" if novel else "accept"
+    return "accept" if within else "novelty"
+
+
+def _decision(combined: np.ndarray, hard: np.ndarray, known: np.ndarray, thresholds: np.ndarray,
+              p_values: np.ndarray) -> GateDecision:
+    """The one place that accepts: only on a true ``combined <= threshold``, so NaN abstains."""
+    finite = np.isfinite(combined)
+    within = combined <= thresholds
+    reasons = tuple(_reason(f, h, kn, w) for f, h, kn, w in zip(finite, hard, known, within))
+    tested = finite & ~hard & known
+    return GateDecision(abstain=np.array([reason != "accept" for reason in reasons], dtype=bool), reasons=reasons,
+                        combined_scores=combined, thresholds=np.where(tested, thresholds, np.nan),
+                        p_values=np.where(tested, p_values, np.nan))
 
 
 def _check_components(names: Tuple[str, ...], scales: Tuple[float, ...]) -> None:
@@ -696,7 +840,8 @@ def _check_components(names: Tuple[str, ...], scales: Tuple[float, ...]) -> None
 def calibrate_abstain_gate(calibration_scores: Any, calibration_groups: Any, alpha: Any, *,
                            component_names: Optional[Sequence[str]] = None,
                            component_scales: Any = None,
-                           reference_groups: Any = None) -> AbstainGate:
+                           reference_groups: Any = None,
+                           scorer: Any) -> AbstainGate:
     """Calibrate the threshold on group maxima of the combined score.
 
     ``calibration_scores``: (n_samples,) or (n_samples, m) component scores of the
@@ -705,7 +850,12 @@ def calibrate_abstain_gate(calibration_scores: Any, calibration_groups: Any, alp
     ``component_scales``: required for m > 1 (``component_scales_from_reference``);
     for m = 1 the default scale is 1. ``reference_groups``: the groups the scorer and
     scales were fitted on; a label shared with calibration raises ``GroupLeakageError``.
+    ``scorer`` (required): what produced the scores, a ``KnnScorer`` or a non-empty
+    mapping of plain JSON values with every setting that changes a score (all components
+    of a multi-component score). The record binds it and ``decide`` demands it. An
+    explicit None calibrates an unbound gate: nothing then notices another scorer.
     """
+    settings = _scorer_settings(scorer)
     matrix = _score_matrix(calibration_scores, "calibration_scores", None)
     m = matrix.shape[1]
     if matrix.shape[0] < 1:
@@ -727,9 +877,6 @@ def calibrate_abstain_gate(calibration_scores: Any, calibration_groups: Any, alp
     reference = None
     if reference_groups is not None:
         reference = frozenset(_group_labels(reference_groups, None, "reference_groups"))
-        if not reference:
-            raise GateContractError("reference_groups must not be empty when given")
-        check_disjoint_groups(reference=sorted(reference), calibration=labels)
     combined = _combine(matrix, scales)
     if not np.isfinite(combined).all():
         raise GateContractError("a combined calibration score overflows; check the component scales")
@@ -741,7 +888,7 @@ def calibrate_abstain_gate(calibration_scores: Any, calibration_groups: Any, alp
                        calibration_maxima=ordered, component_names=names, component_scales=scales,
                        calibration_digest=_labels_digest(labels),
                        reference_digest=None if reference is None else _labels_digest(reference),
-                       group_size_range=(int(sizes.min()), int(sizes.max())),
+                       group_size_range=(int(sizes.min()), int(sizes.max())), scorer=settings,
                        calibration_groups=frozenset(group_ids), reference_groups=reference)
 
 
@@ -782,29 +929,39 @@ def calibrate_mondrian(calibration_scores: Any, calibration_groups: Any, calibra
     for stratum in dict.fromkeys(strata):
         rows = np.array([i for i, s in enumerate(strata) if s == stratum])
         try:
-            gates[stratum] = calibrate_abstain_gate(matrix[rows], [labels[i] for i in rows], alpha, **kwargs)
+            gate = calibrate_abstain_gate(matrix[rows], [labels[i] for i in rows], alpha, **kwargs)
+            gates[stratum] = replace(gate, stratum=stratum)
         except InsufficientCalibrationError as exc:
             raise InsufficientCalibrationError(f"stratum {stratum!r}: {exc}") from None
     return gates
 
 
 def decide_mondrian(gates: Mapping[str, AbstainGate], scores: Any, strata: Any, *,
-                    hard_reject: Any = None) -> GateDecision:
-    """Decide each row with the gate of its stratum; a stratum without a gate abstains."""
+                    hard_reject: Any = None, scorer: Any = None) -> GateDecision:
+    """Decide each row with the gate of its stratum; a stratum without a gate abstains.
+
+    The gates must belong together: one alpha, reference, combined-score definition and
+    scorer, and no calibration group in two strata (checked when the labels are present).
+    A gate that names its stratum is refused under another key. ``scorer`` as in
+    ``AbstainGate.decide``.
+    """
     if not isinstance(gates, Mapping) or not gates or not all(isinstance(g, AbstainGate) for g in gates.values()):
         raise GateContractError("gates must be a non-empty mapping of stratum -> AbstainGate")
     first = next(iter(gates.values()))
     seen = set()
-    for g in gates.values():
+    for key, g in gates.items():
+        if g.stratum is not None and g.stratum != key:
+            raise GateContractError(f"the gate of stratum {g.stratum!r} is filed under {key!r}")
         if g.alpha != first.alpha or g.reference_digest != first.reference_digest:
             raise GateContractError("Mondrian gates require a common alpha and reference")
         if g.calibration_groups is not None:
             if not seen.isdisjoint(g.calibration_groups):
                 raise GroupLeakageError("overlapping calibration groups across strata")
             seen.update(g.calibration_groups)
-    if any((g.component_names, g.component_scales) != (first.component_names, first.component_scales)
-           for g in gates.values()):
-        raise GateContractError("all stratum gates must share component names and scales")
+    if any((g.component_names, g.component_scales, g.scorer) !=
+           (first.component_names, first.component_scales, first.scorer) for g in gates.values()):
+        raise GateContractError("all stratum gates must share component names and scales and the scorer settings")
+    first.check_scorer(scorer)
     matrix = _score_matrix(scores, "scores", len(first.component_names))
     n = matrix.shape[0]
     labels = _strata(strata, n)
@@ -812,18 +969,12 @@ def decide_mondrian(gates: Mapping[str, AbstainGate], scores: Any, strata: Any, 
     combined = _combine(matrix, first.component_scales)
     thresholds = np.full(n, np.nan)
     p_values = np.full(n, np.nan)
+    known = np.array([label in gates for label in labels], dtype=bool)
     for stratum in set(labels) & set(gates):
         rows = np.array([i for i, s in enumerate(labels) if s == stratum])
         thresholds[rows] = gates[stratum].threshold
         p_values[rows] = gates[stratum].p_values(combined[rows])
-    known = ~np.isnan(thresholds)
-    finite = np.isfinite(combined)
-    novel = np.zeros(n, dtype=bool)
-    novel[known] = combined[known] > thresholds[known]
-    reasons = tuple(_reason(f, h, kn, v) for f, h, kn, v in zip(finite, hard, known, novel))
-    p_values[~finite] = np.nan
-    return GateDecision(abstain=~finite | hard | ~known | novel, reasons=reasons, combined_scores=combined,
-                        thresholds=thresholds, p_values=p_values)
+    return _decision(combined, hard, known, thresholds, p_values)
 
 
 # --------------------------------------------------------------------------- metrics

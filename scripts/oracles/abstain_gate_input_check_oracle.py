@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "toolkit"))
 
 from abstain_gate_hex_v3 import (  # noqa: E402
     InsufficientCalibrationError,
+    KnnScorer,
     calibrate_abstain_gate,
     conformal_rank,
     knn_novelty_scores,
@@ -158,15 +159,15 @@ def part_c() -> Dict[str, Any]:
     rates = {name: [] for name in methods}
     per_sample = {name: [] for name in methods}
     for _ in range(trials):
-        ref = buildings(rng, n_ref, variants, dim)
-        cal = knn_novelty_scores(ref, buildings(rng, n_cal, variants, dim), 10, normalize=False)
-        test = knn_novelty_scores(ref, buildings(rng, n_test, variants, dim), 10, normalize=False)
+        scorer = KnnScorer(buildings(rng, n_ref, variants, dim), 10, normalize=False)
+        cal = scorer.score(buildings(rng, n_cal, variants, dim))
+        test = scorer.score(buildings(rng, n_test, variants, dim))
         sorted_cal = np.sort(cal)
         tau_input = sorted_cal[input_threshold_index(cal.size, ALPHA)]
         groups = np.repeat(np.arange(n_cal), variants)
-        tau_gate = calibrate_abstain_gate(cal, groups, ALPHA).threshold
+        tau_gate = calibrate_abstain_gate(cal, groups, ALPHA, scorer=scorer).threshold
         picked = one_sample_per_group(groups, int(rng.integers(2**31)))
-        tau_one = calibrate_abstain_gate(cal[picked], groups[picked], ALPHA).threshold
+        tau_one = calibrate_abstain_gate(cal[picked], groups[picked], ALPHA, scorer=scorer).threshold
         for name, tau in zip(methods, (tau_input, tau_gate, tau_one)):
             abstain = (test > tau).reshape(n_test, variants)
             rates[name].append(float(abstain.any(axis=1).mean()))
@@ -213,8 +214,9 @@ def part_e() -> Dict[str, Any]:
     shifted = 10.0 * rng.normal(size=(200, 4))
     out = {}
     for normalize in (True, False):
-        gate = calibrate_abstain_gate(knn_novelty_scores(ref, cal, 10, normalize=normalize), list(range(60)), ALPHA)
-        decision = gate.decide(knn_novelty_scores(ref, shifted, 10, normalize=normalize))
+        scorer = KnnScorer(ref, 10, normalize=normalize)
+        gate = calibrate_abstain_gate(scorer.score(cal), list(range(60)), ALPHA, scorer=scorer)
+        decision = gate.decide(scorer.score(shifted), scorer=scorer)
         accepted = round(1 - float(decision.abstain.mean()), 4)
         out[f"normalize={normalize}"] = {"accepted_share_of_10x_scaled_queries": accepted}
     return out
@@ -236,11 +238,11 @@ def part_f() -> Dict[str, Any]:
                                ref[b * variants:(b + 1) * variants], k, normalize=True)
             for b in range(n_ref)])
         tau_audit = float(np.quantile(loo, 0.99)) * 1.5
-        cal = knn_novelty_scores(ref, buildings(rng, n_cal, variants, dim) + offset, k, normalize=True)
-        tau_gate = calibrate_abstain_gate(cal, np.repeat(np.arange(n_cal), variants), ALPHA).threshold
-        test = knn_novelty_scores(ref, buildings(rng, n_test, variants, dim) + offset, k, normalize=True)
-        ood = knn_novelty_scores(ref, buildings(rng, n_test, variants, dim) + offset + ood_shift, k,
-                                 normalize=True)
+        scorer = KnnScorer(ref, k, normalize=True)
+        cal = scorer.score(buildings(rng, n_cal, variants, dim) + offset)
+        tau_gate = calibrate_abstain_gate(cal, np.repeat(np.arange(n_cal), variants), ALPHA, scorer=scorer).threshold
+        test = scorer.score(buildings(rng, n_test, variants, dim) + offset)
+        ood = scorer.score(buildings(rng, n_test, variants, dim) + offset + ood_shift)
         acc["loo_q99_unscaled_sample"].append(float((test > np.quantile(loo, 0.99)).mean()))
         acc["loo_group_q99_unscaled_sample"].append(float((test > np.quantile(group_loo, 0.99)).mean()))
         acc["audit_sample"].append(float((test > tau_audit).mean()))
@@ -273,7 +275,7 @@ def main() -> int:
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
     try:
-        calibrate_abstain_gate(np.arange(10.0), list(range(10)), Fraction(1, 20))
+        calibrate_abstain_gate(np.arange(10.0), list(range(10)), Fraction(1, 20), scorer=None)
         refused = "no"
     except InsufficientCalibrationError as exc:
         refused = str(exc)

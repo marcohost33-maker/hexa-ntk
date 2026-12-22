@@ -11,6 +11,8 @@ exchangeability argument behind P(accept) = k / (n + 1) >= 1 - alpha.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import itertools
 import json
 import math
@@ -29,6 +31,7 @@ from abstain_gate_hex_v3 import (
     GateDecision,
     GroupLeakageError,
     InsufficientCalibrationError,
+    KnnScorer,
     alpha_fraction,
     aurc,
     calibrate_abstain_gate,
@@ -71,7 +74,13 @@ def brute_knn(reference, query, k, normalize, leave_one_out=False):
 def calibrate(scores, groups=None, alpha="1/10", **kwargs) -> AbstainGate:
     scores = np.asarray(scores, dtype=np.float64)
     groups = list(range(scores.shape[0])) if groups is None else groups
+    kwargs.setdefault("scorer", None)  # hand-written scores: explicitly unbound
     return calibrate_abstain_gate(scores, groups, alpha, **kwargs)
+
+
+def reseal(record):
+    """The record with a digest that fits its content, so that the check behind the digest is the one tested."""
+    return {**record, "record_digest": gate_module._record_digest(record)}
 
 
 class TestAlphaAndRank(unittest.TestCase):
@@ -156,7 +165,7 @@ class TestExactExchangeability(unittest.TestCase):
         for held in labels:
             cal = [i for i, g in enumerate(groups_of) if g != held]
             test = [i for i, g in enumerate(groups_of) if g == held]
-            gate = calibrate_abstain_gate(values[cal], [groups_of[i] for i in cal], alpha)
+            gate = calibrate_abstain_gate(values[cal], [groups_of[i] for i in cal], alpha, scorer=None)
             decision = gate.decide(values[test])
             accepted += int(not decision.abstain.any())
         return accepted
@@ -392,8 +401,10 @@ class TestCalibrateAndDecide(unittest.TestCase):
                                     hard_reject=np.array([True, False, True, False, False]))
         self.assertEqual(decision.reasons, ("non_finite", "non_finite", "hard_reject", "novelty", "accept"))
         np.testing.assert_array_equal(decision.abstain, [True, True, True, True, False])
-        self.assertTrue(np.isnan(decision.p_values[:2]).all())
-        self.assertTrue(np.isfinite(decision.p_values[2:]).all())
+        self.assertTrue(np.isnan(decision.p_values[:3]).all())
+        self.assertTrue(np.isfinite(decision.p_values[3:]).all())
+        # The novelty p-value of the hard-rejected row stays available on request.
+        self.assertTrue(np.isfinite(self.gate.p_values(decision.combined_scores)[2]))
         self.assertEqual(decision.reason_counts(),
                          {"non_finite": 2, "hard_reject": 1, "unknown_stratum": 0, "novelty": 1, "accept": 1})
         self.assertAlmostEqual(decision.coverage, 0.2)
@@ -404,7 +415,7 @@ class TestCalibrateAndDecide(unittest.TestCase):
     def test_multi_component_combination(self) -> None:
         cal = np.array([[1.0, 10.0], [2.0, 5.0], [0.5, 40.0]] * 4)
         gate = calibrate_abstain_gate(cal, list(range(12)), "1/4", component_names=["knn", "residual"],
-                                      component_scales=[1.0, 20.0])
+                                      component_scales=[1.0, 20.0], scorer=None)
         np.testing.assert_array_equal(gate.combined_scores(cal[:3]), [1.0, 2.0, 2.0])
         decision = gate.decide([[0.1, 100.0], [np.nan, 0.0]])
         self.assertEqual(decision.reasons, ("novelty", "non_finite"))
@@ -483,23 +494,26 @@ class TestCalibrateAndDecide(unittest.TestCase):
 
     def test_tampered_records_fail_closed(self) -> None:
         good = self.gate.to_dict(include_group_labels=True)
-        tampering = {
-            "schema": "other/v1", "alpha": "1/0", "rank": good["rank"] - 1, "n_groups": True,
-            "threshold": float(self.gate.threshold * 2).hex(), "alpha_float": 0.2, "threshold_float": -1.0,
-            "calibration_maxima": list(reversed(good["calibration_maxima"])), "component_names": "score",
-            "component_scales": [(-1.0).hex()], "calibration_digest": "0" * 64, "reference_digest": "xyz",
-            "calibration_groups": good["calibration_groups"][:-1], "reference_groups": ["r1"],
-            "group_size_range": [3, 2],
+        tampering = {  # each resealed: the named check has to refuse it, not the digest
+            "schema": ("other/v1", "not a"), "alpha": ("1/0", "malformed"), "rank": (good["rank"] - 1, "rank 27"),
+            "n_groups": (True, "n_groups must be an int"), "alpha_float": (0.2, "alpha_float"),
+            "threshold": (float(self.gate.threshold * 2).hex(), "threshold_float"),
+            "threshold_float": (-1.0, "threshold_float"),
+            "calibration_maxima": (list(reversed(good["calibration_maxima"])), "finite and sorted"),
+            "component_names": ("score", "component_names must be a list"),
+            "component_scales": ([(-1.0).hex()], "scales must be finite and > 0"),
+            "calibration_digest": ("0" * 64, "calibration_groups do not match"),
+            "reference_digest": ("xyz", "64 lower-case hex digits"),
+            "calibration_groups": (good["calibration_groups"][:-1], "calibration_groups do not match"),
+            "reference_groups": (["r1"], "reference_groups do not match"),
+            "group_size_range": ([3, 2], "group_size_range must be"),
         }
-        for key, value in tampering.items():
-            with self.subTest(key=key), self.assertRaises(GateContractError):
-                AbstainGate.from_dict({**good, key: value})
+        for key, (value, message) in tampering.items():
+            with self.subTest(key=key), self.assertRaisesRegex(GateContractError, message):
+                AbstainGate.from_dict(reseal({**good, key: value}))
         moved = float(self.gate.calibration_maxima[self.gate.rank])  # consistent pair, wrong rank
-        with self.assertRaisesRegex(GateContractError, "record threshold"):
-            AbstainGate.from_dict({**good, "threshold": moved.hex(), "threshold_float": moved})
-        for key in ("alpha", "calibration_maxima", "threshold", "group_size_range"):
-            with self.subTest(missing=key), self.assertRaises(GateContractError):
-                AbstainGate.from_dict({k: v for k, v in good.items() if k != key})
+        with self.assertRaisesRegex(GateContractError, "threshold .* != recomputed"):
+            AbstainGate.from_dict(reseal({**good, "threshold": moved.hex(), "threshold_float": moved}))
         with self.assertRaises(GateContractError):
             AbstainGate.from_dict([good])
 
@@ -507,7 +521,7 @@ class TestCalibrateAndDecide(unittest.TestCase):
 class TestContractEdges(unittest.TestCase):
     def test_remaining_input_shapes_and_names(self) -> None:
         with self.assertRaises(GateContractError):
-            calibrate_abstain_gate([[1.0, 2.0], [3.0]], [0, 1], "1/2")
+            calibrate_abstain_gate([[1.0, 2.0], [3.0]], [0, 1], "1/2", scorer=None)
         with self.assertRaises(GateContractError):
             calibrate(np.zeros((20, 0)))
         for names in ([""], [1]):
@@ -531,13 +545,13 @@ class TestMondrian(unittest.TestCase):
         self.groups = list(range(40))
         self.strata = ["slab"] * 20 + ["tower"] * 20
         self.scores = np.r_[rng.uniform(0, 1, 20), rng.uniform(5, 6, 20)]
-        self.gates = calibrate_mondrian(self.scores, self.groups, self.strata, "1/10")
+        self.gates = calibrate_mondrian(self.scores, self.groups, self.strata, "1/10", scorer=None)
 
     def test_each_stratum_gets_its_own_threshold(self) -> None:
         self.assertEqual(set(self.gates), {"slab", "tower"})
         for name, rows in (("slab", slice(0, 20)), ("tower", slice(20, 40))):
-            fresh = calibrate_abstain_gate(self.scores[rows], self.groups[rows], "1/10")
-            self.assertEqual(self.gates[name], fresh)
+            fresh = calibrate_abstain_gate(self.scores[rows], self.groups[rows], "1/10", scorer=None)
+            self.assertEqual(self.gates[name], dataclasses.replace(fresh, stratum=name))
         # A pooled gate would accept a slab at a tower-sized score; the Mondrian gate does not.
         decision = decide_mondrian(self.gates, [5.5, 5.5, 0.5], ["slab", "tower", "slab"])
         self.assertEqual(decision.reasons, ("novelty", "accept", "accept"))
@@ -550,16 +564,46 @@ class TestMondrian(unittest.TestCase):
         self.assertTrue(np.isnan(decision.p_values).all())
         self.assertTrue(np.isnan(decision.thresholds).all())
 
+    def test_hard_reject_abstains_in_a_known_stratum(self) -> None:
+        decision = decide_mondrian(self.gates, [0.5, 0.5, 5.5], ["slab", "slab", "tower"],
+                                   hard_reject=[True, False, True])
+        self.assertEqual(decision.reasons, ("hard_reject", "accept", "hard_reject"))
+        np.testing.assert_array_equal(decision.abstain, [True, False, True])
+        np.testing.assert_array_equal(np.isnan(decision.p_values), [True, False, True])
+
+    def test_equals_the_stratum_gate_row_by_row(self) -> None:
+        rng = np.random.default_rng(32)
+        scores = np.r_[rng.uniform(0, 7, 200), np.nan, np.inf, -np.inf, self.gates["slab"].threshold]
+        strata = [("slab", "tower")[i % 2] for i in range(203)] + ["slab"]
+        hard = rng.uniform(size=204) < 0.2
+        together = decide_mondrian(self.gates, scores, strata, hard_reject=hard)
+        for i, stratum in enumerate(strata):
+            alone = self.gates[stratum].decide(scores[i:i + 1], hard_reject=hard[i:i + 1])
+            self.assertEqual((together.reasons[i], together.abstain[i]), (alone.reasons[0], alone.abstain[0]))
+            np.testing.assert_array_equal([together.p_values[i], together.thresholds[i]],
+                                          [alone.p_values[0], alone.thresholds[0]])
+
+    def test_a_gate_is_refused_under_another_stratum(self) -> None:
+        records = {key: json.loads(json.dumps(g.to_dict())) for key, g in self.gates.items()}
+        loaded = {key: AbstainGate.from_dict(record) for key, record in records.items()}
+        self.assertEqual(decide_mondrian(loaded, [5.5, 5.5], ["slab", "tower"]).reasons, ("novelty", "accept"))
+        with self.assertRaisesRegex(GateContractError, "stratum 'tower' is filed under 'slab'"):
+            decide_mondrian({"slab": loaded["tower"], "tower": loaded["slab"]}, [5.5], ["slab"])
+        for bad in ("", 7):
+            with self.subTest(bad=bad), self.assertRaisesRegex(GateContractError, "stratum must be"):
+                AbstainGate.from_dict(reseal({**records["slab"], "stratum": bad}))
+
     def test_contract(self) -> None:
         spanning = list(range(40))
         spanning[20] = 0  # group 0 in both strata; each stratum alone would still calibrate
         with self.assertRaisesRegex(GateContractError, "group '0' lies in strata 'slab' and 'tower'"):
-            calibrate_mondrian(self.scores, spanning, self.strata, "1/10")
+            calibrate_mondrian(self.scores, spanning, self.strata, "1/10", scorer=None)
         with self.assertRaisesRegex(InsufficientCalibrationError, "'tower'"):
-            calibrate_mondrian(self.scores[:28], self.groups[:28], self.strata[:28], "1/10")
-        other = calibrate_abstain_gate(self.scores[:20], self.groups[:20], "1/10", component_names=["x"])
-        with self.assertRaises(GateContractError):
-            decide_mondrian({"slab": self.gates["slab"], "tower": other}, [1.0], ["slab"])
+            calibrate_mondrian(self.scores[:28], self.groups[:28], self.strata[:28], "1/10", scorer=None)
+        for change in (dict(component_names=["x"]), dict(component_scales=[2.0]), dict(scorer={"kind": "other"})):
+            other = calibrate(self.scores[20:], self.groups[20:], **change)
+            with self.subTest(change=change), self.assertRaisesRegex(GateContractError, "must share component names"):
+                decide_mondrian({"slab": self.gates["slab"], "tower": other}, [1.0], ["slab"])
         for bad in ({}, {"slab": 1}, [self.gates["slab"]]):
             with self.subTest(bad=bad), self.assertRaises(GateContractError):
                 decide_mondrian(bad, [1.0], ["slab"])
@@ -688,8 +732,19 @@ class TestIndependentAudit(unittest.TestCase):
     def test_external_split_prevents_null_downgrade(self):
         del self.r["reference_groups"]
         self.r["reference_digest"] = None
-        with self.assertRaises(GateContractError):
-            AbstainGate.from_split_record(self.r, expected_calibration=range(9), expected_reference=["held"])
+        forged = reseal(self.r)
+        AbstainGate.from_dict(forged).check_test_groups(["held"])  # alone, the forged record looks complete
+        with self.assertRaisesRegex(GateContractError, "reference groups differ"):
+            AbstainGate.from_split_record(forged, expected_calibration=range(9), expected_reference=["held"])
+
+    def test_external_scorer_checked(self):
+        settings = {"kind": "density", "components": 3}
+        record = calibrate(range(9), scorer=settings).to_dict(include_group_labels=True)
+        split = dict(expected_calibration=range(9), expected_reference=None)
+        AbstainGate.from_split_record(record, expected_scorer=settings, **split)
+        for other in (None, {**settings, "components": 4}):
+            with self.subTest(other=other), self.assertRaisesRegex(GateContractError, "scorer settings"):
+                AbstainGate.from_split_record(record, expected_scorer=other, **split)
 
     def test_external_groups_checked(self):
         for cal, ref in [(range(1, 10), ["held"]), (range(9), ["wrong"]), (range(9), None)]:
@@ -727,13 +782,25 @@ class TestIndependentAudit(unittest.TestCase):
     def test_reassembled_overlap(self):
         self.r.update(reference_groups=["0"], reference_digest=gate_module._labels_digest(["0"]))
         with self.assertRaises(GroupLeakageError):
-            AbstainGate.from_dict(self.r)
+            AbstainGate.from_dict(reseal(self.r))
+
+    def test_empty_reference_set(self):
+        self.r.update(reference_groups=[], reference_digest=gate_module._labels_digest([]))
+        with self.assertRaisesRegex(GateContractError, "empty reference"):
+            AbstainGate.from_dict(reseal(self.r))
+
+    def test_unlabelled_record_scores_but_cannot_check_leakage(self):
+        bare = AbstainGate.from_dict(self.g.to_dict())
+        self.assertEqual(decide_mondrian({"id": bare}, [1], ["id"]).reasons, ("accept",))
+        with self.assertRaises(GateContractError):
+            bare.check_test_groups(["fresh"])
 
     def test_invalid_record_scalars(self):
         for field, bad in (("rank", 9.0), ("n_groups", 9.0), ("threshold", "0x1p2000"),
                            ("component_names", [[]])):
-            with self.subTest(field=field), self.assertRaises(GateContractError):
-                AbstainGate.from_dict(dict(self.r, **{field: bad}))
+            with self.subTest(field=field), self.assertRaisesRegex(
+                    GateContractError, "must be an int|malformed|must be non-empty str"):
+                AbstainGate.from_dict(reseal(dict(self.r, **{field: bad})))
 
     def test_group_metadata_preserves_unicode(self):
         g = calibrate([1, 2], ["a", "a\0"], "1/2")
@@ -761,11 +828,14 @@ class TestIndependentAudit(unittest.TestCase):
             self.assertEqual(risk_coverage_curve([1, 2], [1e-300, v])[-1][0], 1e-300)
 
     def test_rounding_does_not_decide(self):
+        # p = 2/3 lies above 0.66666666666666666, both round to the same float.
         g = calibrate([1, 2], alpha="0.66666666666666666")
-        d = g.decide([2])
-        self.assertEqual(d.p_values[0], float(g.alpha))
-        self.assertEqual(d.reasons, ("accept",))
-        self.assertEqual(g.at_alpha("2/3").decide([2]).reasons, ("novelty",))
+        self.assertEqual(2 / 3, float(g.alpha))
+        for gate, reason in ((g, "accept"), (g.at_alpha("2/3"), "novelty")):
+            d = gate.decide([2])
+            self.assertEqual(d.reasons, (reason,))
+            self.assertEqual(d.p_values[0] > gate.alpha, reason == "accept")
+            self.assertEqual(d.p_values[0] > float(gate.alpha), reason == "accept")
 
     def test_inf_is_not_tied_to_largest_float(self):
         d = self.g.decide([np.finfo(float).max, np.inf])
@@ -782,6 +852,267 @@ class TestIndependentAudit(unittest.TestCase):
     def test_zero_dimensional_labels(self):
         with self.assertRaises(GateContractError):
             self.g.check_test_groups(np.array(5))
+
+
+class TestRecordBinding(unittest.TestCase):
+    """A record accepts nothing that the calibrated gate would not have accepted (spec section 11)."""
+
+    def setUp(self) -> None:
+        rng = np.random.default_rng(71)
+        self.reference, self.queries = rng.normal(size=(80, 5)), 10.0 * rng.normal(size=(200, 5))
+        self.calibration = rng.normal(size=(40, 5))
+        self.scorer = KnnScorer(self.reference, 7, normalize=False)
+        self.gate = calibrate(self.scorer.score(self.calibration), scorer=self.scorer, reference_groups=["r"])
+        self.record = json.loads(json.dumps(self.gate.to_dict(include_group_labels=True)))
+
+    def test_digest_is_sha256_of_the_canonical_core(self) -> None:
+        core = {k: v for k, v in self.record.items()
+                if k not in ("record_digest", "calibration_groups", "reference_groups")}
+        expected = hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()
+        self.assertEqual(self.record["record_digest"], expected)
+        self.assertEqual(self.gate.to_dict()["record_digest"], expected)  # leaving the labels out keeps it
+
+    def test_every_changed_field_is_noticed(self) -> None:
+        changes = {
+            "alpha": "1/5", "alpha_float": 0.2, "n_groups": 41, "rank": 36, "threshold": (9.0).hex(),
+            "threshold_float": 9.0, "calibration_maxima": self.record["calibration_maxima"][1:],
+            "component_names": ["other"], "component_scales": [(1e6).hex()],
+            "scorer": {**self.record["scorer"], "k": 8}, "stratum": "slab", "calibration_digest": "0" * 64,
+            "reference_digest": None,
+            "group_size_range": [1, 2],
+        }
+        self.assertEqual(set(changes), set(self.record) - {"schema", "record_digest", "calibration_groups",
+                                                           "reference_groups"})
+        for key, value in changes.items():
+            with self.subTest(key=key), self.assertRaisesRegex(GateContractError, "record_digest does not match"):
+                AbstainGate.from_dict({**self.record, key: value})
+        for key in ("scorer", "component_scales"):
+            with self.subTest(not_json=key), self.assertRaisesRegex(GateContractError, "not plain JSON"):
+                AbstainGate.from_dict({**self.record, key: {1, 2}})
+        self.assertEqual(AbstainGate.from_dict(self.record), self.gate)
+
+    def test_a_resealed_forgery_passes_and_only_the_kept_digest_tells(self) -> None:
+        # The stated limit: the digest detects accidents. Whoever edits the record can recompute it.
+        forged = reseal({**self.record, "component_scales": [(1e6).hex()]})
+        self.assertFalse(AbstainGate.from_dict(forged).decide([1e6], scorer=self.scorer).abstain[0])
+        self.assertTrue(self.gate.decide([1e6], scorer=self.scorer).abstain[0])
+        self.assertNotEqual(forged["record_digest"], self.record["record_digest"])
+
+    def test_key_set_is_closed(self) -> None:
+        for key in set(self.record) - {"schema", "calibration_groups", "reference_groups"}:
+            with self.subTest(missing=key), self.assertRaisesRegex(GateContractError, "missing keys .*" + key):
+                AbstainGate.from_dict({k: v for k, v in self.record.items() if k != key})
+        with self.assertRaisesRegex(GateContractError, "unknown keys .*warn_alpha"):
+            AbstainGate.from_dict(reseal({**self.record, "warn_alpha": 0.2}))
+
+    def test_other_scorer_settings_are_refused(self) -> None:
+        moved = self.reference.copy()
+        moved[3, 2] = np.nextafter(moved[3, 2], np.inf)
+        others = {
+            "none": None, "k": KnnScorer(self.reference, 8, normalize=False), "normalize": KnnScorer(self.reference, 7),
+            "one reference value": KnnScorer(moved, 7, normalize=False),
+            "one reference row less": KnnScorer(self.reference[:-1], 7, normalize=False),
+            "free mapping": {"kind": "knn"},
+        }
+        restored = AbstainGate.from_dict(self.record)
+        for name, other in others.items():
+            for gate in (self.gate, restored, self.gate.at_alpha("1/5")):
+                with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "scorer settings"):
+                    gate.decide([0.0], scorer=other)
+            with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "scorer settings"):
+                decide_mondrian({"s": restored}, [0.0], ["s"], scorer=other)
+        with self.assertRaisesRegex(GateContractError, "scorer settings"):
+            calibrate(range(9)).decide([0.0], scorer=self.scorer)  # an unbound gate cannot confirm a scorer
+
+    def test_same_settings_decide_the_same_after_a_round_trip(self) -> None:
+        again = KnnScorer(self.reference.tolist(), 7, normalize=False)
+        restored = AbstainGate.from_dict(self.record)
+        scores = again.score(np.r_[self.calibration, self.queries])
+        for scorer in (again, again.settings, self.record["scorer"]):
+            decision = restored.decide(scores, scorer=scorer)
+            self.assertEqual(decision.reasons, self.gate.decide(scores, scorer=self.scorer).reasons)
+            self.assertEqual(decide_mondrian({"s": restored}, scores, ["s"] * 240, scorer=scorer).reasons,
+                             decision.reasons)
+        self.assertGreaterEqual(decision.reasons[:40].count("accept"), 36)
+        self.assertGreaterEqual(decision.reasons[40:].count("novelty"), 190)
+
+    def test_scorer_must_be_stated_and_plain(self) -> None:
+        with self.assertRaises(TypeError):
+            calibrate_abstain_gate(np.arange(20.0), list(range(20)), "1/10")
+        for bad in ({}, "knn", 7, [["k", 1]], {"k": math.nan}, {"k": object()}, {"k": np.int64(3)}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(GateContractError, "scorer"):
+                calibrate(range(9), scorer=bad)
+
+    def test_knn_settings_name_every_parameter_of_a_score(self) -> None:
+        rows = np.arange(12.0).reshape(4, 3)
+        base = KnnScorer(rows, 2)
+        self.assertEqual(base.settings, {
+            "kind": "knn-mean-euclidean/v1", "k": 2, "normalize": True, "norm_eps": 1e-8, "reference_shape": [4, 3],
+            "reference_sha256": hashlib.sha256(rows.astype("<f8").tobytes()).hexdigest()})
+        for name, other in (("k", KnnScorer(rows, 3)), ("normalize", KnnScorer(rows, 2, normalize=False)),
+                            ("shape", KnnScorer(rows.reshape(6, 2), 2)), ("order", KnnScorer(rows[::-1], 2))):
+            with self.subTest(differs=name):
+                self.assertNotEqual(other.settings, base.settings)
+        signed = rows.copy()
+        signed[0, 0] = -0.0
+        for name, same in (("dtype", KnnScorer(rows.astype(np.float32), 2)), ("list", KnnScorer(rows.tolist(), 2)),
+                           ("layout", KnnScorer(np.asfortranarray(rows), 2)), ("signed zero", KnnScorer(signed, 2))):
+            with self.subTest(equal=name):
+                self.assertEqual(same.settings, base.settings)
+        self.assertEqual(KnnScorer(rows, 4).settings, KnnScorer(rows, 99).settings)  # k is capped at N
+        with mock.patch.object(gate_module, "_KNN_NORM_EPS", 1e-6):
+            self.assertNotEqual(base.settings, dict(base.settings, norm_eps=1e-8))
+
+    def test_knn_scorer_scores_its_own_copy(self) -> None:
+        source, query = self.reference.copy(), self.queries[:20]
+        for normalize in (True, False):
+            scorer = KnnScorer(source, 7, normalize=normalize)
+            settings = scorer.settings
+            source[:] = 0.0
+            np.testing.assert_array_equal(scorer.score(query),
+                                          knn_novelty_scores(self.reference, query, 7, normalize=normalize))
+            self.assertEqual(scorer.settings, settings)
+            source[:] = self.reference
+        for bad in (dict(k=0), dict(k=True), dict(normalize=1), dict(reference=[[np.nan]]), dict(reference=[1.0])):
+            with self.subTest(bad=bad), self.assertRaises(GateContractError):
+                KnnScorer(**{"reference": source, **bad})
+
+
+class TestDecisionOrientation(unittest.TestCase):
+    """Acceptance needs a true comparison, and the public fields tell the same decision (spec section 5)."""
+
+    def setUp(self) -> None:
+        self.gate = calibrate(np.arange(19.0), alpha="1/20")
+
+    def test_p_value_decides_like_the_gate(self) -> None:
+        # At equality 1/20 rounds up: the plain quotient 0.05 is above Fraction(1, 20). As a float,
+        # 1/7 is read as 0.14285714285714285, below p = 1/7, but both round to the same float.
+        alphas = [Fraction(j, 20) for j in range(1, 20)] + [
+            1 / 7, 2 / 3, 0.1 + 0.2, Fraction(1, 7), "0.33333333333333333", "0.66666666666666667",
+            "0.0526315789473684211"]
+        equal = 0
+        for n in (1, 2, 5, 6, 9, 13, 18, 19, 20, 27, 39):
+            probes = np.r_[np.arange(n), np.arange(n) + 0.5, -1.0, 1e9]
+            for alpha in alphas:
+                if min_calibration_groups(alpha) > n:
+                    continue
+                gate = calibrate(np.arange(float(n)), alpha=alpha)
+                decision = gate.decide(probes)
+                for s, p, abstain in zip(probes, decision.p_values, decision.abstain):
+                    exact = Fraction(1 + sum(m >= float(s) for m in range(n)), n + 1)
+                    equal += float(exact) == float(gate.alpha)
+                    self.assertEqual((exact > gate.alpha, p > gate.alpha, p > float(gate.alpha)),
+                                     (not abstain,) * 3, (n, alpha, s))
+                    self.assertLessEqual(abs(p - float(exact)), 2 * np.spacing(float(exact)))
+        self.assertGreater(equal, 50)
+
+    def test_warn_level_recipe_of_the_spec(self) -> None:
+        scores = np.r_[np.arange(-1.0, 20.0, 0.5), np.nan, np.inf, -np.inf, 1.0]
+        hard = np.zeros(scores.size, dtype=bool)
+        hard[-1] = True
+        gate, warn_gate = self.gate, self.gate.at_alpha("1/10")
+        single = [g.decide(scores, hard_reject=hard) for g in (gate, warn_gate)]
+        strata = ["a"] * scores.size
+        mondrian = [decide_mondrian({"a": g}, scores, strata, hard_reject=hard) for g in (gate, warn_gate)]
+        strata[0] = "unknown"
+        unknown = [decide_mondrian({"a": g}, scores, strata, hard_reject=hard) for g in (gate, warn_gate)]
+        for name, (base, strict) in {"single": single, "mondrian": mondrian, "unknown": unknown}.items():
+            levels = np.where(~strict.abstain, "accept", np.where(~base.abstain, "warn", "abstain"))
+            for i, s in enumerate(scores):
+                exact = Fraction(1 + sum(m >= float(s) for m in range(19)), 20)
+                allowed = math.isfinite(s) and not hard[i] and not (name == "unknown" and i == 0)
+                expected = "accept" if allowed and exact > Fraction(1, 10) else (
+                    "warn" if allowed and exact > Fraction(1, 20) else "abstain")
+                with self.subTest(name=name, s=s):
+                    self.assertEqual(levels[i], expected)
+        self.assertEqual({*levels}, {"accept", "warn", "abstain"})
+
+    def test_all_public_fields_tell_the_same_decision(self) -> None:
+        scores = np.r_[np.arange(-1.0, 20.0, 0.5), np.nan, np.inf, -np.inf]
+        strata = [("a", "b", "unknown")[i % 3] for i in range(scores.size)]
+        hard = np.arange(scores.size) % 5 == 0
+        gates = {"a": self.gate, "b": calibrate(np.arange(19.0) / 2, range(100, 119), "1/20")}
+        for decision in (self.gate.decide(scores, hard_reject=hard),
+                         decide_mondrian(gates, scores, strata, hard_reject=hard)):
+            accepted = [reason == "accept" for reason in decision.reasons]
+            self.assertTrue(any(accepted))
+            np.testing.assert_array_equal(~decision.abstain, accepted)
+            np.testing.assert_array_equal(decision.combined_scores <= decision.thresholds, accepted)
+            np.testing.assert_array_equal([bool(p > self.gate.alpha) for p in decision.p_values], accepted)
+            np.testing.assert_array_equal(decision.p_values > float(self.gate.alpha), accepted)
+            self.assertEqual(decision.coverage, float(np.mean(accepted)))
+            self.assertEqual(decision.reason_counts()["accept"], sum(accepted))
+
+    def test_nan_threshold_never_accepts(self) -> None:
+        for name in ("single", "mondrian"):
+            gate = calibrate(np.arange(19.0), alpha="1/20")
+            object.__setattr__(gate, "threshold", math.nan)  # past every constructor check
+            decision = gate.decide([0.0, 1e9]) if name == "single" else (
+                decide_mondrian({"a": gate}, [0.0, 1e9], ["a", "a"]))
+            with self.subTest(name=name):
+                self.assertTrue(decision.abstain.all())
+                self.assertEqual(decision.reasons, ("novelty", "novelty"))
+                self.assertFalse((decision.p_values > gate.alpha).any())
+
+    def test_every_construction_is_checked(self) -> None:
+        changes = [(dict(threshold=bad), "threshold") for bad in (math.nan, math.inf, 17.0)] + [
+            (dict(rank=18), "rank"), (dict(rank=True), "rank"), (dict(alpha=0.05), "alpha must be a Fraction"),
+            (dict(alpha=Fraction(1, 4)), "rank"), (dict(calibration_maxima=()), "calibration_maxima"),
+            (dict(component_scales=(math.nan,)), "scales"), (dict(component_scales=(math.inf,)), "scales"),
+            (dict(group_size_range=(2, 1)), "group_size_range"), (dict(calibration_digest="x"), "64 lower-case"),
+            (dict(calibration_groups=None, reference_groups=frozenset("r")), "partial group labels"),
+            (dict(calibration_groups=frozenset("ab")), "calibration_groups do not match")]
+        for change, message in changes:
+            with self.subTest(change=change), self.assertRaisesRegex(GateContractError, message):
+                dataclasses.replace(self.gate, **change)
+        self.assertEqual(dataclasses.replace(self.gate), self.gate)
+
+    def test_infinite_maxima_are_refused_in_a_record(self) -> None:
+        record = self.gate.to_dict(include_group_labels=True)
+        inf = float("inf")
+        record.update(calibration_maxima=record["calibration_maxima"][:-1] + [inf.hex()], threshold=inf.hex())
+        with self.assertRaisesRegex(GateContractError, "not plain JSON"):
+            reseal({**record, "threshold_float": inf})
+        with self.assertRaisesRegex(GateContractError, "threshold_float"):
+            AbstainGate.from_dict(reseal(record))
+        high = calibrate(np.arange(39.0), alpha="1/10").to_dict()  # the rank stays below the infinite maximum
+        high["calibration_maxima"][-1] = inf.hex()
+        with self.assertRaisesRegex(GateContractError, "non-empty, finite and sorted"):
+            AbstainGate.from_dict(reseal(high))
+        with self.assertRaisesRegex(GateContractError, "non-empty, finite and sorted"):
+            dataclasses.replace(self.gate, calibration_maxima=(*map(float, range(18)), inf), threshold=inf)
+
+    def test_one_non_finite_component_is_enough(self) -> None:
+        gate = calibrate(np.tile(np.arange(19.0)[:, None], (1, 2)), alpha="1/20", component_scales=[1.0, 1.0])
+        rows = [[5.0, -math.inf], [-math.inf, 5.0], [5.0, math.nan], [math.inf, 5.0], [5.0, 5.0], [-5.0, 5.0]]
+        for decision in (gate.decide(rows), decide_mondrian({"a": gate}, rows, ["a"] * 6)):
+            self.assertEqual(decision.reasons, ("non_finite",) * 4 + ("accept",) * 2)
+
+    def test_masked_entries_are_refused(self) -> None:
+        masked = np.ma.array([0.0, 1.0], mask=[True, False])
+        two = calibrate(np.ones((19, 2)), alpha="1/20", component_scales=[1.0, 1.0])
+        calls = {
+            "scores": lambda: self.gate.decide(masked), "constant": lambda: self.gate.decide([np.ma.masked, 1.0]),
+            "list of masked rows": lambda: two.decide([masked, masked]),
+            "nested constant": lambda: two.decide([[0.0, np.ma.masked]]),
+            "mondrian": lambda: decide_mondrian({"a": self.gate}, masked, ["a", "a"]),
+            "hard_reject": lambda: self.gate.decide([0.0, 1.0], hard_reject=np.ma.array([False, False], mask=[1, 0])),
+            "hard_reject list": lambda: self.gate.decide([0.0, 1.0], hard_reject=[np.ma.masked, False]),
+            "combined": lambda: self.gate.p_values(masked), "query": lambda: knn_novelty_scores(np.eye(2), [masked]),
+            "reference": lambda: KnnScorer(np.ma.array(np.eye(2), mask=np.eye(2))),
+            "scales": lambda: calibrate(range(19), alpha="1/20", component_scales=masked[:1]),
+            "calibration": lambda: calibrate_abstain_gate(np.ma.array(np.arange(19.0), mask=[1] + [0] * 18), range(19),
+                                                          "1/20", scorer=None),
+            "losses": lambda: selective_report(self.gate.decide([0.0, 1.0]), masked),
+        }
+        for name, call in calls.items():
+            with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "masked entries"):
+                call()
+
+    def test_masked_arrays_without_a_masked_entry_pass(self) -> None:
+        for scores in (np.ma.array([0.0, 1e9]), np.ma.array([0.0, 1e9], mask=[False, False]), (0.0, 1e9), [0, 10**9]):
+            decision = self.gate.decide(scores, hard_reject=np.ma.array([False, False]))
+            self.assertEqual(decision.reasons, ("accept", "novelty"))
 
 
 if __name__ == "__main__":
