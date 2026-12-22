@@ -929,7 +929,10 @@ class TestRecordBinding(unittest.TestCase):
         restored = AbstainGate.from_dict(self.record)
         scores = again.score(np.r_[self.calibration, self.queries])
         for scorer in (again, again.settings, self.record["scorer"]):
-            decision = restored.decide(scores, scorer=scorer)
+            try:
+                decision = restored.decide(scores, scorer=scorer)
+            except GateContractError as exc:
+                self.fail(f"the calibrated settings were refused: {exc}")
             self.assertEqual(decision.reasons, self.gate.decide(scores, scorer=self.scorer).reasons)
             self.assertEqual(decide_mondrian({"s": restored}, scores, ["s"] * 240, scorer=scorer).reasons,
                              decision.reasons)
@@ -1111,7 +1114,10 @@ class TestDecisionOrientation(unittest.TestCase):
 
     def test_masked_arrays_without_a_masked_entry_pass(self) -> None:
         for scores in (np.ma.array([0.0, 1e9]), np.ma.array([0.0, 1e9], mask=[False, False]), (0.0, 1e9), [0, 10**9]):
-            decision = self.gate.decide(scores, hard_reject=np.ma.array([False, False]))
+            try:
+                decision = self.gate.decide(scores, hard_reject=np.ma.array([False, False]))
+            except GateContractError as exc:
+                self.fail(f"complete input was refused: {exc}")
             self.assertEqual(decision.reasons, ("accept", "novelty"))
 
 
