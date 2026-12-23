@@ -1596,7 +1596,7 @@ MUTANTS = (
            expect=("test_duplicated_labels_in_record",)),
     Mutant(AG, "    if isinstance(values, np.ndarray) and values.ndim != 1:\n", "    if False:\n", AGI,
            expect=("test_zero_dimensional_labels",)),
-    Mutant(AG, "        if g.stratum is not None and g.stratum != key:\n", "        if False:\n", AGM,
+    Mutant(AG, "        if g.stratum != key:\n", "        if False:\n", AGM,
            expect=("test_a_gate_is_refused_under_another_stratum",)),
     # k-NN kernel with a fixed order of summation (2026-12-23): another order changes bits.
     Mutant(AG, "[math.fsum(row) / nearest.shape[1] for row in nearest.tolist()]", "nearest.mean(axis=1)", AGK,
@@ -1615,6 +1615,27 @@ MUTANTS = (
                "exclude_self=False)\n",
            "        return knn_novelty_scores(np.ascontiguousarray(self._columns.T), q, self._k, "
            "normalize=self._normalize)\n", AGB, expect=("test_knn_scorer_prepares_the_reference_once",)),
+    # Fourth review of #138 (2026-12-23, Equalita N1-N4, Gemini HX138-F1/F3/F4).
+    Mutant(AG, "    _refuse_masked(array, name, depth=0)\n", "", AGO,
+           expect=("test_a_mask_behind_array_or_a_subclass_operator_does_not_decide",)),
+    Mutant(AG, "                    value = np.asanyarray(value)\n", "                    pass\n", AGO,
+           expect=("test_a_mask_behind_array_or_a_subclass_operator_does_not_decide",)),
+    Mutant(AG, "    return np.asarray(array)\n\n\ndef _real_array", "    return array\n\n\ndef _real_array", AGO,
+           expect=("test_a_mask_behind_array_or_a_subclass_operator_does_not_decide",)),
+    Mutant(AG, "            out.append(str.__str__(label))", "            out.append(str(label))", AGG,
+           expect=("test_a_label_is_its_characters_or_its_int",)),
+    Mutant(AG, "else str.__str__(value))", "else str(value))", AGG,
+           expect=("test_a_label_is_its_characters_or_its_int",)),
+    Mutant(AG, "        if g.stratum is None:\n", "        if False:\n", AGM,
+           expect=("test_every_gate_names_its_stratum_and_decides_only_its_rows",)),
+    Mutant(AG, "        self.check_stratum(stratum)\n", "", AGM,
+           expect=("test_every_gate_names_its_stratum_and_decides_only_its_rows",)),
+    Mutant(AG, "    if len(set(keys)) != len(keys):\n", "    if False:\n", AGM,
+           expect=("test_every_gate_names_its_stratum_and_decides_only_its_rows",)),
+    Mutant(AG, "        if g.alpha != first.alpha or g.reference_digest != first.reference_digest:\n",
+           "        if g.alpha != first.alpha:\n", AGM, expect=("test_gates_of_another_reference_are_refused",)),
+    Mutant(AG, "    if not 0.0 < float(value) < 1.0:", "    if False:", AGR,
+           expect=("test_alpha_must_stay_inside_zero_one_as_a_float",)),
 )
 
 

@@ -12,6 +12,7 @@ exchangeability argument behind P(accept) = k / (n + 1) >= 1 - alpha.
 from __future__ import annotations
 
 import dataclasses
+import enum
 import hashlib
 import itertools
 import json
@@ -78,6 +79,11 @@ def calibrate(scores, groups=None, alpha="1/10", **kwargs) -> AbstainGate:
     return calibrate_abstain_gate(scores, groups, alpha, **kwargs)
 
 
+def named(gate, stratum):
+    """A gate that names its stratum: decide_mondrian takes no other (spec section 6)."""
+    return dataclasses.replace(gate, stratum=stratum)
+
+
 def reseal(record):
     """The record with a digest that fits its content, so that the check behind the digest is the one tested."""
     return {**record, "record_digest": gate_module._record_digest(record)}
@@ -137,6 +143,18 @@ class TestAlphaAndRank(unittest.TestCase):
                         conformal_rank(n, as_float)
                 else:
                     self.assertEqual(conformal_rank(n, as_float), k)
+
+    def test_alpha_must_stay_inside_zero_one_as_a_float(self) -> None:
+        # Equalita F2 / Gemini HX138-F4 (2026-12-23): 1 - 1e-17 is below 1, but float(alpha) == 1.0, and
+        # p > float(alpha) could never hold while the gate accepted.
+        for alpha in (Fraction(1) - Fraction(1, 10**17), Fraction(1, 10**400), "0.99999999999999999999"):
+            with self.subTest(alpha=alpha), self.assertRaisesRegex(GateContractError, "also as a float"):
+                alpha_fraction(alpha)
+        edge = math.nextafter(1.0, 0.0)
+        self.assertEqual(float(alpha_fraction(edge)), edge)
+        gate = calibrate(np.arange(19.0), alpha=Fraction(19, 20) + Fraction(1, 10**12))
+        self.assertEqual(gate.decide([0.0, 1e9]).reasons, ("accept", "novelty"))
+        self.assertTrue(gate.p_values([0.0])[0] > float(gate.alpha))
 
     def test_invalid_alpha_and_n_fail_closed(self) -> None:
         for alpha in (True, np.bool_(False), 1j, math.nan, math.inf, 0, 1, 0.0, 1.0, -0.1, "abc", "1/0", None,
@@ -381,6 +399,31 @@ class TestKnnNoveltyScores(unittest.TestCase):
 
 
 class TestScalesAndGroups(unittest.TestCase):
+    def test_a_label_is_its_characters_or_its_int(self) -> None:
+        # Equalita N3 (2026-12-23): str() made the str Enum member E.A == "geb1" the label "E.A", so the
+        # leakage check missed "geb1". Gemini HX138-F1: str.__str__ must not reach int labels.
+        class Building(str, enum.Enum):
+            A = "geb1"
+
+        class Number(enum.IntEnum):
+            B = 7
+
+        self.assertEqual((str(Building.A), Building.A), ("Building.A", "geb1"))
+        gate = calibrate(np.arange(19.0), [Building.A, *range(100, 118)], "1/20", reference_groups=["ref"])
+        self.assertIn("geb1", gate.calibration_groups)
+        with self.assertRaisesRegex(GroupLeakageError, "'geb1'"):
+            gate.check_test_groups(["geb1"])
+        with self.assertRaisesRegex(GroupLeakageError, "'geb1'"):
+            check_disjoint_groups(reference=[Building.A], test=["geb1"])
+        with self.assertRaisesRegex(GroupLeakageError, "'7'"):
+            calibrate(np.arange(19.0), [Number.B, *range(100, 118)], "1/20").check_test_groups([7])
+        with self.assertRaisesRegex(GroupLeakageError, "'0'"):  # Gemini's input: ints, no TypeError
+            calibrate_abstain_gate(range(9), range(9), "1/10", reference_groups=[0], scorer=None)
+        gates = calibrate_mondrian(np.arange(19.0), range(19), [Building.A] * 19, "1/20", scorer=None)
+        self.assertEqual(set(gates), {"geb1"})
+        self.assertEqual(decide_mondrian(gates, [1.0, 1.0], ["geb1", Building.A]).reasons, ("accept", "accept"))
+        self.assertEqual(decide_mondrian({Building.A: gates["geb1"]}, [1.0], ["geb1"]).reasons, ("accept",))
+
     def test_scales_are_reference_medians(self) -> None:
         np.testing.assert_array_equal(component_scales_from_reference([[1.0, 10.0], [3.0, 30.0], [2.0, 20.0]]),
                                       [2.0, 20.0])
@@ -638,7 +681,7 @@ class TestMondrian(unittest.TestCase):
         hard = rng.uniform(size=204) < 0.2
         together = decide_mondrian(self.gates, scores, strata, hard_reject=hard)
         for i, stratum in enumerate(strata):
-            alone = self.gates[stratum].decide(scores[i:i + 1], hard_reject=hard[i:i + 1])
+            alone = self.gates[stratum].decide(scores[i:i + 1], hard_reject=hard[i:i + 1], stratum=stratum)
             self.assertEqual((together.reasons[i], together.abstain[i]), (alone.reasons[0], alone.abstain[0]))
             np.testing.assert_array_equal([together.p_values[i], together.thresholds[i]],
                                           [alone.p_values[0], alone.thresholds[0]])
@@ -653,6 +696,39 @@ class TestMondrian(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(GateContractError, "stratum must be"):
                 AbstainGate.from_dict(reseal({**records["slab"], "stratum": bad}))
 
+    def test_every_gate_names_its_stratum_and_decides_only_its_rows(self) -> None:
+        # Equalita N2 (2026-12-23): unnamed gates under swapped keys decided, and a named gate's decide()
+        # took rows of any stratum.
+        slab, tower = (calibrate(self.scores[rows], self.groups[rows]) for rows in (slice(0, 20), slice(20, 40)))
+        for gates in ({"slab": tower, "tower": slab}, {"slab": tower}):
+            with self.subTest(keys=list(gates)), self.assertRaisesRegex(GateContractError, "names no stratum"):
+                decide_mondrian(gates, [5.5], ["slab"])
+        for wrong in (None, "tower", 7):
+            with self.subTest(stratum=wrong), self.assertRaisesRegex(
+                    GateContractError, "given to the gate of stratum 'slab'"):
+                self.gates["slab"].decide([0.5], stratum=wrong)
+        self.assertEqual(self.gates["slab"].decide([0.5, 5.5], stratum="slab").reasons, ("accept", "novelty"))
+        with self.assertRaisesRegex(GateContractError, "given to the gate of stratum None"):
+            slab.decide([0.5], stratum="slab")
+        seven = named(slab, "7")  # keys follow the label rule: 7 and "7" are one stratum
+        self.assertEqual(decide_mondrian({7: seven}, [0.5, 0.5], [7, "7"]).reasons, ("accept", "accept"))
+        self.assertEqual(seven.decide([0.5], stratum=7).reasons, ("accept",))
+        with self.assertRaisesRegex(GateContractError, "two gates under one stratum"):
+            decide_mondrian({7: seven, "7": seven}, [0.5], [7])
+
+    def test_gates_of_another_reference_are_refused(self) -> None:
+        # Equalita R20 (2026-12-23): without the reference comparison every earlier test stayed green.
+        def gate(rows, stratum, reference):
+            return named(calibrate(self.scores[rows], self.groups[rows], reference_groups=reference), stratum)
+
+        slab = gate(slice(0, 20), "slab", ["r1"])
+        for reference in (["r2"], None, ["r1", "r2"]):
+            with self.subTest(reference=reference), self.assertRaisesRegex(
+                    GateContractError, "common alpha and reference"):
+                decide_mondrian({"slab": slab, "tower": gate(slice(20, 40), "tower", reference)}, [0.5], ["slab"])
+        self.assertEqual(decide_mondrian({"slab": slab, "tower": gate(slice(20, 40), "tower", ["r1"])},
+                                         [0.5, 5.5], ["slab", "tower"]).reasons, ("accept", "accept"))
+
     def test_contract(self) -> None:
         spanning = list(range(40))
         spanning[20] = 0  # group 0 in both strata; each stratum alone would still calibrate
@@ -661,7 +737,7 @@ class TestMondrian(unittest.TestCase):
         with self.assertRaisesRegex(InsufficientCalibrationError, "'tower'"):
             calibrate_mondrian(self.scores[:28], self.groups[:28], self.strata[:28], "1/10", scorer=None)
         for change in (dict(component_names=["x"]), dict(component_scales=[2.0]), dict(scorer={"kind": "other"})):
-            other = calibrate(self.scores[20:], self.groups[20:], **change)
+            other = named(calibrate(self.scores[20:], self.groups[20:], **change), "tower")
             with self.subTest(change=change), self.assertRaisesRegex(GateContractError, "must share component names"):
                 decide_mondrian({"slab": self.gates["slab"], "tower": other}, [1.0], ["slab"])
         for bad in ({}, {"slab": 1}, [self.gates["slab"]]):
@@ -851,7 +927,9 @@ class TestIndependentAudit(unittest.TestCase):
 
     def test_unlabelled_record_scores_but_cannot_check_leakage(self):
         bare = AbstainGate.from_dict(self.g.to_dict())
-        self.assertEqual(decide_mondrian({"id": bare}, [1], ["id"]).reasons, ("accept",))
+        with self.assertRaisesRegex(GateContractError, "names no stratum"):
+            decide_mondrian({"id": bare}, [1], ["id"])
+        self.assertEqual(decide_mondrian({"id": named(bare, "id")}, [1], ["id"]).reasons, ("accept",))
         with self.assertRaises(GateContractError):
             bare.check_test_groups(["fresh"])
 
@@ -872,11 +950,11 @@ class TestIndependentAudit(unittest.TestCase):
 
     def test_mondrian_inconsistent_alpha(self):
         with self.assertRaises(GateContractError):
-            decide_mondrian({"a": self.g, "b": self.g.at_alpha("1/5")}, [1], ["a"])
+            decide_mondrian({"a": named(self.g, "a"), "b": named(self.g.at_alpha("1/5"), "b")}, [1], ["a"])
 
     def test_mondrian_duplicate_groups(self):
         with self.assertRaises(GroupLeakageError):
-            decide_mondrian({"a": self.g, "b": self.g}, [1], ["a"])
+            decide_mondrian({"a": named(self.g, "a"), "b": named(self.g, "b")}, [1], ["a"])
 
     def test_risk_overflow(self):
         with np.errstate(over="raise", invalid="raise"):
@@ -999,7 +1077,7 @@ class TestRecordBinding(unittest.TestCase):
                 with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "scorer settings"):
                     gate.decide([0.0], scorer=other)
             with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "scorer settings"):
-                decide_mondrian({"s": restored}, [0.0], ["s"], scorer=other)
+                decide_mondrian({"s": named(restored, "s")}, [0.0], ["s"], scorer=other)
         with self.assertRaisesRegex(GateContractError, "scorer settings"):
             calibrate(range(9)).decide([0.0], scorer=self.scorer)  # an unbound gate cannot confirm a scorer
 
@@ -1013,7 +1091,7 @@ class TestRecordBinding(unittest.TestCase):
             except GateContractError as exc:
                 self.fail(f"the calibrated settings were refused: {exc}")
             self.assertEqual(decision.reasons, self.gate.decide(scores, scorer=self.scorer).reasons)
-            self.assertEqual(decide_mondrian({"s": restored}, scores, ["s"] * 240, scorer=scorer).reasons,
+            self.assertEqual(decide_mondrian({"s": named(restored, "s")}, scores, ["s"] * 240, scorer=scorer).reasons,
                              decision.reasons)
         self.assertGreaterEqual(decision.reasons[:40].count("accept"), 36)
         self.assertGreaterEqual(decision.reasons[40:].count("novelty"), 190)
@@ -1110,9 +1188,9 @@ class TestDecisionOrientation(unittest.TestCase):
         gate, warn_gate = self.gate, self.gate.at_alpha("1/10")
         single = [g.decide(scores, hard_reject=hard) for g in (gate, warn_gate)]
         strata = ["a"] * scores.size
-        mondrian = [decide_mondrian({"a": g}, scores, strata, hard_reject=hard) for g in (gate, warn_gate)]
+        mondrian = [decide_mondrian({"a": named(g, "a")}, scores, strata, hard_reject=hard) for g in (gate, warn_gate)]
         strata[0] = "unknown"
-        unknown = [decide_mondrian({"a": g}, scores, strata, hard_reject=hard) for g in (gate, warn_gate)]
+        unknown = [decide_mondrian({"a": named(g, "a")}, scores, strata, hard_reject=hard) for g in (gate, warn_gate)]
         for name, (base, strict) in {"single": single, "mondrian": mondrian, "unknown": unknown}.items():
             levels = np.where(~strict.abstain, "accept", np.where(~base.abstain, "warn", "abstain"))
             for i, s in enumerate(scores):
@@ -1128,7 +1206,7 @@ class TestDecisionOrientation(unittest.TestCase):
         scores = np.r_[np.arange(-1.0, 20.0, 0.5), np.nan, np.inf, -np.inf]
         strata = [("a", "b", "unknown")[i % 3] for i in range(scores.size)]
         hard = np.arange(scores.size) % 5 == 0
-        gates = {"a": self.gate, "b": calibrate(np.arange(19.0) / 2, range(100, 119), "1/20")}
+        gates = {"a": named(self.gate, "a"), "b": named(calibrate(np.arange(19.0) / 2, range(100, 119), "1/20"), "b")}
         for decision in (self.gate.decide(scores, hard_reject=hard),
                          decide_mondrian(gates, scores, strata, hard_reject=hard)):
             accepted = [reason == "accept" for reason in decision.reasons]
@@ -1142,9 +1220,9 @@ class TestDecisionOrientation(unittest.TestCase):
 
     def test_nan_threshold_never_accepts(self) -> None:
         for name in ("single", "mondrian"):
-            gate = calibrate(np.arange(19.0), alpha="1/20")
+            gate = named(calibrate(np.arange(19.0), alpha="1/20"), "a")
             object.__setattr__(gate, "threshold", math.nan)  # past every constructor check
-            decision = gate.decide([0.0, 1e9]) if name == "single" else (
+            decision = gate.decide([0.0, 1e9], stratum="a") if name == "single" else (
                 decide_mondrian({"a": gate}, [0.0, 1e9], ["a", "a"]))
             with self.subTest(name=name):
                 self.assertTrue(decision.abstain.all())
@@ -1182,7 +1260,7 @@ class TestDecisionOrientation(unittest.TestCase):
     def test_one_non_finite_component_is_enough(self) -> None:
         gate = calibrate(np.tile(np.arange(19.0)[:, None], (1, 2)), alpha="1/20", component_scales=[1.0, 1.0])
         rows = [[5.0, -math.inf], [-math.inf, 5.0], [5.0, math.nan], [math.inf, 5.0], [5.0, 5.0], [-5.0, 5.0]]
-        for decision in (gate.decide(rows), decide_mondrian({"a": gate}, rows, ["a"] * 6)):
+        for decision in (gate.decide(rows), decide_mondrian({"a": named(gate, "a")}, rows, ["a"] * 6)):
             self.assertEqual(decision.reasons, ("non_finite",) * 4 + ("accept",) * 2)
 
     def test_masked_entries_are_refused(self) -> None:
@@ -1192,7 +1270,7 @@ class TestDecisionOrientation(unittest.TestCase):
             "scores": lambda: self.gate.decide(masked), "constant": lambda: self.gate.decide([np.ma.masked, 1.0]),
             "list of masked rows": lambda: two.decide([masked, masked]),
             "nested constant": lambda: two.decide([[0.0, np.ma.masked]]),
-            "mondrian": lambda: decide_mondrian({"a": self.gate}, masked, ["a", "a"]),
+            "mondrian": lambda: decide_mondrian({"a": named(self.gate, "a")}, masked, ["a", "a"]),
             "hard_reject": lambda: self.gate.decide([0.0, 1.0], hard_reject=np.ma.array([False, False], mask=[1, 0])),
             "hard_reject list": lambda: self.gate.decide([0.0, 1.0], hard_reject=[np.ma.masked, False]),
             "combined": lambda: self.gate.p_values(masked), "query": lambda: knn_novelty_scores(np.eye(2), [masked]),
@@ -1205,6 +1283,50 @@ class TestDecisionOrientation(unittest.TestCase):
         for name, call in calls.items():
             with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "masked entries"):
                 call()
+
+    def test_a_mask_behind_array_or_a_subclass_operator_does_not_decide(self) -> None:
+        # Equalita N1 (2026-12-23): np.asarray dropped the mask of an array handed over by __array__, and
+        # the 0.0 under it was accepted. Gemini HX138-F3: no ndarray subclass may compare for the gate.
+        class Hands:
+            def __init__(self, array):
+                self.array = array
+
+            def __array__(self, dtype=None, copy=None):
+                return self.array
+
+        hidden = np.ma.array([0.0, 1.0], mask=[True, False])
+        two = calibrate(np.ones((19, 2)), alpha="1/20", component_scales=[1.0, 1.0])
+        calls = {
+            "scores": lambda: self.gate.decide(Hands(hidden)),
+            "nested": lambda: self.gate.decide([Hands(np.ma.array(0.0, mask=True)), 1.0]),
+            "rows": lambda: two.decide([Hands(hidden), [0.0, 1.0]]),
+            "hard_reject": lambda: self.gate.decide(
+                [0.0, 1.0], hard_reject=Hands(np.ma.array([False, False], mask=[True, False]))),
+            "combined": lambda: self.gate.p_values(Hands(hidden)),
+            "query": lambda: KnnScorer(np.eye(2)).score(Hands(np.ma.array(np.eye(2), mask=np.eye(2)))),
+        }
+        for name, call in calls.items():
+            with self.subTest(name=name), self.assertRaisesRegex(GateContractError, "masked entries"):
+                call()
+        self.assertEqual(self.gate.decide(Hands(np.ma.array([0.0, 1e9]))).reasons, ("accept", "novelty"))
+
+        class Broken:
+            def __array__(self, dtype=None, copy=None):
+                raise TypeError("no array here")
+
+        with self.assertRaisesRegex(GateContractError, "scores is not an array"):
+            self.gate.decide([Broken(), 1.0])
+
+        class AlwaysWithin(np.ndarray):
+            def __le__(self, other):
+                return np.ones(np.shape(self), dtype=bool)
+
+            def __gt__(self, other):
+                return np.zeros(np.shape(self), dtype=bool)
+
+        far = np.array([1e9, 1e9]).view(AlwaysWithin)
+        self.assertEqual(self.gate.decide(far).reasons, ("novelty", "novelty"))
+        self.assertFalse((self.gate.p_values(far) > float(self.gate.alpha)).any())
 
     def test_masked_arrays_without_a_masked_entry_pass(self) -> None:
         for scores in (np.ma.array([0.0, 1e9]), np.ma.array([0.0, 1e9], mask=[False, False]), (0.0, 1e9), [0, 10**9]):

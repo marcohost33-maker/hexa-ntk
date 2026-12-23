@@ -146,6 +146,8 @@ def alpha_fraction(alpha: Any) -> Fraction:
         value = Fraction(repr(as_float))
     if not (0 < value < 1):
         raise GateContractError(f"alpha must lie in (0, 1), got {alpha!r}")
+    if not 0.0 < float(value) < 1.0:  # p-values are floats: p > float(alpha) must be able to decide
+        raise GateContractError(f"alpha must lie in (0, 1) also as a float, got {alpha!r}")
     return value
 
 
@@ -251,22 +253,41 @@ def calibration_groups_for_conditional_validity(alpha: Any, epsilon: Any, delta:
 # --------------------------------------------------------------------------- arrays
 
 
+_PLAIN_SCALARS = frozenset({float, int, bool})
+
+
 def _refuse_masked(values: Any, name: str, depth: int = 2) -> None:
-    """``np.asarray`` drops a mask and would score the value under it; also inside nested sequences."""
+    """``np.asarray`` drops a mask and would score the value under it; also inside nested
+    sequences and behind an object whose ``__array__`` hands numpy a masked array."""
     if isinstance(values, np.ma.MaskedArray):
         if np.ma.getmaskarray(values).any():
             raise GateContractError(f"{name} has masked entries; pass NaN for a missing value")
     elif depth and isinstance(values, Sequence) and not isinstance(values, (str, bytes, range)):
         for value in values:
+            if type(value) in _PLAIN_SCALARS:  # nothing to unmask: the common case of a list of numbers
+                continue
+            if not isinstance(value, (np.ndarray, np.generic)) and hasattr(type(value), "__array__"):
+                try:
+                    value = np.asanyarray(value)
+                except (TypeError, ValueError):
+                    pass  # np.asarray of the whole input refuses it
             _refuse_masked(value, name, depth - 1)
 
 
-def _real_array(values: Any, name: str, *, ndim: Tuple[int, ...]) -> np.ndarray:
+def _plain_array(values: Any, name: str) -> np.ndarray:
+    """``values`` as a base ``np.ndarray``: masked entries refused, also behind ``__array__``,
+    and no subclass left whose operators (e.g. an overridden ``<=``) could decide."""
     _refuse_masked(values, name)
     try:
-        array = np.asarray(values)
+        array = np.asanyarray(values)
     except (TypeError, ValueError) as exc:  # ragged nested sequences and the like
         raise GateContractError(f"{name} is not an array: {exc}") from None
+    _refuse_masked(array, name, depth=0)
+    return np.asarray(array)
+
+
+def _real_array(values: Any, name: str, *, ndim: Tuple[int, ...]) -> np.ndarray:
+    array = _plain_array(values, name)
     if array.dtype == np.bool_ or array.dtype.kind not in "iuf":
         raise GateContractError(f"{name} must be a real numeric array, got dtype {array.dtype}")
     if array.ndim not in ndim:
@@ -483,7 +504,9 @@ def _group_labels(groups: Any, n: Optional[int], name: str) -> List[str]:
     """Canonical group labels: int (not bool) or non-empty str, compared as str.
 
     7 and "7" are the same group everywhere (fail-closed: a split that uses ints and
-    another that uses strings cannot hide a leak).
+    another that uses strings cannot hide a leak). An int label is its value (an
+    IntEnum member is its int), a str label its characters (a str Enum member equal
+    to "geb1" is "geb1", whatever its ``__str__`` prints).
     """
     labels = _label_sequence(groups, name)
     if n is not None and len(labels) != n:
@@ -495,7 +518,7 @@ def _group_labels(groups: Any, n: Optional[int], name: str) -> List[str]:
         if isinstance(label, numbers.Integral):
             out.append(str(int(label)))
         elif isinstance(label, str) and label:
-            out.append(str(label))
+            out.append(str.__str__(label))  # the characters: E.A of class E(str, Enum) is "geb1", not "E.A"
         else:
             raise GateContractError(f"{name}: group labels must be int or non-empty str, got {label!r}")
     return out
@@ -565,6 +588,10 @@ class GateDecision:
     ``AbstainGate.p_values``). For any other level use ``at_alpha(level).decide``.
     Accept on a true ``p > alpha``, never on the failure of ``p <= alpha``: NaN fails both.
     ``thresholds`` is NaN in the same rows, so accept <=> combined_scores <= thresholds.
+    The decision itself is ``abstain``; the p-values serve reports and multiple testing
+    (spec section 5). ``float(alpha)`` lies strictly inside (0, 1) for every gate
+    (``alpha_fraction`` refuses an alpha that rounds to 0 or 1), which the float
+    equivalence needs.
     """
 
     abstain: np.ndarray
@@ -649,7 +676,15 @@ class AbstainGate:
         rank = conformal_rank(self.n_groups, alpha)
         return replace(self, alpha=alpha_fraction(alpha), rank=rank, threshold=self.calibration_maxima[rank - 1])
 
-    def decide(self, scores: Any, *, hard_reject: Any = None, scorer: Any = None) -> GateDecision:
+    def check_stratum(self, stratum: Any) -> None:
+        """``GateContractError`` unless ``stratum`` is the gate's stratum (None for a gate without one)."""
+        given = None if stratum is None else _strata([stratum], 1)[0]
+        if given != self.stratum:
+            raise GateContractError(f"rows of stratum {given!r} given to the gate of stratum {self.stratum!r}; "
+                                    "decide_mondrian picks the gate of each row")
+
+    def decide(self, scores: Any, *, hard_reject: Any = None, scorer: Any = None,
+               stratum: Any = None) -> GateDecision:
         """ABSTAIN if a component is not finite, the caller's hard check fails, or the
         combined score is not at or below the threshold (a score equal to it is accepted).
 
@@ -657,12 +692,17 @@ class AbstainGate:
         the calibrated one, and a gate bound to a scorer refuses a call without it. The
         gate cannot see how a bare array was computed, ``KnnScorer`` keeps both together.
 
+        ``stratum``: the stratum of the rows; it must equal the gate's own (None for a
+        gate without one), so a Mondrian gate refuses rows that are not declared as its
+        stratum's. For rows of several strata use ``decide_mondrian``.
+
         ``hard_reject`` (bool per row) is the caller's admissibility check, e.g. a
         physical parameter outside the solver contract. It is outside the conformal
         guarantee: its abstentions on in-distribution groups add to alpha and are
         reported under their own reason.
         """
         self.check_scorer(scorer)
+        self.check_stratum(stratum)
         matrix = _score_matrix(scores, "scores", len(self.component_names))
         n = matrix.shape[0]
         combined = _combine(matrix, self.component_scales)
@@ -863,8 +903,7 @@ def _combine(matrix: np.ndarray, scales: Sequence[float]) -> np.ndarray:
 def _hard_reject(hard_reject: Any, n: int) -> np.ndarray:
     if hard_reject is None:
         return np.zeros(n, dtype=bool)
-    _refuse_masked(hard_reject, "hard_reject")
-    hard = np.asarray(hard_reject)
+    hard = _plain_array(hard_reject, "hard_reject")
     if hard.dtype != np.bool_ or hard.shape != (n,):
         raise GateContractError(f"hard_reject must be a bool array of shape ({n},)")
     return hard
@@ -960,14 +999,18 @@ def calibrate_abstain_gate(calibration_scores: Any, calibration_groups: Any, alp
 
 
 def _strata(strata: Any, n: int) -> List[str]:
+    """Canonical stratum labels, by the rule of ``_group_labels``."""
     values = _label_sequence(strata, "strata")
     if len(values) != n:
         raise GateContractError(f"strata has {len(values)} entries for {n} samples")
     out = []
     for value in values:
+        if type(value) is str and value:  # the common case, without the ABC checks below
+            out.append(value)
+            continue
         if _is_bool(value) or not isinstance(value, (str, numbers.Integral)) or value == "":
             raise GateContractError(f"strata labels must be int or non-empty str, got {value!r}")
-        out.append(str(value))
+        out.append(str(int(value)) if isinstance(value, numbers.Integral) else str.__str__(value))
     return out
 
 
@@ -1006,15 +1049,24 @@ def decide_mondrian(gates: Mapping[str, AbstainGate], scores: Any, strata: Any, 
 
     The gates must belong together: one alpha, reference, combined-score definition and
     scorer, and no calibration group in two strata (checked when the labels are present).
-    A gate that names its stratum is refused under another key. ``scorer`` as in
-    ``AbstainGate.decide``.
+    Every gate must name its stratum (``calibrate_mondrian`` does; else
+    ``dataclasses.replace(gate, stratum=key)``) and is refused under another key, so
+    swapped gates cannot decide. Keys follow the label rule (7 and "7" are one stratum).
+    ``scorer`` as in ``AbstainGate.decide``.
     """
     if not isinstance(gates, Mapping) or not gates or not all(isinstance(g, AbstainGate) for g in gates.values()):
         raise GateContractError("gates must be a non-empty mapping of stratum -> AbstainGate")
+    keys = _strata(list(gates), len(gates))
+    if len(set(keys)) != len(keys):
+        raise GateContractError(f"two gates under one stratum: {sorted(keys)}")
+    gates = dict(zip(keys, gates.values()))
     first = next(iter(gates.values()))
     seen = set()
     for key, g in gates.items():
-        if g.stratum is not None and g.stratum != key:
+        if g.stratum is None:
+            raise GateContractError(f"the gate filed under {key!r} names no stratum; "
+                                    "name it (calibrate_mondrian or replace(gate, stratum=...))")
+        if g.stratum != key:
             raise GateContractError(f"the gate of stratum {g.stratum!r} is filed under {key!r}")
         if g.alpha != first.alpha or g.reference_digest != first.reference_digest:
             raise GateContractError("Mondrian gates require a common alpha and reference")

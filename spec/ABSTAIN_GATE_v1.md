@@ -26,7 +26,11 @@ contract is the corrected form.
 
 - **Group:** the unit of exchangeability, e.g. all variants of one building, one
   geometry or one case family. Group labels are int (not bool) or non-empty str
-  and are compared as str (7 and "7" are the same group, fail-closed).
+  and are compared as str (7 and "7" are the same group, fail-closed): an int
+  label is its value (an IntEnum member is its int), a str label its characters,
+  so a str Enum member equal to "geb1" is the group "geb1" whatever its `__str__`
+  prints (2026-12-23, Equalita N3). Stratum labels and the keys of a Mondrian
+  mapping follow the same rule.
 - **Splits:** reference (fits the scorer and the component scales), calibration
   (fits the threshold), test (evaluation or deployment). The three MUST be
   group-disjoint.
@@ -96,7 +100,11 @@ exist, section 6); abstentions for other reasons (section 5).
    score that uses N.
 3. Calibration scores MUST be finite; a non-finite calibration score is an error,
    not a silently dropped sample. A masked array entry is an error everywhere
-   (`np.asarray` would score the value under the mask); pass NaN for a missing value.
+   (`np.asarray` would score the value under the mask), also when an object's
+   `__array__` hands over the masked array or it sits in a nested sequence; pass
+   NaN for a missing value. Inputs become base `np.ndarray`s before any
+   comparison, so no subclass operator decides (2026-12-23, Equalita N1, Gemini
+   HX138-F3).
 4. The threshold is the k-th smallest group score; the gate stores all n sorted
    group scores (`calibration_maxima`), so the threshold, the p-values and
    `at_alpha` are reproducible from the record.
@@ -130,7 +138,9 @@ row never fails the batch.
   `p_values > alpha` (tested). The float p is rounded to keep the last one, for
   the exact alpha of the deciding gate and for `float(alpha)`: the plain quotient
   0.05 is above Fraction(1, 20). It moves by at most two float steps and only
-  near alpha. For any other level the float p can be wrong at equality; use
+  near alpha. This needs `0 < float(alpha) < 1`: an alpha that rounds to 0 or 1
+  as a float (e.g. 1 - 1e-17) is refused (2026-12-23, Gemini HX138-F4). The
+  decision itself is `abstain`; the p-values serve reports and multiple testing. For any other level the float p can be wrong at equality; use
   `at_alpha(level).decide(...)`. Write a policy on p as "accept if p > level",
   never as "else accept" after `p <= level`: NaN fails both comparisons.
 - **Many queries at once:** the guarantee is per group (and so per sample), not
@@ -187,9 +197,15 @@ one stratum, all strata share one combined-score definition. Then
 `P(accept | stratum) >= 1 - alpha` for each stratum (Vovk et al. 2005), instead
 of only on average over strata. `decide_mondrian` abstains with
 `unknown_stratum` for a stratum without a gate. The gates of one decision MUST
-share alpha, reference, component names and scales and scorer; each names its
-stratum and is refused under another key, and a calibration group in two strata is
-refused when the labels are present.
+share alpha, reference, component names and scales and scorer; every gate MUST
+name its stratum (`calibrate_mondrian` does, else
+`dataclasses.replace(gate, stratum=key)`) and is refused under another key or
+without a name, two keys that are one stratum (7 and "7") are refused, and a
+calibration group in two strata is refused when the labels are present.
+`AbstainGate.decide(..., stratum=s)` takes rows of one stratum only: a gate that
+names its stratum refuses `s` of another one or none, a gate without a stratum
+refuses any `s` (2026-12-23, Equalita N2: unnamed gates under swapped keys and a
+named gate on rows of another stratum decided before).
 
 ## 7. Planning the number of calibration groups
 
@@ -324,7 +340,11 @@ settings with `scorer=` and accept differences of a few 1e-16. `KnnScorer` prepa
 its reference once (31 ms for 20000 x 64, SHA-256 included), so one query costs 1.2
 ms and ten 9.5 ms there. The gate itself is cheap: `calibrate_abstain_gate` on
 10 000 rows in 2000 groups 11 ms, `decide` on 100 000 rows 21 ms, `decide_mondrian`
-with 4 strata 56 ms, `to_dict` + `from_dict` 3.4 ms.
+with 4 strata 56 ms, `to_dict` + `from_dict` 3.4 ms. The stricter intake of
+2026-12-23 (masks behind `__array__`, base arrays, canonical stratum keys) costs
+nothing measurable: in an interleaved comparison of both versions in one process
+`decide_mondrian` took 0.81 and `decide` on a list of floats 0.40 times as long as
+before, every other step 0.96-1.08 times (noise).
 `normalize=True` keeps only the direction of a feature vector; for physical
 inputs whose magnitude matters use standardized features with
 `normalize=False`, or add the magnitude as its own component.
@@ -367,8 +387,11 @@ The same contract is checked on every construction of an `AbstainGate`.
   record: only that notices a record whose reference was removed as a whole.
 - **Not seen by the record:** whether the scores passed to `decide` were really
   computed by the stated scorer (`KnnScorer` keeps both together), the order of the
-  score columns, whether the labels describe the rows that were scored, and edits
-  of a gate in memory by code.
+  score columns, whether the labels describe the rows that were scored, whether the
+  rows declared as stratum `s` really belong to it, and edits of a gate in memory
+  by code. Scoring never checks the test groups: a record without labels decides,
+  `check_test_groups` (or `from_split_record` with the manifest) is the caller's
+  step of section 4.
 
 ## 12. Open owner decisions
 

@@ -66,6 +66,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Kern mit falscher Grenze beim Leave-one-out (13 Tests rot); M525 zuerst auf eine Stelle gezielt, die numpy 2.5.3
   zufaellig sortiert liefert (ueberlebte, Test mit einer absteigenden Partition und 16 Groessenordnungen ersetzt).
   98 Tests, 44/44 Gate-Mutanten KILLED. _Evidenz:_ `results/2026-12-23_abstain-gate-hardening_local-gate.log`.
+  Danach die Befunde von Equalita (PRUEFUNG2 an 4bfe971, kein P0-P2, N1-N4 P3) und Gemini (Cross-Family, HX138-F1 bis
+  F4) geschlossen: N1 eine Maske hinter `__array__` ging verloren (0.0 angenommen) -- jetzt verweigert, Eingaben als
+  Basis-ndarray (F3); N2 unbenannte Gates unter vertauschten Schluesseln und ein benanntes Gate per `decide()` auf
+  fremden Zeilen entschieden -- jetzt nennt jedes Mondrian-Gate sein Stratum, `decide(stratum=)` prueft es; N3 ein
+  str-Enum-Label wurde zu "E.A" -- jetzt zaehlen die Zeichen (`str.__str__`), nur im str-Zweig, int-Labels bleiben
+  heil (F1); N4 Test und Mutant fuer den Referenz-Vergleich; F4 alpha muss auch als float in (0, 1) liegen. F2
+  (Record ohne Labels entscheidet) bleibt dokumentierte Grenze mit `from_split_record` und
+  `expected_record_digest`. 103 Tests, 54/54 Gate-Mutanten KILLED, Katalog 539.
   _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsproben 506/506 an 8685694 und a7ba293
   (`results/2026-12-21_full-probe-abstain-gate.log`, `results/2026-12-21_full-probe-abstain-gate-float-alpha.log`).
 

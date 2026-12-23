@@ -127,3 +127,58 @@ I. Web check of the claims (2026-12-23)
  I2 RFC 8785 (JCS) serialises numbers as ECMAScript does (1e-8); Python's repr gives 1e-08 (rfc-editor.org/rfc/rfc8785).
  I3 Bates et al. 2023 (Ann. Statist. 51(1); arXiv:2104.08279): conformal p-values against a shared
     calibration set are PRDS; BH on them controls the FDR.
+
+J. Fourth round: the reviews of Equalita (PRUEFUNG2 at 4bfe971) and Gemini (cross-family, HX138-F1..F4), 2026-12-23
+ Both arrived on Drive while the full probe ran at 1c6f27c; the probe was stopped (that head is no longer final) and
+ is repeated at the head that carries this section. Equalita: no P0-P2, five P3 findings N1-N5. Gemini: F1 P1
+ (against Equalita's proposed fix), F2-F4. Each finding was reproduced at 1c6f27c before it was changed.
+ J1 N1 (+ F3): an object whose __array__ hands numpy a masked array lost the mask in np.asarray, and the 0.0 under
+    the mask was accepted (reproduced at 1c6f27c: decide(Hands(ma([0.0, 1.0], mask=[1, 0]))) -> ('accept',
+    'accept')). Now every array input (scores, rows, hard_reject, combined scores, KnnScorer query) goes through
+    _plain_array: masks refused at the top level, in nested sequences and behind __array__ (np.asanyarray keeps
+    the MaskedArray), then np.asarray to a base ndarray. F3 is a risk of Equalita's proposed fix, not a defect of
+    1c6f27c: there np.asarray already dropped the subclass (an ndarray subclass whose <= is always True gave
+    'novelty' for 1e9); with np.asanyarray alone it would decide. The final np.asarray keeps it out, and the new
+    test holds it. An element whose __array__ itself fails is left to np.asarray of the whole input, which
+    refuses it ("is not an array").
+ J2 N3 (+ F1): str(label) made the label of class E(str, Enum) "E.A" (Python 3.12.3: str, format and f-string all
+    give 'E.A'; str.__str__ gives 'geb1'), so check_test_groups(["geb1"]) passed (reproduced at 1c6f27c). Now a
+    str label is its characters (str.__str__) and an int label its value (str(int(.))), in _group_labels and
+    _strata. Gemini's F1 is right about Equalita's proposal: str.__str__ on all labels raises TypeError for int
+    labels; it is applied in the str branch only, and int and IntEnum labels are tested.
+ J3 N2: decide_mondrian accepted unnamed gates under swapped keys, and gate.decide() took rows of any stratum
+    (both reproduced at 1c6f27c: a score of 50 between the strata was accepted by the swapped unnamed gate and by
+    the tower gate on a slab row, where the slab gate says novelty). Now every gate in decide_mondrian names its
+    stratum and equals its canonical key (7 and "7"
+    are one stratum, two such keys refused), and decide(..., stratum=s) refuses s unless it is the gate's stratum
+    (None for a gate without one). Spec sections 2, 6 and 11 say so.
+ J4 N4: no test failed when the reference_digest comparison in decide_mondrian was removed (Equalita's R20).
+    test_gates_of_another_reference_are_refused (other, missing and larger reference) and mutant M538.
+ J5 F4: alpha = 1 - 1e-17 lies in (0, 1) as a Fraction, but float(alpha) == 1.0, so p > float(alpha) could not
+    hold while the gate accepted (reproduced at 1c6f27c: n = 19, decide([0.0]) -> accept, p > float(alpha) False).
+    alpha_fraction also refuses an alpha that rounds to 0 or 1 as a float;
+    nextafter(1, 0) and 19/20 + 1e-12 stay valid and consistent.
+ J6 F2 (bare record decides without labels) is not a defect of the decision; it stays the documented limit of
+    section 11 with check_test_groups / from_split_record and expected_record_digest as the remedies. N5 (PR text)
+    is done in the PR body.
+ J7 Negative control: the five new tests against the module of 1c6f27c: 14 subtests red, each for the finding it
+    names (TypeError on decide(stratum=), 'geb1' missing, GateContractError not raised for masks, alpha, unnamed
+    gates). With the fixes: 103/103 gate tests OK, branch coverage of the module 100 % (690 statements, 292
+    branches), ruff clean.
+ J8 Mutants: catalogue 539 (+10, M530-M539: mask recheck, element conversion, base-array conversion, str.__str__ in
+    both places, named-gate check, decide stratum check, duplicate keys, reference comparison, float alpha); M524
+    retargeted to the restructured line (the stratum-key check). Gate mutants M486-M539: 54/54 KILLED, each by
+    its expected test.
+ J9 Unchanged results: oracle output byte-identical to results/2026-12-23_abstain-gate-input-check.json;
+    falsify_hardening 28/28 PASS.
+ J10 Cost, interleaved A/B of the module at 1c6f27c and the new one in one process (21 reps, order alternating):
+    calibrate 10.6 -> 11.5 ms (an 81-rep rerun: 10.6 -> 11.3 ms, same number of function calls, so code
+    placement noise), decide 100 000-row array 21.7 -> 22.0, list of 100 000 floats 65.4 -> 26.0 (plain floats
+    skip the __array__ probe), nested 20000 x 2 list 23.2 -> 23.1, decide_mondrian 4 strata 58.2 -> 47.3 (plain
+    str strata skip the ABC checks), KnnScorer.score 1 query 2.08 -> 2.00, record round trip 1.48 -> 1.46 ms.
+    A full bench_abstain_gate run at this point measured every step, the unchanged torch kernels included, 1.2-3x
+    slower than the committed results/2026-12-23_abstain-gate-benchmark.json (host load); that file stays the
+    reference for the kernel, which did not change in this round.
+ J11 Not done: _group_labels takes about 60 % of calibrate (ABC isinstance per label); a fast path for plain int
+    and str is possible but calibrate runs once per calibration (11 ms for 10 000 rows).
+
