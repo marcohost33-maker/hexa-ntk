@@ -17,9 +17,11 @@ from __future__ import annotations
 import doctest
 import importlib.util
 import json
+import os
 import random
 import re
 import sys
+import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
@@ -720,6 +722,43 @@ class TestMutationProbeKilledBy(unittest.TestCase):
                     self.assertIn(f"    def {name}(self", body)
                     checked += 1
         self.assertGreater(checked, 0)
+
+
+class TestMutationProbeBytecode(unittest.TestCase):
+    """Each mutant run compiles its own source (2026-12-23, #138): CPython trusts a cached .pyc
+    whose header matches the source's size and mtime second, so a second mutant with the same
+    size change, written within the same second, ran the first mutant's code (M495 reported
+    the failures of M494). Here every write gets the same mtime, which makes that certain."""
+
+    _MODULE = "def f():\n    return 1  # site f\n\n\ndef g():\n    return 2  # site g\n"
+    _TESTS = ("import unittest\n\nimport probe_target\n\n\n"
+              "class C(unittest.TestCase):\n"
+              "    def test_f(self):\n        self.assertEqual(probe_target.f(), 1)\n\n"
+              "    def test_g(self):\n        self.assertEqual(probe_target.g(), 2)\n")
+
+    def test_same_size_mutants_in_one_second_are_judged_on_their_own_code(self) -> None:
+        probe = _load_mutation_probe()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            target = folder / "probe_target.py"
+            target.write_text(self._MODULE, encoding="utf-8")
+            (folder / "test_probe_target.py").write_text(self._TESTS, encoding="utf-8")
+            run_tests = probe._run_tests
+            pinned = 1_700_000_000 * 10**9
+
+            def same_second(test: str):
+                os.utime(target, ns=(pinned, pinned))  # every mutated source: one size, one mtime
+                return run_tests(test)
+
+            probe.TOOLKIT, probe._run_tests = folder, same_second
+            first = probe.Mutant("probe_target.py", "    return 1  # site f\n", "    return 9  # site f\n",
+                                 "test_probe_target.C", expect=("test_f",))
+            second = probe.Mutant("probe_target.py", "    return 2  # site g\n", "    return 8  # site g\n",
+                                  "test_probe_target.C", expect=("test_g",))
+            self.assertEqual(probe.run_mutant_detail(first), ("KILLED", ["test_f"]))
+            self.assertEqual(probe.run_mutant_detail(second), ("KILLED", ["test_g"]))
+            self.assertEqual(target.read_text(encoding="utf-8"), self._MODULE)
+            self.assertEqual(list((folder / "__pycache__").glob("probe_target.*.pyc")), [])
 
 
 class TestMutationProbeBaseline(unittest.TestCase):

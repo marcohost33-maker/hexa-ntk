@@ -61,7 +61,12 @@ jobs:
           pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
       - name: engine doctests + selftests
         run: python scripts/engine_gate.py
+      - name: fetch the real PR #91 commit for the R5 replay
+        # as in ci.yml "tests (cpu)": only refs/pull/91/head reaches it; required below
+        run: git fetch --no-tags origin 1a54cd8d9326e762ee493d3fc8d9a80202174304
       - name: toolkit unit tests + coverage
+        env:
+          HEXANTK_REQUIRE_PR91_COMMIT: "1"
         run: |
           python -m coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py" -v
           python -m coverage report
