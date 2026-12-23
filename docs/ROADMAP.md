@@ -52,6 +52,20 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Jetzt: `record_digest` ueber ein geschlossenes Schema, Pflichtargument `scorer`, Stratum im Record,
   Vertragspruefung bei jeder Konstruktion, `from_split_record`, eine gemeinsame Entscheidungsfunktion. 94 Tests,
   100 % Zweigabdeckung des Moduls, 21/21 Gate-Mutanten einzeln KILLED; volle Mutationsprobe am neuen Kopf offen.
+  Dritte Pruefung 2026-12-23 (zweite Instanz, an 4bfe971): die Haertung des Inhabers nachgemessen (94/94 Tests,
+  100 % Zweige, Oracle bitgleich, 28 Gegenproben, 194 395 p-Wert-Zeilen ohne Abweichung). Befunde: (1) die
+  Mutationsprobe las bei zwei gleich langen Mutanten in derselben Sekunde den Bytecode des vorigen (M495 lief
+  M494s Code; 23 Paare gleicher Laengenaenderung im Katalog), jetzt ohne .pyc, mit Regressionstest und
+  Negativkontrolle; (2) `record_digest` faengt nur Versehen -- jetzt `expected_record_digest` (aufbewahrter Digest,
+  Vergleich in konstanter Zeit); (3) der k-NN-Kern haengt nicht mehr an numpys Summationsreihenfolge (Spalten
+  nacheinander, k naechste exakt per `math.fsum`): bitgleich zu reinem Python, fuer jede Blockgroesse und jede
+  Reihenfolge aus `np.partition`, 1.2-6.2x schneller, hoechstens 20 MiB Zusatzspeicher statt 34-45 MiB; (4)
+  `KnnScorer` bereitet die Referenz einmal vor (eine Anfrage gegen 20000 x 64: 1.2 ms statt 39 ms). Gemessen
+  (`results/2026-12-23_abstain-gate-benchmark.json`): exakte PhysicsNeMo-Variante in torch bleibt 3-9x schneller
+  (4 Threads), Abweichung <= 4.4e-16. Eigene Fehler: im Bericht davor "umfassend" ohne Messung behauptet; erster
+  Kern mit falscher Grenze beim Leave-one-out (13 Tests rot); M525 zuerst auf eine Stelle gezielt, die numpy 2.5.3
+  zufaellig sortiert liefert (ueberlebte, Test mit einer absteigenden Partition und 16 Groessenordnungen ersetzt).
+  98 Tests, 44/44 Gate-Mutanten KILLED. _Evidenz:_ `results/2026-12-23_abstain-gate-hardening_local-gate.log`.
   _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsproben 506/506 an 8685694 und a7ba293
   (`results/2026-12-21_full-probe-abstain-gate.log`, `results/2026-12-21_full-probe-abstain-gate-float-alpha.log`).
 

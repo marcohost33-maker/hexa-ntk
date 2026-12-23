@@ -68,6 +68,7 @@ __all__ = [
 
 from collections import Counter
 import hashlib
+import hmac
 import json
 import math
 import numbers
@@ -86,8 +87,8 @@ GATE_SCHEMA = "hexantk-abstain-gate/v1"
 #: Normalisation offset of the k-NN scorer, the same as PhysicsNeMo 2.3.0 KNNScorer.
 _KNN_NORM_EPS = 1e-8
 
-#: Upper bound of float64 elements in one k-NN difference block (32 MiB).
-_KNN_BLOCK_ELEMENTS = 1 << 22
+#: Upper bound of query x reference distances in one k-NN block (two float64 arrays, 1 MiB).
+_KNN_BLOCK_ELEMENTS = 1 << 16
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
@@ -284,33 +285,55 @@ def _score_matrix(scores: Any, name: str, m: Optional[int]) -> np.ndarray:
     return array
 
 
-def _row_norms(x: np.ndarray) -> np.ndarray:
+def _column_norms(columns: np.ndarray) -> np.ndarray:
+    """L2 norm of each column of a (dim, N) array, the squares added feature by feature (the order of ``_knn_mean``)."""
+    total = np.zeros(columns.shape[1])
     with np.errstate(over="ignore", invalid="ignore"):
-        return np.sqrt((x * x).sum(axis=1))
+        for feature in columns:
+            total += feature * feature
+        return np.sqrt(total)
 
 
-def _knn_mean(ref: np.ndarray, query: np.ndarray, k: int, exclude_self: bool) -> np.ndarray:
-    """Mean of the k smallest exact Euclidean distances, blocked over queries and references."""
-    n_ref, dim = ref.shape
-    ref_chunk = max(1, min(n_ref, _KNN_BLOCK_ELEMENTS // dim))
-    query_chunk = max(1, _KNN_BLOCK_ELEMENTS // (ref_chunk * dim))
+def _row_norms(x: np.ndarray) -> np.ndarray:
+    """L2 norm of each row of ``x``, in the order of ``_column_norms``."""
+    return _column_norms(np.ascontiguousarray(x.T))
+
+
+def _knn_mean(columns: np.ndarray, query: np.ndarray, k: int, exclude_self: bool) -> np.ndarray:
+    """Mean of the k smallest exact Euclidean distances, blocked over queries and references.
+
+    The squared differences are added feature by feature in column order with
+    elementwise IEEE operations, and the k nearest distances exactly (``math.fsum``,
+    then one division), so the result does not depend on the block size, the order in
+    which ``np.partition`` returns the k nearest, the numpy version or the SIMD width:
+    no reduction of numpy decides the order of a sum (``_column_norms`` follows the rule).
+    """
+    dim, n_ref = columns.shape
+    ref_chunk = max(1, min(n_ref, _KNN_BLOCK_ELEMENTS))
+    query_chunk = max(1, _KNN_BLOCK_ELEMENTS // ref_chunk)
     out = np.empty(query.shape[0])
     for q0 in range(0, query.shape[0], query_chunk):
         block = query[q0:q0 + query_chunk]
         nearest = np.empty((block.shape[0], 0))
         for r0 in range(0, n_ref, ref_chunk):
-            rows = ref[r0:r0 + ref_chunk]
+            rows = columns[:, r0:r0 + ref_chunk]
+            dist = np.zeros((block.shape[0], rows.shape[1]))
+            step = np.empty_like(dist)
             with np.errstate(over="ignore", invalid="ignore"):
-                dist = np.sqrt(((block[:, None, :] - rows[None, :, :]) ** 2).sum(axis=2))
+                for j in range(dim):
+                    np.subtract(block[:, j, None], rows[j], out=step)
+                    np.multiply(step, step, out=step)
+                    np.add(dist, step, out=dist)
+                np.sqrt(dist, out=dist)
             if exclude_self:
-                lo, hi = max(q0, r0), min(q0 + block.shape[0], r0 + rows.shape[0])
+                lo, hi = max(q0, r0), min(q0 + block.shape[0], r0 + rows.shape[1])
                 if lo < hi:
                     diag = np.arange(lo, hi)
                     dist[diag - q0, diag - r0] = np.inf
             candidates = np.concatenate((nearest, dist), axis=1)
             keep = min(k, candidates.shape[1])
             nearest = np.partition(candidates, keep - 1, axis=1)[:, :keep]
-        out[q0:q0 + block.shape[0]] = nearest.mean(axis=1)
+        out[q0:q0 + block.shape[0]] = [math.fsum(row) / nearest.shape[1] for row in nearest.tolist()]
     return out
 
 
@@ -321,23 +344,17 @@ def knn_novelty_scores(reference: Any, query: Any = None, k: int = 10, *, normal
     Same definition as PhysicsNeMo 2.3.0 ``KNNScorer`` (rows divided by their L2 norm
     plus 1e-8 when ``normalize``, so a zero vector stays zero and the magnitude of a
     row is lost; k capped at the number of reference rows), computed exactly from
-    coordinate differences in float64 blocks of bounded memory. ``leave_one_out=True``
+    coordinate differences in float64 blocks of bounded memory, in a fixed order of
+    summation (the same bits on every machine, see ``_knn_mean``). ``leave_one_out=True``
     scores each reference row against the others (query must be None, k capped at
     N - 1, as ``KNNScorer.reference_scores``): only the row itself is excluded,
     duplicates stay neighbours. Unlike ``KNNScorer.score``, which raises on a
     non-finite query, a query row with a non-finite entry or norm gets +inf, so one
     bad sample abstains alone instead of failing the batch.
     """
-    if _is_bool(k) or not isinstance(k, numbers.Integral) or int(k) < 1:
-        raise GateContractError(f"k must be a positive int, got {k!r}")
-    if not isinstance(normalize, bool) or not isinstance(leave_one_out, bool):
-        raise GateContractError("normalize and leave_one_out must be bool")
+    _check_knn_options(k, normalize, leave_one_out)
     ref = _real_array(reference, "reference", ndim=(2,))
-    if ref.shape[0] < 1 or ref.shape[1] < 1:
-        raise GateContractError(f"reference must have at least one row and column, got {ref.shape}")
-    ref_norms = _row_norms(ref)
-    if not (np.isfinite(ref).all() and np.isfinite(ref_norms).all()):
-        raise GateContractError("reference features and their norms must be finite")
+    columns, ref_norms = _reference_columns(ref, normalize)
     if leave_one_out:
         if query is not None:
             raise GateContractError("leave_one_out scores the reference itself; query must be None")
@@ -351,14 +368,40 @@ def knn_novelty_scores(reference: Any, query: Any = None, k: int = 10, *, normal
         if q.shape[1] != ref.shape[1]:
             raise GateContractError(f"query has {q.shape[1]} features, reference {ref.shape[1]}")
         q_norms, k_eff = _row_norms(q), min(int(k), ref.shape[0])
+    return _scores_against(columns, q, q_norms, k_eff, normalize, leave_one_out)
+
+
+def _check_knn_options(k: Any, normalize: Any, leave_one_out: Any) -> None:
+    if _is_bool(k) or not isinstance(k, numbers.Integral) or int(k) < 1:
+        raise GateContractError(f"k must be a positive int, got {k!r}")
+    if not isinstance(normalize, bool) or not isinstance(leave_one_out, bool):
+        raise GateContractError("normalize and leave_one_out must be bool")
+
+
+def _reference_columns(ref: np.ndarray, normalize: bool) -> Tuple[np.ndarray, np.ndarray]:
+    """Check the reference; return it as contiguous feature columns (dim, N), divided by
+    the row norms when ``normalize``, and the row norms. One transposition, one pass."""
+    if ref.shape[0] < 1 or ref.shape[1] < 1:
+        raise GateContractError(f"reference must have at least one row and column, got {ref.shape}")
+    columns = np.ascontiguousarray(ref.T)
+    norms = _column_norms(columns)
+    if not (np.isfinite(columns).all() and np.isfinite(norms).all()):
+        raise GateContractError("reference features and their norms must be finite")
+    if normalize:
+        columns = columns / (norms + _KNN_NORM_EPS)
+    return columns, norms
+
+
+def _scores_against(columns: np.ndarray, q: np.ndarray, q_norms: np.ndarray, k: int, normalize: bool,
+                    exclude_self: bool) -> np.ndarray:
+    """k-NN scores of the query rows against prepared reference columns; +inf for a non-finite row."""
     valid = np.isfinite(q).all(axis=1) & np.isfinite(q_norms)
     q = q[valid]
     if normalize:
-        ref = ref / (ref_norms[:, None] + _KNN_NORM_EPS)
         q = q / (q_norms[valid][:, None] + _KNN_NORM_EPS)
     out = np.full(valid.shape[0], np.inf)
     if q.shape[0]:
-        out[valid] = _knn_mean(ref, q, k_eff, exclude_self=leave_one_out)
+        out[valid] = _knn_mean(columns, q, k, exclude_self=exclude_self)
     return out
 
 
@@ -370,24 +413,30 @@ class KnnScorer:
     the settings bound in the record then come from one object. ``settings`` holds every
     parameter that determines a score: the definition, the effective k, normalize and
     its offset, and the shape and SHA-256 of the reference rows in their order (another
-    row order is another reference, although it moves scores only by rounding).
+    row order is another reference, although it moves scores only by rounding). The
+    reference is prepared once (normalised, as feature columns), so ``score`` costs only
+    the distances: the same bits as ``knn_novelty_scores`` on the reference.
     """
 
     def __init__(self, reference: Any, k: Any = 10, *, normalize: bool = True) -> None:
         rows = np.array(_real_array(reference, "reference", ndim=(2,)), dtype="<f8", order="C") + 0.0  # -0.0 -> 0.0
-        knn_novelty_scores(rows, rows[:1], k, normalize=normalize)  # refuses what scoring would refuse
-        rows.flags.writeable = False
-        self._rows, self._k, self._normalize = rows, min(int(k), rows.shape[0]), normalize
+        _check_knn_options(k, normalize, False)
+        self._columns = _reference_columns(rows, normalize)[0]  # refuses what scoring would refuse
+        self._columns.flags.writeable = False
+        self._shape, self._k, self._normalize = rows.shape, min(int(k), rows.shape[0]), normalize
         self._digest = hashlib.sha256(rows.tobytes()).hexdigest()
 
     @property
     def settings(self) -> Dict[str, Any]:
         return {"kind": "knn-mean-euclidean/v1", "k": self._k, "normalize": self._normalize,
-                "norm_eps": _KNN_NORM_EPS, "reference_shape": list(self._rows.shape),
+                "norm_eps": _KNN_NORM_EPS, "reference_shape": list(self._shape),
                 "reference_sha256": self._digest}
 
     def score(self, query: Any) -> np.ndarray:
-        return knn_novelty_scores(self._rows, query, self._k, normalize=self._normalize)
+        q = _real_array(query, "query", ndim=(2,))
+        if q.shape[1] != self._shape[1]:
+            raise GateContractError(f"query has {q.shape[1]} features, reference {self._shape[1]}")
+        return _scores_against(self._columns, q, _row_norms(q), self._k, self._normalize, exclude_self=False)
 
 
 def _scorer_settings(scorer: Any) -> Optional[str]:
@@ -633,7 +682,8 @@ class AbstainGate:
 
         ``record_digest`` covers every field except the label lists, which their own
         digests bind, so a record keeps its digest when the labels are left out. It
-        detects accidental change, not a forger, who can recompute it (spec section 11).
+        detects accidental change, not a forger, who can recompute it; keep it apart from the
+        record and pass it back as ``expected_record_digest`` (spec section 11).
         """
         record: Dict[str, Any] = {
             "schema": GATE_SCHEMA,
@@ -663,16 +713,18 @@ class AbstainGate:
 
     @classmethod
     def from_split_record(cls, record: Mapping[str, Any], *, expected_calibration: Any,
-                          expected_reference: Any, expected_scorer: Any = None) -> "AbstainGate":
+                          expected_reference: Any, expected_scorer: Any = None,
+                          expected_record_digest: Optional[str] = None) -> "AbstainGate":
         """Read a labelled record against an independently supplied split and scorer.
 
         Take the expectations from the experiment manifest, never from the record.
         ``expected_reference=None`` states that the design has no reference fit,
         ``expected_scorer=None`` that the gate was calibrated unbound; a record that
         says otherwise is refused. Unique group memberships are compared, so several
-        rows of the design may share a group.
+        rows of the design may share a group. ``expected_record_digest`` as in
+        ``from_dict``.
         """
-        gate = cls.from_dict(record)
+        gate = cls.from_dict(record, expected_record_digest=expected_record_digest)
         gate.check_scorer(expected_scorer)
         calibration = frozenset(_group_labels(expected_calibration, None, "expected_calibration"))
         reference = (None if expected_reference is None else
@@ -684,8 +736,17 @@ class AbstainGate:
         return gate
 
     @classmethod
-    def from_dict(cls, record: Mapping[str, Any]) -> "AbstainGate":
-        """Rebuild a gate from its record: closed key set, digest, then the contract of ``_check_gate``."""
+    def from_dict(cls, record: Mapping[str, Any], *, expected_record_digest: Optional[str] = None) -> "AbstainGate":
+        """Rebuild a gate from its record: closed key set, digest, then the contract of ``_check_gate``.
+
+        ``expected_record_digest``: the ``record_digest`` kept apart from the record
+        (experiment manifest, lab book) when the gate was calibrated. Given, a record
+        with another digest is refused, also one whose digest was recomputed after an
+        edit (the resealed forgery that the digest alone cannot tell, spec section 11).
+        """
+        if expected_record_digest is not None and not (
+                isinstance(expected_record_digest, str) and _HEX64.fullmatch(expected_record_digest)):
+            raise GateContractError("expected_record_digest must be 64 lower-case hex digits or None")
         if not isinstance(record, Mapping) or record.get("schema") != GATE_SCHEMA:
             raise GateContractError(f"not a {GATE_SCHEMA} record")
         missing, unknown = _RECORD_KEYS - set(record), set(record) - _RECORD_KEYS - _LABEL_KEYS
@@ -694,6 +755,9 @@ class AbstainGate:
                 f"gate record: missing keys {sorted(missing)}, unknown keys {sorted(map(str, unknown))}")
         if record["record_digest"] != _record_digest(record):
             raise GateContractError("record_digest does not match the record")
+        if expected_record_digest is not None and not hmac.compare_digest(record["record_digest"],
+                                                                          expected_record_digest):
+            raise GateContractError("record_digest differs from the kept digest: the record was changed and resealed")
         try:
             num, den = (int(part) for part in str(record["alpha"]).split("/"))
             alpha = alpha_fraction(Fraction(num, den))

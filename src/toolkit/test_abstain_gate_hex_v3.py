@@ -271,10 +271,70 @@ class TestKnnNoveltyScores(unittest.TestCase):
         ref, query = rng.normal(size=(23, 4)), rng.normal(size=(11, 4))
         full = knn_novelty_scores(ref, query, 5)
         full_loo = knn_novelty_scores(ref, k=5, leave_one_out=True)
-        for budget in (1, 4, 7, 30, 100):
+        for budget in (1, 4, 7, 30, 100):  # the same bits, not only close (fixed order of every sum)
             with self.subTest(budget=budget), mock.patch.object(gate_module, "_KNN_BLOCK_ELEMENTS", budget):
-                np.testing.assert_allclose(knn_novelty_scores(ref, query, 5), full, rtol=1e-13)
-                np.testing.assert_allclose(knn_novelty_scores(ref, k=5, leave_one_out=True), full_loo, rtol=1e-13)
+                np.testing.assert_array_equal(knn_novelty_scores(ref, query, 5), full)
+                np.testing.assert_array_equal(knn_novelty_scores(ref, k=5, leave_one_out=True), full_loo)
+
+    def test_scores_follow_the_fixed_order_of_summation(self) -> None:
+        # Plain Python floats in the order the spec states (section 10): squares added feature by
+        # feature, the k nearest distances added exactly (math.fsum). Bit-equal on any IEEE machine;
+        # 12 features, so numpy's pairwise sum (8 accumulators) would already differ.
+        def unit(row, normalize):
+            row = [float(v) for v in row]
+            if not normalize:
+                return row
+            total = 0.0
+            for v in row:
+                total += v * v
+            return [v / (math.sqrt(total) + 1e-8) for v in row]
+
+        def fixed_order(ref, query, k, normalize, leave_one_out=False):
+            refs = [unit(r, normalize) for r in ref]
+            out = []
+            for i, q in enumerate(refs if leave_one_out else [unit(r, normalize) for r in query]):
+                dists = []
+                for j, r in enumerate(refs):
+                    if not (leave_one_out and i == j):
+                        total = 0.0
+                        for a, b in zip(q, r):
+                            total += (a - b) * (a - b)
+                        dists.append(math.sqrt(total))
+                nearest = sorted(dists)[:k]
+                out.append(math.fsum(nearest) / len(nearest))
+            return out
+
+        rng = np.random.default_rng(12)
+        ref, query = rng.normal(size=(31, 12)) * 3.0, rng.normal(size=(13, 12)) * 3.0
+        for normalize in (True, False):
+            for k in (1, 5, 30, 40):
+                with self.subTest(normalize=normalize, k=k):
+                    np.testing.assert_array_equal(knn_novelty_scores(ref, query, k, normalize=normalize),
+                                                  fixed_order(ref, query, k, normalize))
+                    np.testing.assert_array_equal(knn_novelty_scores(ref, k=k, normalize=normalize, leave_one_out=True),
+                                                  fixed_order(ref, None, k, normalize, leave_one_out=True))
+
+    def test_the_mean_does_not_rely_on_the_order_partition_returns(self) -> None:
+        # numpy leaves the order inside a partition undefined (2.5.3 happens to return it sorted).
+        # A partition that hands the k nearest back in descending order must not change a bit.
+        partition = np.partition
+
+        def descending(a, kth, axis=-1):
+            out = np.sort(a, axis=axis)
+            out[:, :kth + 1] = out[:, kth::-1]
+            return out
+
+        # Distances over 16 orders of magnitude, so that the order of a plain sum changes its bits.
+        rng = np.random.default_rng(13)
+        ref = (rng.uniform(1.0, 2.0, size=40) * 10.0 ** rng.integers(-8, 9, size=40))[:, None]
+        query = rng.uniform(-1e-9, 1e-9, size=(25, 1))
+        exact = [math.fsum(sorted(abs(q - r) for r in ref[:, 0])[:30]) / 30 for q in query[:, 0]]
+        self.assertGreater(sum(sum(sorted(abs(q - r) for r in ref[:, 0])[:30][::-1]) / 30 != e
+                               for q, e in zip(query[:, 0], exact)), 0)  # a plain sum would differ
+        np.testing.assert_array_equal(knn_novelty_scores(ref, query, 30, normalize=False), exact)
+        with mock.patch.object(np, "partition", descending):
+            self.assertIsNot(np.partition, partition)
+            np.testing.assert_array_equal(knn_novelty_scores(ref, query, 30, normalize=False), exact)
 
     def test_leave_one_out_excludes_only_the_row_itself(self) -> None:
         ref = [[0.0, 0.0], [0.0, 0.0], [3.0, 0.0]]
@@ -898,6 +958,25 @@ class TestRecordBinding(unittest.TestCase):
         self.assertTrue(self.gate.decide([1e6], scorer=self.scorer).abstain[0])
         self.assertNotEqual(forged["record_digest"], self.record["record_digest"])
 
+    def test_the_kept_digest_refuses_a_resealed_forgery(self) -> None:
+        # The remedy of the stated limit (spec section 11): the digest kept apart from the record.
+        kept = self.gate.to_dict()["record_digest"]
+        self.assertEqual(AbstainGate.from_dict(self.record, expected_record_digest=kept), self.gate)
+        split = dict(expected_calibration=sorted(self.gate.calibration_groups), expected_reference=["r"],
+                     expected_scorer=self.scorer)
+        self.assertEqual(AbstainGate.from_split_record(self.record, expected_record_digest=kept, **split), self.gate)
+        forged = reseal({**self.record, "component_scales": [(1e6).hex()]})
+        for read in (lambda: AbstainGate.from_dict(forged, expected_record_digest=kept),
+                     lambda: AbstainGate.from_split_record(forged, expected_record_digest=kept, **split)):
+            with self.assertRaisesRegex(GateContractError, "differs from the kept digest"):
+                read()
+        unsealed = {**self.record, "component_scales": [(1e6).hex()]}  # edited, digest not recomputed
+        with self.assertRaisesRegex(GateContractError, "record_digest does not match"):
+            AbstainGate.from_dict(unsealed, expected_record_digest=kept)
+        for bad in (kept.upper(), kept[:-1], b"0" * 64, 0, "", " " + kept[1:]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(GateContractError, "expected_record_digest"):
+                AbstainGate.from_dict(self.record, expected_record_digest=bad)
+
     def test_key_set_is_closed(self) -> None:
         for key in set(self.record) - {"schema", "calibration_groups", "reference_groups"}:
             with self.subTest(missing=key), self.assertRaisesRegex(GateContractError, "missing keys .*" + key):
@@ -980,6 +1059,21 @@ class TestRecordBinding(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(GateContractError):
                 KnnScorer(**{"reference": source, **bad})
 
+
+    def test_knn_scorer_prepares_the_reference_once(self) -> None:
+        # score costs only the distances (spec section 10): the reference is not prepared again,
+        # and the bits stay those of knn_novelty_scores, non-finite query rows included.
+        query = self.queries[:30].copy()
+        query[3, 1], query[7, 0] = np.nan, np.inf
+        for normalize in (True, False):
+            scorer = KnnScorer(self.reference, 7, normalize=normalize)
+            with mock.patch.object(gate_module, "_reference_columns", side_effect=AssertionError("prepared again")):
+                scores = scorer.score(query)
+            np.testing.assert_array_equal(scores, knn_novelty_scores(self.reference, query, 7, normalize=normalize))
+            self.assertEqual(np.isinf(scores).sum(), 2)
+        for bad in (np.zeros((2, 6)), np.zeros((2, 4)), np.zeros(5), np.ma.array(np.zeros((1, 5)), mask=True)):
+            with self.subTest(bad=bad.shape), self.assertRaises(GateContractError):
+                scorer.score(bad)
 
 class TestDecisionOrientation(unittest.TestCase):
     """Acceptance needs a true comparison, and the public fields tell the same decision (spec section 5)."""

@@ -44,6 +44,17 @@ neuraloperator backend ran for 84 minutes and then reported M418 SURVIVED,
 because its expected test ``TestRealBackend.test_every_built_gino_refuses_data_parallel``
 never ran; the same mutant was KILLED by that test once the backend was installed.
 
+Stale bytecode (2026-12-23, #138): CPython reuses a cached .pyc when the source's
+size and its mtime in whole seconds match the header. Two mutants of one file that
+change its size by the same number of bytes, written within one second (fast test
+classes), therefore ran the FIRST mutant's code for the second: M495 of the ABSTAIN
+gate reported KILLED_ELSEWHERE with the failures of M494. 23 consecutive pairs of the
+catalogue shared module and size change, 12 of them with the same class and the same
+expectation, where a borrowed kill would have looked like a true one. The cached
+bytecode of the mutated file is now removed before and after every run, and the
+test runs never write bytecode (PYTHONDONTWRITEBYTECODE), so each run compiles the
+source it was given.
+
 Run from anywhere (every file is restored, also on failure):
     python scripts/mutation_probe.py
 Exit codes: 0 every mutant killed; 1 a mutant survived, was killed elsewhere
@@ -55,6 +66,7 @@ from __future__ import annotations
 import builtins
 import functools
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -125,6 +137,9 @@ AGM = "test_abstain_gate_hex_v3.TestMondrian"
 AGC = "test_abstain_gate_hex_v3.TestRiskCoverage"
 AGV = "test_abstain_gate_hex_v3.TestConditionalValidity"
 AGS = "test_abstain_gate_hex_v3.TestSelectiveReport"
+AGB = "test_abstain_gate_hex_v3.TestRecordBinding"
+AGO = "test_abstain_gate_hex_v3.TestDecisionOrientation"
+AGI = "test_abstain_gate_hex_v3.TestIndependentAudit"
 _SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
                 " and _is_method(inspect.getattr_static(cls, attr, None))\n")
 RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
@@ -1545,6 +1560,61 @@ MUTANTS = (
     Mutant(AG, "    if not (np.isfinite(loss[accepted]).all() and (loss[accepted] >= 0).all()):\n",
            "    if False:\n", AGS, expect=("test_contract",)),
     Mutant(AG, "rows[int(rng.integers(len(rows)))]", "rows[0]", AGG, expect=("test_one_sample_per_group",)),
+    # Hardening of #138 after cd6a9da (record and scorer binding, orientation, masked input; 2026-12-23):
+    # each guard removed alone must turn its own test red.
+    Mutant(AG, '        if record["record_digest"] != _record_digest(record):\n', "        if False:\n", AGB,
+           expect=("test_every_changed_field_is_noticed",)),
+    Mutant(AG, '        if expected_record_digest is not None and not hmac.compare_digest(record["record_digest"],\n',
+           '        if False and not hmac.compare_digest(record["record_digest"],\n', AGB,
+           expect=("test_the_kept_digest_refuses_a_resealed_forgery",)),
+    Mutant(AG, "        if given != self.scorer:\n", "        if False:\n", AGB,
+           expect=("test_other_scorer_settings_are_refused",)),
+    Mutant(AG, "        self.check_scorer(scorer)\n", "        pass\n", AGB,
+           expect=("test_other_scorer_settings_are_refused",)),
+    Mutant(AG, "    first.check_scorer(scorer)\n", "    pass\n", AGB,
+           expect=("test_other_scorer_settings_are_refused",)),
+    Mutant(AG, '"reference_sha256": self._digest}', '"reference_sha256": None}', AGB,
+           expect=("test_knn_settings_name_every_parameter_of_a_score", "test_other_scorer_settings_are_refused")),
+    Mutant(AG, 'dtype="<f8", order="C") + 0.0  # -0.0 -> 0.0', 'dtype="<f8", order="C")', AGB,
+           expect=("test_knn_settings_name_every_parameter_of_a_score",)),
+    Mutant(AG, "        if np.ma.getmaskarray(values).any():\n", "        if False:\n", AGO,
+           expect=("test_masked_entries_are_refused",)),
+    Mutant(AG, "        p = np.where(combined <= self.threshold, np.maximum(p, above), np.minimum(p, not_above))\n", "",
+           AGO, expect=("test_p_value_decides_like_the_gate",)),
+    Mutant(AG, "        not_above = nearest if Fraction(nearest) <= self.alpha else math.nextafter(nearest, 0.0)\n",
+           "        not_above = nearest\n", AGO, expect=("test_p_value_decides_like_the_gate",)),
+    Mutant(AG, "        _check_gate(self)\n", "        pass\n", AGO, expect=("test_every_construction_is_checked",)),
+    Mutant(AG, "    tested = finite & ~hard & known\n", "    tested = finite\n", AGO,
+           expect=("test_all_public_fields_tell_the_same_decision",)),
+    Mutant(AG, "        if reference != gate.reference_groups:\n", "        if False:\n", AGI,
+           expect=("test_external_split_prevents_null_downgrade",)),
+    Mutant(AG, "        gate.check_scorer(expected_scorer)\n", "        pass\n", AGI,
+           expect=("test_external_scorer_checked",)),
+    Mutant(AG, "            if not seen.isdisjoint(g.calibration_groups):\n", "            if False:\n", AGI,
+           expect=("test_mondrian_duplicate_groups",)),
+    Mutant(AG, "    if len(labels) != len(raw):\n", "    if False:\n", AGI,
+           expect=("test_duplicated_labels_in_record",)),
+    Mutant(AG, "    if isinstance(values, np.ndarray) and values.ndim != 1:\n", "    if False:\n", AGI,
+           expect=("test_zero_dimensional_labels",)),
+    Mutant(AG, "        if g.stratum is not None and g.stratum != key:\n", "        if False:\n", AGM,
+           expect=("test_a_gate_is_refused_under_another_stratum",)),
+    # k-NN kernel with a fixed order of summation (2026-12-23): another order changes bits.
+    Mutant(AG, "[math.fsum(row) / nearest.shape[1] for row in nearest.tolist()]", "nearest.mean(axis=1)", AGK,
+           expect=("test_the_mean_does_not_rely_on_the_order_partition_returns",
+                   "test_scores_follow_the_fixed_order_of_summation")),
+    Mutant(AG, "                for j in range(dim):\n", "                for j in reversed(range(dim)):\n", AGK,
+           expect=("test_scores_follow_the_fixed_order_of_summation",)),
+    # pairwise sum along the contiguous axis (the order before 2026-12-23); (columns * columns).sum(axis=0)
+    # would be an equivalent mutant: numpy adds the rows of a (dim, N) array one after another.
+    Mutant(AG, "        return np.sqrt(total)\n",
+           "        return np.sqrt((np.ascontiguousarray(columns.T) ** 2).sum(axis=1))\n", AGK,
+           expect=("test_scores_follow_the_fixed_order_of_summation",)),
+    Mutant(AG, "        if q.shape[1] != self._shape[1]:\n", "        if False:\n", AGB,
+           expect=("test_knn_scorer_prepares_the_reference_once",)),
+    Mutant(AG, "        return _scores_against(self._columns, q, _row_norms(q), self._k, self._normalize, "
+               "exclude_self=False)\n",
+           "        return knn_novelty_scores(np.ascontiguousarray(self._columns.T), q, self._k, "
+           "normalize=self._normalize)\n", AGB, expect=("test_knn_scorer_prepares_the_reference_once",)),
 )
 
 
@@ -1557,7 +1627,14 @@ def _run_tests(test: str) -> subprocess.CompletedProcess:
         cwd=TOOLKIT,
         capture_output=True,
         text=True,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},  # a mutated module is never cached
     )
+
+
+def _drop_bytecode(path: pathlib.Path) -> None:
+    """Delete every cached .pyc of ``path`` (any interpreter tag or optimisation level)."""
+    for cached in (path.parent / "__pycache__").glob(f"{path.stem}.*.pyc"):
+        cached.unlink(missing_ok=True)
 
 
 def _tests_ran(output: str) -> int:
@@ -1663,11 +1740,13 @@ def run_mutant_detail(mutant: Mutant) -> tuple[str, list[str]]:
     if reason is not None:
         print(f"    INVALID before running: {reason}")
         return "INVALID", []
+    _drop_bytecode(path)  # same size and mtime second as an earlier mutant would reuse its bytecode
     path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
     try:
         result = _run_tests(mutant.test)
     finally:
         path.write_text(original, encoding="utf-8")
+        _drop_bytecode(path)
     return judge(result.returncode, result.stderr + result.stdout, mutant.expect)
 
 

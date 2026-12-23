@@ -133,6 +133,15 @@ row never fails the batch.
   near alpha. For any other level the float p can be wrong at equality; use
   `at_alpha(level).decide(...)`. Write a policy on p as "accept if p > level",
   never as "else accept" after `p <= level`: NaN fails both comparisons.
+- **Many queries at once:** the guarantee is per group (and so per sample), not
+  for a list of flagged groups. To report novelties among many test groups with a
+  false discovery rate, take the group p-value (the p of the group maximum, which
+  is the smallest p of its samples; a group with a NaN p abstains as a whole and
+  is reported apart) and apply Benjamini-Hochberg across groups:
+  conformal p-values of independent test points that share one calibration set
+  are positively dependent (PRDS), so BH keeps its FDR level (Bates et al. 2023).
+  The samples of one group are not independent test points; do not run BH or
+  Fisher's combination over them.
 - **hard_reject** is outside the guarantee. It is for fixed physical
   admissibility (a parameter outside the solver contract, a negative
   conductivity), not for a hull of the reference data: an empirical box of 50
@@ -278,15 +287,54 @@ T1 numbers exist.
 rows, the definition of PhysicsNeMo 2.3.0 `KNNScorer` (k capped at N, rows
 divided by `||x|| + 1e-8` when `normalize`, leave-one-out excludes only the row
 itself and caps k at N - 1), computed exactly from coordinate differences in
-float64 blocks of at most 2^22 elements. Non-finite rows or norms score +inf.
+blocks of at most 2^16 query x reference distances (about 1 MiB). Non-finite rows
+or norms score +inf.
+
+**Fixed order of summation (2026-12-23).** Squared differences and squared norms
+are added feature by feature in column order with elementwise IEEE operations, and
+the k nearest distances are added exactly (`math.fsum`, then one division). No
+reduction of numpy decides the order of a sum, so a score has the same bits for
+every block size, numpy version, SIMD width and for any order in which
+`np.partition` returns the k nearest (numpy leaves that order undefined). Tested
+bit for bit against plain Python floats in that order. Before, the distances used
+numpy's pairwise sum over the features and `mean` over the k nearest; the change
+moved scores by at most a few ulp: the input-check oracle (section 9) reproduces
+parts B-F bit for bit, and the largest difference to PhysicsNeMo `KNNScorer`
+stayed 1.78e-15 (five of the 16 parity values became smaller, none larger;
+`results/2026-12-23_abstain-gate-input-check.json` beside the file of 2026-12-21).
+
+**Cost** (`scripts/bench_abstain_gate.py --reps 15`,
+`results/2026-12-23_abstain-gate-benchmark.json`; Linux container, 4 cores, Python
+3.12.3, numpy 2.5.3, torch 2.6.0 with 4 threads; median in ms, 1000 queries, k = 10,
+normalize=True; machine dependent, the JSON carries the interquartile ranges):
+
+| N x dim | this kernel (numpy) | PhysicsNeMo kernel (exact `cdist` + `topk`) | `cdist` matrix product | largest difference |
+|---|---|---|---|---|
+| 2000 x 8 | 36.0 | 5.3 | 3.4 | 2.2e-16 |
+| 2000 x 64 | 189.1 | 20.8 | 5.7 | 4.4e-16 |
+| 20000 x 8 | 212.9 | 74.8 | 60.0 | 1.7e-16 |
+| 20000 x 64 | 992.8 | 229.6 | 64.2 | 4.4e-16 |
+
+The numpy kernel needed at most 20 MiB beyond its inputs in these runs, mostly the
+normalised copy of the reference (N x dim x 8 bytes; `tracemalloc`; 34-45 MiB
+with the former blocks of 2^22 elements, which were also 1.2-6.2 times slower). It
+stays 3-9 times slower than the PhysicsNeMo kernel (multi-threaded torch); a caller
+with large N who can depend on torch may score with that kernel, bind its
+settings with `scorer=` and accept differences of a few 1e-16. `KnnScorer` prepares
+its reference once (31 ms for 20000 x 64, SHA-256 included), so one query costs 1.2
+ms and ten 9.5 ms there. The gate itself is cheap: `calibrate_abstain_gate` on
+10 000 rows in 2000 groups 11 ms, `decide` on 100 000 rows 21 ms, `decide_mondrian`
+with 4 strata 56 ms, `to_dict` + `from_dict` 3.4 ms.
 `normalize=True` keeps only the direction of a feature vector; for physical
 inputs whose magnitude matters use standardized features with
 `normalize=False`, or add the magnitude as its own component.
 
-`KnnScorer(reference, k, normalize=...)` keeps its own copy of the reference; its
-`score` and its `settings` (definition, effective k, normalize and offset, shape and
-SHA-256 of the reference rows in order) come from one object. Leave-one-out scores
-are not reachable through it (section 4, step 2).
+`KnnScorer(reference, k, normalize=...)` keeps its own copy of the reference,
+prepared once (normalised, as feature columns); its `score` (the same bits as
+`knn_novelty_scores` on that reference) and its `settings` (definition, effective
+k, normalize and offset, shape and SHA-256 of the reference rows in order) come
+from one object. Leave-one-out scores are not reachable through it (section 4,
+step 2).
 
 ## 11. Record
 
@@ -303,7 +351,15 @@ The same contract is checked on every construction of an `AbstainGate`.
   fields except itself and the two label lists, which their own digests bind. It
   detects accidental change (an edited scale, a mixed-up field), **not deliberate
   forgery**: whoever edits a record can recompute it. Against that, keep the
-  digest in the experiment manifest and compare.
+  digest apart from the record (experiment manifest) and read the record with
+  `from_dict(record, expected_record_digest=kept)` or
+  `from_split_record(..., expected_record_digest=kept)`: a record with another
+  digest, a resealed one included, is refused (tested; constant-time comparison).
+  The canonical JSON is Python's `json.dumps(core, sort_keys=True,
+  ensure_ascii=True, allow_nan=False)` with its default separators and Python's
+  shortest float repr. It is not RFC 8785 (JCS): a verifier in another language
+  must reproduce Python's form (`1e-08`, where JCS writes `1e-8`; the k-NN settings
+  carry `norm_eps = 1e-08`).
 - **Labels:** both lists or none. A record without labels scores, but
   `check_test_groups` refuses it. Where the splits are at hand, read the record
   with `from_split_record(record, expected_calibration=..., expected_reference=...,
@@ -338,3 +394,8 @@ The same contract is checked on every construction of an `AbstainGate`.
 - Traub et al. (2024), NeurIPS, arXiv:2407.01032 (AUGRC, limits of AURC).
 - Sun, Ming, Zhu, Li (2022), Out-of-distribution detection with deep nearest neighbors, ICML, arXiv:2204.06507.
 - NVIDIA PhysicsNeMo v2.3.0 CHANGELOG (guardrails removed, `KNNScorer`), `physicsnemo/experimental/uq/ood/distance.py`.
+  2.3.0 is still the newest release on PyPI (`nvidia-physicsnemo`, checked 2026-12-23).
+- Benjamini, Hochberg (1995), Controlling the false discovery rate, J. R. Statist. Soc. B 57(1) (section 5, many queries).
+- Rundgren, Jordan, Erdtman (2020), RFC 8785, JSON Canonicalization Scheme (JCS); the record's canonical form is not JCS (section 11).
+- Goldberg (1991), What every computer scientist should know about floating-point arithmetic, ACM Comput. Surv. 23(1);
+  Shewchuk (1997), adaptive precision floating-point arithmetic (exact sums, the method behind `math.fsum`), section 10.
