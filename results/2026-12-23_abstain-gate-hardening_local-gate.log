@@ -206,4 +206,24 @@ K. Fifth round: the review of GPT (007acc2 Pruefpaket 00781cb3 Rev9, at 4bfe971 
     Gate mutants M486-M545: 60/60 KILLED, each by its expected test. Oracle output byte-identical, falsify 28/28.
  K6 Cost, interleaved A/B of 5a99c44 and this head (21 reps): to_dict + from_dict 1.37 -> 2.36 ms (the copies of 2000
     labels and maxima), calibrate 11.1 -> 12.1 ms, decide, Mondrian and KnnScorer.score 0.97-1.01x.
+ K7 Primary sources: Python docs, dataclasses ("It is not possible to create truly immutable Python objects ...
+    frozen=True ... emulate immutability") and data model ("The value of an immutable container object that contains
+    a reference to a mutable object can change when the latter's value is changed"); docs.python.org/3/library/
+    dataclasses.html, docs.python.org/3/reference/datamodel.html. Python 3.12.3 here: str(E.A), format(E.A) and
+    f"{E.A}" of class E(str, Enum) all give 'E.A', str.__str__(E.A) gives 'geb1'; np.asarray of an object whose
+    __array__ returns a MaskedArray gives a plain ndarray, np.asanyarray keeps the MaskedArray (numpy 2.5.3).
+ K8 Gemini's Wissenstransfer v3 (01:09 UTC) asks for N3 "typfest (isinstance(label, str))": done that way (J2). Its
+    PR-AUDIT-1223-20 (round a binary-search start down) names hexa-ntk as a target; not applicable here:
+    min_calibration_groups is exact in Fraction, calibration_groups_for_conditional_validity scans every n linearly.
+
+L. Final head 83e2d23 (code), 2026-12-23
+ L1 Full mutation probe in a git worktree at 83e2d23, no other CPU load: baseline green, 545/545 KILLED, exit 0,
+    01:10:37-02:42:04 UTC (91 min), results/2026-12-23_full-probe-abstain-gate-reviews.log. Every mutant with an
+    expectation killed by its expected test.
+ L2 python scripts/ci_local.py --group all at 83e2d23 (verify-pins): 20/20 steps green, exit 0, 02:43-02:54 UTC
+    (a first run was cut off by a container restart and repeated in full). Toolkit unit tests + coverage: Ran 1776,
+    OK (skipped=8), total branch coverage 95 %; FV solver + reference case 126/126 under each of 5 OpenBLAS kernels;
+    multi-rank jobs 91 OK; GINO smoke 69 OK; DCP (3 steps) and stateful-loader evidence (num-workers 0 and 2) green.
+ L3 GitHub CI at 83e2d23: 5/5 success (gate, tests (cpu), stacked gate, stacked tests (cpu), GINO smoke); PR
+    mergeable_state clean. The commit with this section changes only README.md and results/.
 
