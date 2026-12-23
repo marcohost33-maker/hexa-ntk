@@ -561,10 +561,15 @@ fi
     # ci.yml job "tests (cpu)"
     Step("tests: install (cpu-only torch)", "required", _INSTALL_CPU),
     Step("tests: engine doctests + selftests", "required", "python scripts/engine_gate.py"),
+    # PR #91 was squash-merged: only refs/pull/91/head reaches its pinned commit, so no clone
+    # carries it; the toolkit suite requires it (HEXANTK_REQUIRE_PR91_COMMIT=1). No --depth:
+    # on a full local clone it would graft the commit and make the clone shallow.
+    Step("tests: fetch the real PR #91 commit for the R5 replay", "required",
+         "git fetch --no-tags origin 1a54cd8d9326e762ee493d3fc8d9a80202174304"),
     Step("tests: toolkit unit tests + coverage", "required", """\
 python -m coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py" -v
 python -m coverage report
-"""),
+""", env=(("HEXANTK_REQUIRE_PR91_COMMIT", "1"),)),
     Step("tests: FV solver + reference case across OpenBLAS kernels", "required", """\
 kernels="Prescott Sandybridge Haswell Zen"
 if grep -qw avx512f /proc/cpuinfo && grep -qw avx512bw /proc/cpuinfo \\

@@ -1,0 +1,104 @@
+# PR #91 real replay: skipped in every CI run, now fetched and required
+# 2026-12-23, Linux container, Python 3.12.3, torch 2.6.0+cu124 (CPU), numpy 2.5.3, git 2.43.0
+# Base: main 1b1be36 (#138). Branch claude/hexa-ntk-analysis-optimization-9driep.
+
+A. Finding (audit of the 8 skips of the toolkit suite, Digi lesson "is the reason still true?")
+ A1 ci_local --group all at 83e2d23 (results/2026-12-23_abstain-gate-hardening_local-gate.log L2) reported
+    "Ran 1776, OK (skipped=8)". The skips:
+    - 2x setUpClass test_ddp_hex_v3.TestCollectiveOrderCheck / ...ThreeRanks: "only under
+      TORCH_DISTRIBUTED_DEBUG=DETAIL"; both classes run in the step "multi-rank jobs under collective-consistency
+      checks" (ci.yml, env DETAIL). Reason true.
+    - 1x test_spectral_audit_hex_v3.TestCodexFollowup76.test_cuda_callable: "needs CUDA"; CPU runners. Reason true.
+    - 5x test_r5_real_pr91_replay.TestRealCommit: "real PR #91 commit object absent (shallow checkout)".
+      Reason FALSE: this container's clone is not shallow (git rev-parse --is-shallow-repository = false) and still
+      lacks 1a54cd8. PR #91 was squash-merged 2026-11-30 (merge f221d26, head 6f75efe); 1a54cd8 is an ancestor of
+      refs/pull/91/head only (git merge-base --is-ancestor: yes; git branch -r --contains: only the fetched PR ref).
+      No CI workflow fetched it, so the five tests never ran in CI.
+ A1b The GitHub job "tests (cpu)" on main 1b1be36 (run 51234522883, job 158255702032, log read via the API):
+    "Ran 1776 tests ... OK (skipped=25)". Per reason:
+    - 16x "optional neuraloperator backend not installed": all in test_gino_adapter_hex_v3 / test_gino_training_hex_v3;
+      the gate job installs the backend and runs -p "test_gino_*_hex_v3.py" (required GINO smoke). Covered there.
+    - 5x "real PR #91 commit object absent (shallow checkout)": the finding; run nowhere.
+    - 2x DETAIL, 1x CUDA: as above.
+    - 1x "PyYAML not installed (differential oracle only)": test_ci_parity.TestReader.test_reader_agrees_with_pyyaml,
+      by design (ci_local.py docstring: PyYAML is not installed in CI; the test compares the reader with it where it
+      is). It ran in this container's chain.
+ A2 With the object fetched (git fetch origin +refs/pull/91/head) the unchanged test module at 1b1be36:
+    Ran 11 tests, OK; the five TestRealCommit tests pass.
+
+B. Fetch command (measured)
+ B1 Fresh shallow clone like actions/checkout (git clone --depth=1 --no-tags, main 1b1be36):
+    git fetch --no-tags --depth=1 origin 1a54cd8...  -> rc 0, 0.68 s, tests 11 OK.
+ B2 Fresh FULL clone (201 commits): the same --depth=1 fetch grafts 1a54cd8 and turns the clone shallow
+    (is-shallow false -> true, .git/shallow 1 line). Not acceptable for ci_local on a developer clone.
+ B3 Without --depth: shallow clone rc 0, 0.72 s, .git 2.8 MB, 1a54cd8 with its 146 ancestors, tests 11 OK;
+    full clone stays full (is-shallow false). Chosen: git fetch --no-tags origin 1a54cd8... (public repo, no
+    credentials, persist-credentials: false unchanged).
+
+C. Change
+ C1 src/toolkit/test_r5_real_pr91_replay.py: the import-time skipUnless is gone; TestRealCommit.setUpClass raises
+    what _pr91_commit_missing returns: None (commit there), SkipTest with the true reason and the fetch command
+    (HEXANTK_REQUIRE_PR91_COMMIT unset or "0"), AssertionError (="1"); any other value is a ValueError, so a typo
+    cannot turn the required replay back into a skip. +5 tests (TestPr91ReplayIsRequiredInCi), one of them derived
+    from the workflow files: every job that runs the full toolkit suite must set the variable to 1 and fetch the
+    commit in an earlier step.
+ C2 .github/workflows/ci.yml (tests (cpu)) and gino-smoke.yml (stacked tests (cpu)): fetch step before the toolkit
+    suite, env HEXANTK_REQUIRE_PR91_COMMIT: "1" on it. scripts/ci_local.py mirrors both (parity guard 0 findings).
+ C3 src/toolkit/test_ci_parity.py: the negative control "new line inside a block" now reports the step's env in the
+    key (guard red as before, exact text updated).
+ C4 SOURCES.md +3 rows (E6754D92E9AC4FC8, B2C34191726DDF42, 66B0049C8A644FA4); verify_sources PASS (71+22+30).
+    README 1778 -> 1783 tests (3 places, test_readme_unit_test_count_current OK); ROADMAP entry under Erledigt.
+
+D. Falsification (fresh shallow clone of main 1b1be36 with the changed files copied in)
+ == V1 fresh shallow clone (depth 1, main 1b1be36), changed files copied, NO fetch
+ shallow=true commit present: no
+ -- V1a variable unset:
+ OK (skipped=1)
+ -- V1b HEXANTK_REQUIRE_PR91_COMMIT=1:
+ ERROR: setUpClass (test_r5_real_pr91_replay.TestRealCommit)
+ AssertionError: real PR #91 commit 1a54cd8 absent: PR #91 was squash-merged, so only refs/pull/91/head reaches it and no clone carries it (shallow or full); fetch it with: git fetch --no-tags origin 1a54cd8d9326e762ee493d3fc8d9a80202174304. HEXANTK_REQUIRE_PR91_COMMIT=1 requires the real replay
+ FAILED (errors=1)
+ -- V1c HEXANTK_REQUIRE_PR91_COMMIT=true (typo):
+     raise ValueError(f'{PR91_REQUIRED_ENV} must be unset, "0" or "1", got {value!r}')
+ ValueError: HEXANTK_REQUIRE_PR91_COMMIT must be unset, "0" or "1", got 'true'
+ FAILED (errors=1)
+ == V2 the workflow's own fetch command, then required mode
+ fetch rc=0
+ test_candidate_carries_every_guard_and_the_original_is_untouched (test_r5_real_pr91_replay.TestRealCommit.test_candidate_carries_every_guard_and_the_original_is_untouched) ... ok
+ test_extra_module_old_passes_new_refuses (test_r5_real_pr91_replay.TestRealCommit.test_extra_module_old_passes_new_refuses) ... ok
+ test_full_verification_passes_and_claims_nothing_more (test_r5_real_pr91_replay.TestRealCommit.test_full_verification_passes_and_claims_nothing_more) ... ok
+ test_manifest_stays_on_hold (test_r5_real_pr91_replay.TestRealCommit.test_manifest_stays_on_hold) ... ok
+ test_one_changed_byte_in_an_unpinned_module_old_passes_new_refuses (test_r5_real_pr91_replay.TestRealCommit.test_one_changed_byte_in_an_unpinned_module_old_passes_new_refuses) ... ok
+ Ran 16 tests in 0.907s
+ OK
+ == V3 workflow copy without the env on the toolkit step (ci.yml)
+ FAIL: test_every_workflow_job_running_the_toolkit_suite_fetches_and_requires_the_commit (test_r5_real_pr91_replay.TestPr91ReplayIsRequiredInCi.test_every_workflow_job_running_the_toolkit_suite_fetches_and_requires_the_commit) (workflow='ci.yml', job='tests', line=86)
+ AssertionError: ('HEXANTK_REQUIRE_PR91_COMMIT', '1') not found in ()
+ FAILED (failures=1)
+ == V4 workflow copy without the fetch step (gino-smoke.yml)
+ FAIL: test_every_workflow_job_running_the_toolkit_suite_fetches_and_requires_the_commit (test_r5_real_pr91_replay.TestPr91ReplayIsRequiredInCi.test_every_workflow_job_running_the_toolkit_suite_fetches_and_requires_the_commit) (workflow='gino-smoke.yml', job='tests', line=67)
+ AssertionError: [] is not true : gino-smoke.yml/tests: no "git fetch --no-tags origin 1a54cd8d9326e762ee493d3fc8d9a80202174304" before line 67
+ FAILED (failures=1)
+ == V5 restored copy: parity + meta tests
+ [ci_local] parity: 60 workflow commands, 0 finding(s)
+ OK
+
+E. Expected effect on CI: "tests (cpu)" skips 25 -> 20, this container's chain 8 -> 3 (the five TestRealCommit tests run); a removed fetch, a
+   removed variable or a moved commit turns "tests (cpu)" red instead of skipping.
+
+F. Local chain on the change (python scripts/ci_local.py, group required, verify-pins), 14:46:42-14:57:37 container clock
+ F1 parity: 60 workflow commands, 0 findings; 11/11 steps green, exit 0.
+ F2 "tests: fetch the real PR #91 commit for the R5 replay": rc 0 (From github.com ... 1a54cd8 -> FETCH_HEAD).
+ F3 toolkit unit tests + coverage (HEXANTK_REQUIRE_PR91_COMMIT=1): Ran 1781 tests, OK (skipped=3) -- 1783 discovered,
+    two DETAIL-only classes skip in setUpClass; the 3 skips are 2x DETAIL and 1x CUDA. TestRealCommit 5/5 ok.
+    Total branch coverage 95 % (unchanged). FV 126 OK under each of 5 OpenBLAS kernels, multi-rank 91 OK.
+ F4 ruff clean, verify_sources PASS (71 + 22 + 30), test_hex_timestep_contract OK (README count 1783).
+
+G. GitHub CI on the PR head d7f7530 (#139), job logs read via the API
+ G1 ci / "tests (cpu)" (run 51362679742, job 158686819368): fetch step "* branch 1a54cd8... -> FETCH_HEAD";
+    Ran 1781 tests, OK (skipped=20); TestRealCommit 5/5 ok. Skips: 16 GINO backend, 2 DETAIL, 1 CUDA, 1 PyYAML.
+ G2 phase1-adapter-checks / "stacked tests (cpu)" (run 51362679702, job 158686838421): same fetch line;
+    Ran 1781 tests, OK (skipped=20); TestRealCommit 5/5 ok; same skip census.
+ G3 All six checks success: gate, tests (cpu), stacked gate, stacked tests (cpu), GINO smoke, zizmor workflow audit.
+    Prediction E (25 -> 20 skips) confirmed.
+

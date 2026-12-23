@@ -22,6 +22,23 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Echter PR-#91-Replay lief nie in CI (2026-12-23, Lehre aus Digi PR #63 "Ausnahmen regelmaessig fragen: ist der
+  Grund noch wahr?").** `test_r5_real_pr91_replay.TestRealCommit` (5 Tests: der dokumentierte Befehlsaufbau gegen den echten
+  Commit 1a54cd8 der Vorregistrierungs-Linie) war mit `skipUnless(... 'shallow checkout')` in jedem CI-Lauf und in jeder
+  lokalen Kette uebersprungen -- 5 der 25 Skips im GitHub-Job "tests (cpu)" auf main 1b1be36 (die anderen 20 haben
+  einen wahren Grund und laufen anderswo: 16 GINO-Tests im `gate`-Job mit Backend, 2 im DETAIL-Schritt, 1 CUDA, 1
+  PyYAML-Orakel lokal). Der Grund stimmte nicht: PR #91 wurde squash-gemergt,
+  1a54cd8 ist nur von `refs/pull/91/head` erreichbar, also traegt ihn auch ein voller Klon nicht. Gemessen: nach
+  `git fetch --no-tags origin 1a54cd8...` laufen alle 5 gruen (flacher Klon wie in CI: 0.7 s, 2.8 MB). Umgesetzt: die
+  Klasse entscheidet in `setUpClass`; CI (`ci.yml` "tests (cpu)", `gino-smoke.yml` "stacked tests (cpu)") und
+  `scripts/ci_local.py` holen den Commit per SHA (ohne `--depth`, das macht einen vollen lokalen Klon flach -- gemessen)
+  und setzen `HEXANTK_REQUIRE_PR91_COMMIT=1`: ein fehlendes Objekt ist dort ein Fehler, kein Skip; jeder andere Wert als
+  leer/0/1 wird abgelehnt. +5 Tests, darunter einer, der aus den Workflow-Dateien ableitet, dass jeder Job mit der
+  Toolkit-Suite den Commit holt und verlangt. Gegenproben (flacher Klon ohne Abruf, Tippfehler im Wert, Workflow ohne
+  Variable, Workflow ohne Abruf) alle rot aus dem richtigen Grund. Die uebrigen 3 Skips sind echt (2x nur unter
+  `TORCH_DISTRIBUTED_DEBUG=DETAIL`, im Mehr-Rang-Schritt gelaufen; 1x CUDA).
+  _Evidenz:_ `results/2026-12-23_pr91-replay-required_local-gate.log`.
+
 - [x] **Conformal-ABSTAIN-Gate als Instrument (2026-12-21, PROPOSED, nicht Teil der Vorregistrierung).** Anlass: Input
   "Technische Gesamtpruefung NIGIN / HEXA-GENPIX" (2026-12-21), Abschnitt 3.5 / Stufe 2 schlug ein
   PhysicsNeMo-2.3-Gate "in hexa-ntk einbauen" vor. Geprueft und korrigiert statt uebernommen:
