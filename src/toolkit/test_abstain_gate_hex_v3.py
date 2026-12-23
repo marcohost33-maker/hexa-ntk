@@ -860,6 +860,45 @@ class TestIndependentAudit(unittest.TestCase):
         self.g = calibrate(range(9), reference_groups=["held"])
         self.r = self.g.to_dict(include_group_labels=True)
 
+    def test_what_is_passed_in_cannot_change_the_gate_later(self):
+        # GPT HX-01 (2026-12-23): a list given to dataclasses.replace stayed the gate's own, and setting
+        # scales[0] = 10 afterwards made the calibrated threshold 8 accept the score 9.
+        gate = calibrate_abstain_gate(range(9), range(9), "1/10", scorer=None)
+        scales = [1.0]
+        scaled = dataclasses.replace(gate, component_scales=scales)
+        scales[0] = 10.0
+        self.assertEqual(scaled.decide([8.0, 9.0]).reasons, ("accept", "novelty"))
+        maxima, names, sizes = list(gate.calibration_maxima), ["x"], [1, 1]
+        rebuilt = dataclasses.replace(gate, calibration_maxima=maxima, component_names=names, group_size_range=sizes)
+        maxima[-1], names[0], sizes[1] = 1e9, "y", 99
+        self.assertEqual((rebuilt.threshold, rebuilt.calibration_maxima, rebuilt.component_names,
+                          rebuilt.group_size_range), (8.0, gate.calibration_maxima, ("x",), (1, 1)))
+        # (1 + 0) / (9 + 1), one float step below alpha = 1/10 (rounded to decide like the gate); 0.2 if 1e9 counted
+        self.assertAlmostEqual(rebuilt.p_values([8.5])[0], 0.1, places=12)
+        self.assertEqual(rebuilt.decide([9.0]).reasons, ("novelty",))
+        held, groups = {"held"}, set(self.g.calibration_groups)
+        labelled = dataclasses.replace(self.g, reference_groups=held, calibration_groups=groups)
+        held.add("0")
+        groups.discard("0")
+        with self.assertRaisesRegex(GroupLeakageError, "'0'"):
+            labelled.check_test_groups(["0"])
+        self.assertEqual(labelled.reference_groups, frozenset({"held"}))
+
+        class Building(str, enum.Enum):
+            A = "geb1"
+
+        plain = dataclasses.replace(gate, component_scales=np.array([2.0]), threshold=np.float64(8.0),
+                                    stratum=Building.A, alpha=Fraction(1, 10), rank=np.int64(9),
+                                    component_names=(Building.A,))
+        self.assertEqual([type(v) for v in (plain.threshold, plain.component_scales[0], plain.stratum,
+                                            plain.component_names[0], plain.rank)], [float, float, str, str, int])
+        self.assertIs(type(plain.component_scales), tuple)
+        for change in ({"component_scales": ["2"]}, {"component_scales": [True]}, {"calibration_maxima": None},
+                       {"component_scales": {"x": 1.0}}, {"threshold": "8"}, {"calibration_groups": ["0"]},
+                       {"reference_groups": {0}}, {"group_size_range": [1.5, 2]}):
+            with self.subTest(change=change), self.assertRaises(GateContractError):
+                dataclasses.replace(self.g, **change)
+
     def test_reference_marker_mandatory(self):
         del self.r["reference_groups"], self.r["reference_digest"]
         with self.assertRaises(GateContractError):
@@ -1217,6 +1256,9 @@ class TestDecisionOrientation(unittest.TestCase):
             np.testing.assert_array_equal(decision.p_values > float(self.gate.alpha), accepted)
             self.assertEqual(decision.coverage, float(np.mean(accepted)))
             self.assertEqual(decision.reason_counts()["accept"], sum(accepted))
+            for name in ("abstain", "combined_scores", "thresholds", "p_values"):  # no field edited out of step
+                with self.subTest(field=name), self.assertRaises(ValueError):
+                    getattr(decision, name)[0] = getattr(decision, name)[1]
 
     def test_nan_threshold_never_accepts(self) -> None:
         for name in ("single", "mondrian"):

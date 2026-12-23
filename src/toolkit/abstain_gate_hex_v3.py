@@ -618,7 +618,9 @@ class AbstainGate:
     by ``to_dict`` only on request. ``scorer`` is the canonical JSON of the scorer
     settings, None for a gate that was explicitly calibrated without them; ``stratum``
     is the stratum of a ``calibrate_mondrian`` gate. Every construction
-    (``dataclasses.replace`` included) re-checks the contract.
+    (``dataclasses.replace`` included) copies the fields into immutable plain values
+    (tuples of float / int / str, frozensets of str, Fraction) and re-checks the
+    contract, so a list or set passed in and changed later cannot change the gate.
     """
 
     alpha: Fraction
@@ -636,6 +638,8 @@ class AbstainGate:
     reference_groups: Optional[frozenset] = None
 
     def __post_init__(self) -> None:
+        for name, value in _frozen_fields(self).items():
+            object.__setattr__(self, name, value)
         _check_gate(self)
 
     @property
@@ -836,6 +840,55 @@ def _record_digest(record: Mapping[str, Any]) -> str:
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
+def _real_value(value: Any, name: str) -> float:
+    if _is_bool(value) or not isinstance(value, numbers.Real):
+        raise GateContractError(f"{name} must hold real numbers, got {value!r}")
+    return float(value)
+
+
+def _frozen_fields(gate: AbstainGate) -> Dict[str, Any]:
+    """Immutable plain copies of the fields (Equalita / GPT HX-01, 2026-12-23: a list given to
+    ``dataclasses.replace`` and changed afterwards changed the threshold the gate compared with)."""
+    def values(name: str, convert: Any) -> Tuple[Any, ...]:
+        value = getattr(gate, name)
+        if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Iterable):
+            raise GateContractError(f"{name} must be a sequence, got {value!r}")
+        return tuple(convert(v, name) for v in value)
+
+    def plain_str(value: Any, name: str) -> str:
+        if not isinstance(value, str):
+            raise GateContractError(f"{name} must be non-empty str, got {value!r}")
+        return str.__str__(value)
+
+    def labels(name: str) -> Optional[frozenset]:
+        value = getattr(gate, name)
+        if value is None:
+            return None
+        if not isinstance(value, (set, frozenset)):
+            raise GateContractError(f"{name} must be a set of str or None, got {type(value).__name__}")
+        return frozenset(plain_str(v, name) for v in value)
+
+    def optional_str(name: str) -> Any:
+        value = getattr(gate, name)
+        return str.__str__(value) if isinstance(value, str) else value  # anything else is refused by _check_gate
+
+    return {
+        "alpha": Fraction(gate.alpha) if isinstance(gate.alpha, Fraction) else gate.alpha,
+        "rank": int(gate.rank) if isinstance(gate.rank, numbers.Integral) and not _is_bool(gate.rank) else gate.rank,
+        "threshold": _real_value(gate.threshold, "threshold"),
+        "calibration_maxima": values("calibration_maxima", _real_value),
+        "component_names": values("component_names", plain_str),
+        "component_scales": values("component_scales", _real_value),
+        "group_size_range": values("group_size_range", lambda v, name: _count(v, name)),
+        "calibration_digest": optional_str("calibration_digest"),
+        "reference_digest": optional_str("reference_digest"),
+        "scorer": optional_str("scorer"),
+        "stratum": optional_str("stratum"),
+        "calibration_groups": labels("calibration_groups"),
+        "reference_groups": labels("reference_groups"),
+    }
+
+
 def _check_gate(gate: AbstainGate) -> None:
     """The contract between the fields of a gate, whoever builds it (spec section 11)."""
     maxima = gate.calibration_maxima
@@ -926,9 +979,12 @@ def _decision(combined: np.ndarray, hard: np.ndarray, known: np.ndarray, thresho
     within = combined <= thresholds
     reasons = tuple(_reason(f, h, kn, w) for f, h, kn, w in zip(finite, hard, known, within))
     tested = finite & ~hard & known
-    return GateDecision(abstain=np.array([reason != "accept" for reason in reasons], dtype=bool), reasons=reasons,
-                        combined_scores=combined, thresholds=np.where(tested, thresholds, np.nan),
-                        p_values=np.where(tested, p_values, np.nan))
+    fields = {"abstain": np.array([reason != "accept" for reason in reasons], dtype=bool),
+              "combined_scores": np.array(combined, dtype=float),
+              "thresholds": np.where(tested, thresholds, np.nan), "p_values": np.where(tested, p_values, np.nan)}
+    for array in fields.values():
+        array.flags.writeable = False  # one decision: no field can be edited out of step with the others
+    return GateDecision(reasons=reasons, **fields)
 
 
 def _check_components(names: Tuple[str, ...], scales: Tuple[float, ...]) -> None:

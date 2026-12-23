@@ -182,3 +182,28 @@ J. Fourth round: the reviews of Equalita (PRUEFUNG2 at 4bfe971) and Gemini (cros
  J11 Not done: _group_labels takes about 60 % of calibrate (ABC isinstance per label); a fast path for plain int
     and str is possible but calibrate runs once per calibration (11 ms for 10 000 rows).
 
+K. Fifth round: the review of GPT (007acc2 Pruefpaket 00781cb3 Rev9, at 4bfe971 and 1c6f27c), 2026-12-23
+ It arrived on Drive (00:54 UTC) while the full probe ran at 5a99c44; the probe was stopped again and is repeated at
+ the head that carries this section.
+ K1 HX-01 P1, outside N1-N5: a frozen dataclass is only shallowly immutable. dataclasses.replace(gate,
+    component_scales=scales) kept the caller's list; scales[0] = 10 afterwards made the gate compare 9 / 10 with the
+    threshold 8 and accept (reproduced at 5a99c44: ('accept',)). Now __post_init__ copies every field into immutable
+    plain values before the contract check (_frozen_fields): tuples of float (threshold, maxima, scales; bool and
+    non-real refused), of str (names, str.__str__) and of int (group sizes), frozensets of str (labels; a list or a
+    non-str label refused), Fraction, plain str for digests, scorer and stratum. Also the arrays of a GateDecision
+    are read-only (abstain, combined_scores, thresholds, p_values), so no field can be edited out of step.
+    GPT's patch (patches/hexa-ntk.patch) does the same for scales, maxima, threshold, names and labels, without the
+    str / label checks and without the read-only decision.
+ K2 HX-02 P1 (hard_reject mask behind __array__) was already closed by _plain_array (J1); refused at 5a99c44.
+ K3 GPT's six HX controls of checks/cross.py, transcribed (its file needs the other repositories): all six as
+    expected at this head; at 5a99c44 HX/scale wrong; at 1c6f27c HX/scale, HX/hard mask and HX/enum wrong. GPT agrees
+    with J2: str Enum by its characters, 0 and "0" one group; typed groups would hide leaks.
+ K4 test_what_is_passed_in_cannot_change_the_gate_later (scales, maxima, names, group sizes, both label sets,
+    plain types after construction, eight refused inputs) and four read-only subtests in
+    test_all_public_fields_tell_the_same_decision; against 5a99c44 both red for that reason. 104 gate tests OK,
+    branch coverage 100 % (720 statements, 306 branches), ruff clean.
+ K5 Mutants M540-M545 (freezing loop, scales, maxima, reference labels, bool check, read-only flag); catalogue 545.
+    Gate mutants M486-M545: 60/60 KILLED, each by its expected test. Oracle output byte-identical, falsify 28/28.
+ K6 Cost, interleaved A/B of 5a99c44 and this head (21 reps): to_dict + from_dict 1.37 -> 2.36 ms (the copies of 2000
+    labels and maxima), calibrate 11.1 -> 12.1 ms, decide, Mondrian and KnnScorer.score 0.97-1.01x.
+

@@ -74,6 +74,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   heil (F1); N4 Test und Mutant fuer den Referenz-Vergleich; F4 alpha muss auch als float in (0, 1) liegen. F2
   (Record ohne Labels entscheidet) bleibt dokumentierte Grenze mit `from_split_record` und
   `expected_record_digest`. 103 Tests, 54/54 Gate-Mutanten KILLED, Katalog 539.
+  Danach GPT (Pruefpaket Rev9): HX-01 P1 -- eine an `dataclasses.replace` uebergebene Liste blieb von aussen
+  veraenderbar (`scales[0] = 10` liess die Schwelle 8 den Score 9 annehmen); jetzt kopiert jede Konstruktion die Felder
+  in unveraenderliche Werte, Entscheidungs-Arrays sind schreibgeschuetzt. HX-02 (Maske hinter `__array__` bei
+  `hard_reject`) war mit N1 schon geschlossen; GPTs sechs HX-Kontrollen bestehen. 104 Tests, 60/60 Gate-Mutanten,
+  Katalog 545.
   _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsproben 506/506 an 8685694 und a7ba293
   (`results/2026-12-21_full-probe-abstain-gate.log`, `results/2026-12-21_full-probe-abstain-gate-float-alpha.log`).
 

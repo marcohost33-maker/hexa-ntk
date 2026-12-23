@@ -365,7 +365,14 @@ bound), SHA-256 digests of the calibration and reference labels, the group size
 range and `record_digest`. Labels are written only with
 `include_group_labels=True`. The key set is closed. `from_dict` recomputes rank and
 threshold and checks every redundant field; a mismatch is a `GateContractError`.
-The same contract is checked on every construction of an `AbstainGate`.
+The same contract is checked on every construction of an `AbstainGate`
+(`dataclasses.replace` included), after the fields are copied into immutable plain
+values: tuples of float, int and str, frozensets of str, a `Fraction`. A list or set
+passed in and changed afterwards does not change the gate (2026-12-23, GPT HX-01:
+`replace(gate, component_scales=scales)`, then `scales[0] = 10`, made the
+threshold 8 accept the score 9). The arrays of a `GateDecision` are read-only, so
+no field can be edited out of step with the others. Loading a record of 2000
+groups costs about 1 ms more for the copies.
 
 - **`record_digest`** is the SHA-256 of the canonical JSON (sorted keys) of all
   fields except itself and the two label lists, which their own digests bind. It

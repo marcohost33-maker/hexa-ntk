@@ -1636,6 +1636,24 @@ MUTANTS = (
            "        if g.alpha != first.alpha:\n", AGM, expect=("test_gates_of_another_reference_are_refused",)),
     Mutant(AG, "    if not 0.0 < float(value) < 1.0:", "    if False:", AGR,
            expect=("test_alpha_must_stay_inside_zero_one_as_a_float",)),
+    # GPT HX-01 (2026-12-23): fields frozen on construction, decisions read-only.
+    Mutant(AG, "        for name, value in _frozen_fields(self).items():\n"
+           "            object.__setattr__(self, name, value)\n", "", AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, '"component_scales": values("component_scales", _real_value),',
+           '"component_scales": gate.component_scales,', AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, '"calibration_maxima": values("calibration_maxima", _real_value),',
+           '"calibration_maxima": gate.calibration_maxima,', AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, '"reference_groups": labels("reference_groups"),', '"reference_groups": gate.reference_groups,', AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, "    if _is_bool(value) or not isinstance(value, numbers.Real):\n"
+           "        raise GateContractError(f\"{name} must hold real",
+           "    if not isinstance(value, numbers.Real):\n        raise GateContractError(f\"{name} must hold real", AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, "        array.flags.writeable = False", "        pass", AGO,
+           expect=("test_all_public_fields_tell_the_same_decision",)),
 )
 
 
