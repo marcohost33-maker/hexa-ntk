@@ -6,8 +6,11 @@ says so. These tests close what that left open:
 * TestArchiveIsByteFaithful runs everywhere: a repository whose own configuration
   sets core.autocrlf=true must still yield the raw blobs.
 * TestRealCommit runs the documented command pair against the real commit, where
-  its object exists. A shallow CI checkout does not carry it; the skip is visible
-  and is not a pass.
+  its object exists. PR #91 was squash-merged, so its pinned commit is reachable
+  only from refs/pull/91/head: no clone carries it, shallow or full. CI fetches it
+  by SHA and sets HEXANTK_REQUIRE_PR91_COMMIT=1, which turns a missing object into a
+  failure; elsewhere the skip is visible and is not a pass. (Until 2026-12-23 the
+  class skipped in every CI run, under the wrong reason "shallow checkout".)
 
 PASS_FULL_TREE_INTEGRITY_ONLY is no approval of anything; see
 spec/PHASE1_R5_FULL_TREE_INTEGRITY_CONTRACT.md.
@@ -15,6 +18,7 @@ spec/PHASE1_R5_FULL_TREE_INTEGRITY_CONTRACT.md.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -43,6 +47,35 @@ def _has_commit(repo: Path, commit: str) -> bool:
     done = subprocess.run(['git', '-C', str(repo), 'cat-file', '-e', f'{commit}^{{commit}}'],
                           capture_output=True, check=False)
     return done.returncode == 0
+
+
+PR91_REQUIRED_ENV = 'HEXANTK_REQUIRE_PR91_COMMIT'
+PR91_FETCH = f'git fetch --no-tags origin {prep.PR_HEAD}'  # no --depth: it would make a full clone shallow
+
+
+def _pr91_required(environ) -> bool:
+    """Unset or "0": a missing commit is a visible skip; "1": it is a failure. Else an error.
+
+    Anything but the three values is refused, so a typo in CI ("true", "yes") cannot
+    quietly turn the required replay back into a skip.
+    """
+    value = environ.get(PR91_REQUIRED_ENV, '')
+    if value not in ('', '0', '1'):
+        raise ValueError(f'{PR91_REQUIRED_ENV} must be unset, "0" or "1", got {value!r}')
+    return value == '1'
+
+
+def _pr91_commit_missing(repo: Path, environ) -> Exception | None:
+    """None if the real PR #91 commit is there, else what TestRealCommit.setUpClass raises."""
+    required = _pr91_required(environ)
+    if _has_commit(repo, prep.PR_HEAD):
+        return None
+    reason = (f'real PR #91 commit {prep.PR_HEAD[:7]} absent: PR #91 was squash-merged, so only '
+              f'refs/pull/91/head reaches it and no clone carries it (shallow or full); '
+              f'fetch it with: {PR91_FETCH}')
+    if required:
+        return AssertionError(f'{reason}. {PR91_REQUIRED_ENV}=1 requires the real replay')
+    return unittest.SkipTest(f'{reason}. Real replay NOT run')
 
 
 def _small_repo(base: Path, *, attributes: str = '', autocrlf: bool = False) -> tuple[Path, str]:
@@ -165,11 +198,12 @@ class TestContractRefusesMalformedRowsCleanly(unittest.TestCase):
         self._assert_refused()
 
 
-@unittest.skipUnless(_has_commit(ROOT, prep.PR_HEAD),
-                     'real PR #91 commit object absent (shallow checkout): real replay NOT run')
 class TestRealCommit(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        missing = _pr91_commit_missing(ROOT, os.environ)
+        if missing is not None:
+            raise missing
         cls.tmp = tempfile.TemporaryDirectory(prefix='hexa-r5-real-')
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.prepared = Path(cls.tmp.name) / 'prepared'
@@ -229,6 +263,80 @@ class TestRealCommit(unittest.TestCase):
                      b'GUARDED_R4_NOT_COMPARABLE_TO_PR91_TIMINGS'):
             self.assertNotIn(text, original)
             self.assertIn(text, candidate)
+
+
+class TestPr91ReplayIsRequiredInCi(unittest.TestCase):
+    """The real replay must not fall back to a skip unnoticed (Digi lesson, 2026-12-23).
+
+    Until 2026-12-23 TestRealCommit skipped in every CI run: the pinned commit lives only
+    under refs/pull/91/head, and the reason printed ("shallow checkout") was not the cause.
+    """
+
+    def test_only_unset_zero_or_one_are_accepted(self):
+        self.assertIs(_pr91_required({}), False)
+        self.assertIs(_pr91_required({PR91_REQUIRED_ENV: '0'}), False)
+        self.assertIs(_pr91_required({PR91_REQUIRED_ENV: '1'}), True)
+        for value in ('true', 'yes', '01', ' 1', '1 ', '2', 'TRUE'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'must be unset, "0" or "1"'):
+                _pr91_required({PR91_REQUIRED_ENV: value})
+
+    def test_a_present_commit_runs_in_both_modes(self):
+        with patch(f'{__name__}._has_commit', return_value=True) as has:
+            self.assertIsNone(_pr91_commit_missing(ROOT, {}))
+            self.assertIsNone(_pr91_commit_missing(ROOT, {PR91_REQUIRED_ENV: '1'}))
+        has.assert_called_with(ROOT, prep.PR_HEAD)
+
+    def test_a_missing_commit_skips_with_the_true_reason_or_fails_when_required(self):
+        with patch(f'{__name__}._has_commit', return_value=False):
+            skip = _pr91_commit_missing(ROOT, {})
+            self.assertIs(type(skip), unittest.SkipTest)
+            self.assertIs(type(_pr91_commit_missing(ROOT, {PR91_REQUIRED_ENV: '0'})), unittest.SkipTest)
+            failure = _pr91_commit_missing(ROOT, {PR91_REQUIRED_ENV: '1'})
+            self.assertIs(type(failure), AssertionError)
+            with self.assertRaises(ValueError):
+                _pr91_commit_missing(ROOT, {PR91_REQUIRED_ENV: 'true'})
+        for message in (str(skip), str(failure)):
+            self.assertIn('squash-merged', message)
+            self.assertIn('refs/pull/91/head', message)
+            self.assertIn(PR91_FETCH, message)
+            self.assertNotIn('shallow checkout', message)
+        self.assertIn('NOT run', str(skip))
+        self.assertIn('requires the real replay', str(failure))
+        self.assertEqual(PR91_FETCH, 'git fetch --no-tags origin ' + prep.PR_HEAD)
+
+    def _run_real_commit_class(self, environ):
+        result = unittest.TestResult()
+        with patch(f'{__name__}._has_commit', return_value=False), \
+                patch.dict(os.environ, environ, clear=False):
+            if PR91_REQUIRED_ENV not in environ:
+                os.environ.pop(PR91_REQUIRED_ENV, None)
+            unittest.defaultTestLoader.loadTestsFromTestCase(TestRealCommit).run(result)
+        return result
+
+    def test_required_mode_turns_the_class_red_instead_of_skipping_it(self):
+        required = self._run_real_commit_class({PR91_REQUIRED_ENV: '1'})
+        self.assertEqual((len(required.errors), len(required.failures), len(required.skipped)), (1, 0, 0))
+        self.assertIn('requires the real replay', required.errors[0][1])
+        optional = self._run_real_commit_class({})
+        self.assertEqual((len(optional.errors), len(optional.failures), len(optional.skipped)), (0, 0, 1))
+        self.assertIn('NOT run', optional.skipped[0][1])
+
+    def test_every_workflow_job_running_the_toolkit_suite_fetches_and_requires_the_commit(self):
+        """Derived from the workflow files: a new job that runs the suite without both is red."""
+        import ci_local
+        suites = 0
+        for workflow in sorted((ROOT / '.github' / 'workflows').glob('*.yml')):
+            blocks = ci_local.run_blocks(workflow)
+            for block in blocks:
+                if 'unittest discover -s src/toolkit' not in block.script or '"test_*.py"' not in block.script:
+                    continue
+                suites += 1
+                with self.subTest(workflow=workflow.name, job=block.job, line=block.line):
+                    self.assertIn((PR91_REQUIRED_ENV, '1'), block.env)
+                    fetches = [b.line for b in blocks if b.job == block.job and PR91_FETCH in b.script]
+                    self.assertTrue(fetches and min(fetches) < block.line,
+                                    f'{workflow.name}/{block.job}: no "{PR91_FETCH}" before line {block.line}')
+        self.assertGreaterEqual(suites, 2)  # ci.yml "tests (cpu)" and gino-smoke.yml "stacked tests (cpu)"
 
 
 if __name__ == '__main__':

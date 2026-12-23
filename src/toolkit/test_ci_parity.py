@@ -96,7 +96,7 @@ class TestParity(unittest.TestCase):
                           "          python -m coverage xml\n          python -m coverage report   # blocking")
             report = ci.parity_report(wf)
         self.assertEqual([m.split(": ", 1)[1] for m in report["missing"]],
-                         ["'python -m coverage xml' (cwd ., env {})"])
+                         ["'python -m coverage xml' (cwd ., env {'HEXANTK_REQUIRE_PR91_COMMIT': '1'})"])
 
     def test_a_changed_line_turns_the_guard_red_and_its_old_text_stale(self):
         with _WorkflowCopy() as wf:

@@ -72,10 +72,19 @@ jobs:
         # Wrapper statt `python src/hexantk_v3.py`: letzteres exitet immer 0
         # (Rueckgabewert ungenutzt). engine_gate.py exitet != 0 bei Fehlern.
         run: python scripts/engine_gate.py
+      - name: fetch the real PR #91 commit for the R5 replay
+        # PR #91 was squash-merged: its pinned commit is reachable only from refs/pull/91/head, so
+        # no clone carries it (shallow or full) and test_r5_real_pr91_replay.TestRealCommit skipped in
+        # every run until 2026-12-23, under the wrong reason "shallow checkout". Fetched by SHA (public
+        # repo, no credentials); no --depth, which would make a full local clone shallow.
+        # HEXANTK_REQUIRE_PR91_COMMIT=1 below turns a missing object into a failure, not a skip.
+        run: git fetch --no-tags origin 1a54cd8d9326e762ee493d3fc8d9a80202174304
       - name: toolkit unit tests + coverage
         # Lauf vom Repo-Root, damit [tool.coverage.*] aus pyproject.toml greift
         # (coverage.py liest Konfig nur aus dem CWD). -t src/toolkit haelt die
         # bare imports der Module intakt (wie vorher Discovery aus src/toolkit).
+        env:
+          HEXANTK_REQUIRE_PR91_COMMIT: "1"
         run: |
           python -m coverage run -m unittest discover -s src/toolkit -t src/toolkit -p "test_*.py" -v
           python -m coverage report   # blocking: fail_under in pyproject.toml
