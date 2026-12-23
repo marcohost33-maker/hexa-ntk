@@ -94,3 +94,11 @@ F. Local chain on the change (python scripts/ci_local.py, group required, verify
     Total branch coverage 95 % (unchanged). FV 126 OK under each of 5 OpenBLAS kernels, multi-rank 91 OK.
  F4 ruff clean, verify_sources PASS (71 + 22 + 30), test_hex_timestep_contract OK (README count 1783).
 
+G. GitHub CI on the PR head d7f7530 (#139), job logs read via the API
+ G1 ci / "tests (cpu)" (run 51362679742, job 158686819368): fetch step "* branch 1a54cd8... -> FETCH_HEAD";
+    Ran 1781 tests, OK (skipped=20); TestRealCommit 5/5 ok. Skips: 16 GINO backend, 2 DETAIL, 1 CUDA, 1 PyYAML.
+ G2 phase1-adapter-checks / "stacked tests (cpu)" (run 51362679702, job 158686838421): same fetch line;
+    Ran 1781 tests, OK (skipped=20); TestRealCommit 5/5 ok; same skip census.
+ G3 All six checks success: gate, tests (cpu), stacked gate, stacked tests (cpu), GINO smoke, zizmor workflow audit.
+    Prediction E (25 -> 20 skips) confirmed.
+
