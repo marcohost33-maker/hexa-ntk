@@ -22,6 +22,66 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Conformal-ABSTAIN-Gate als Instrument (2026-12-21, PROPOSED, nicht Teil der Vorregistrierung).** Anlass: Input
+  "Technische Gesamtpruefung NIGIN / HEXA-GENPIX" (2026-12-21), Abschnitt 3.5 / Stufe 2 schlug ein
+  PhysicsNeMo-2.3-Gate "in hexa-ntk einbauen" vor. Geprueft und korrigiert statt uebernommen:
+  `spec/ABSTAIN_GATE_v1.md`, `src/toolkit/abstain_gate_hex_v3.py` (numpy), 52 Tests, 21 Mutanten. Split-Conformal auf
+  Gruppen-Maxima, Rang k = ceil((n+1)(1-alpha)) exakt, bei k > n verweigert; mehrere Scores als ein skalierter Score;
+  Mondrian je Stratum; wahlweise ein Fall je Gruppe (Pro-Sample-Garantie); AURC als Mittel ueber Gleichstands-Ordnungen, E-AURC >= 0; Bericht je Stratum mit Abdeckung neben
+  dem Risiko; Record mit allen Gruppen-Maxima, `from_dict` prueft Rang und Schwelle nach. Gemessen
+  (`results/2026-12-21_abstain-gate-input-check.json`): PhysicsNeMo-2.3.0-`KNNScorer` bricht bei einer NaN-Zeile den
+  ganzen Batch ab (ValueError) -- die Pro-Zeile-Maske des Inputs greift nie; unser k-NN weicht 1.8e-15 ab;
+  `torch.quantile(k/n, "higher")` liest in 538/800 Rasterpunkten den (k+1)-ten Wert, `min(1.0, ...)` nimmt bei k > n
+  still das Maximum (127 Punkte, Unterdeckung bis 0.49); Sample- statt Gebaeude-Kalibrierung: 19.8 % statt 9.25 %
+  Fehlablehnung je ID-Gebaeude bei alpha = 0.10 (exakt 4/41 = 9.76 %; ein Fall je Gruppe: 9.97 % je Sample); Box-Test als Vereinigung +21.3 % ID-Ablehnung; `normalize=True`
+  akzeptiert 88.5 % zehnfach skalierter Anfragen. PhysicsNeMo 2.3.0 verlangt torch >= 2.13.0 (Repo: 2.6.0), daher
+  kein Import. Falsifiziert: "hexa-ntk enthaelt weder Crank-Nicolson noch OOD-Gates" (CN in `hex_fv_solver_hex_v3.py`
+  und `spectral_audit_hex_v3.py`, OOD-Regime in `stress_hex_v3.py`, ABSTAIN-Urteile im Spektral-Audit; offen war nur
+  ein Inferenz-Gate). Selbstpruefung: der eigene Erstentwurf schloss Gleichstandsbloecke am Ende ab und gab fuer
+  Verluste (0, 1, 1) bei perfekter Ordnung E-AURC = -1/18 (Mutant M503 fand es, Regressionstest); ein Manipulations-
+  test war nur ueber ein redundantes Feld rot (M495 ueberlebte zuerst, Test geschaerft). Nach der GPT-Nachpruefung
+  von #138: ein Float-alpha wird als kuerzeste Dezimalzahl gelesen (0.3 = 3/10), gleiche Raenge wie Q-Forge; binaer
+  gelesen lag der Rang in 256 von 19 800 Faellen (alpha 1..99 %, n 1..200) einen hoeher (konservativ).
+  Variante im "Systemaudit Hausatelier und HEXA-GENPIX" (20:29) gemessen (Oracle Teil F): `quantile(0.99) * 1.5`
+  auf Leave-one-out-Referenzwerten -- ungeskaliert 4.54 % statt 1 % Fehlablehnung (Geschwister bleiben Nachbarn),
+  mit 1.5 dann 1.62 % je Gebaeude ohne festgelegtes alpha; uebernommen: Warnstufe ueber p-Werte, Feature-Vertrag.
+  Haertung 2026-12-23 nach zwei Pruefungen an cd6a9da (interne Pruefung F1-F7, externer Patch), jeder Befund zuerst
+  reproduziert: veraenderte Skala im Record nahm jeden Score an; mit anderem `normalize` bewertete Anfragen
+  500/500 angenommen; Float-p bei Gleichheit und das alte Warnstufen-Rezept (NaN) widersprachen dem Gate; eine
+  NaN-Schwelle und maskierte Eintraege wurden angenommen; fehlende Referenznamen schalteten die Leckpruefung ab.
+  Jetzt: `record_digest` ueber ein geschlossenes Schema, Pflichtargument `scorer`, Stratum im Record,
+  Vertragspruefung bei jeder Konstruktion, `from_split_record`, eine gemeinsame Entscheidungsfunktion. 94 Tests,
+  100 % Zweigabdeckung des Moduls, 21/21 Gate-Mutanten einzeln KILLED; volle Mutationsprobe am neuen Kopf offen.
+  Dritte Pruefung 2026-12-23 (zweite Instanz, an 4bfe971): die Haertung des Inhabers nachgemessen (94/94 Tests,
+  100 % Zweige, Oracle bitgleich, 28 Gegenproben, 194 395 p-Wert-Zeilen ohne Abweichung). Befunde: (1) die
+  Mutationsprobe las bei zwei gleich langen Mutanten in derselben Sekunde den Bytecode des vorigen (M495 lief
+  M494s Code; 23 Paare gleicher Laengenaenderung im Katalog), jetzt ohne .pyc, mit Regressionstest und
+  Negativkontrolle; (2) `record_digest` faengt nur Versehen -- jetzt `expected_record_digest` (aufbewahrter Digest,
+  Vergleich in konstanter Zeit); (3) der k-NN-Kern haengt nicht mehr an numpys Summationsreihenfolge (Spalten
+  nacheinander, k naechste exakt per `math.fsum`): bitgleich zu reinem Python, fuer jede Blockgroesse und jede
+  Reihenfolge aus `np.partition`, 1.2-6.2x schneller, hoechstens 20 MiB Zusatzspeicher statt 34-45 MiB; (4)
+  `KnnScorer` bereitet die Referenz einmal vor (eine Anfrage gegen 20000 x 64: 1.2 ms statt 39 ms). Gemessen
+  (`results/2026-12-23_abstain-gate-benchmark.json`): exakte PhysicsNeMo-Variante in torch bleibt 3-9x schneller
+  (4 Threads), Abweichung <= 4.4e-16. Eigene Fehler: im Bericht davor "umfassend" ohne Messung behauptet; erster
+  Kern mit falscher Grenze beim Leave-one-out (13 Tests rot); M525 zuerst auf eine Stelle gezielt, die numpy 2.5.3
+  zufaellig sortiert liefert (ueberlebte, Test mit einer absteigenden Partition und 16 Groessenordnungen ersetzt).
+  98 Tests, 44/44 Gate-Mutanten KILLED. _Evidenz:_ `results/2026-12-23_abstain-gate-hardening_local-gate.log`.
+  Danach die Befunde von Equalita (PRUEFUNG2 an 4bfe971, kein P0-P2, N1-N4 P3) und Gemini (Cross-Family, HX138-F1 bis
+  F4) geschlossen: N1 eine Maske hinter `__array__` ging verloren (0.0 angenommen) -- jetzt verweigert, Eingaben als
+  Basis-ndarray (F3); N2 unbenannte Gates unter vertauschten Schluesseln und ein benanntes Gate per `decide()` auf
+  fremden Zeilen entschieden -- jetzt nennt jedes Mondrian-Gate sein Stratum, `decide(stratum=)` prueft es; N3 ein
+  str-Enum-Label wurde zu "E.A" -- jetzt zaehlen die Zeichen (`str.__str__`), nur im str-Zweig, int-Labels bleiben
+  heil (F1); N4 Test und Mutant fuer den Referenz-Vergleich; F4 alpha muss auch als float in (0, 1) liegen. F2
+  (Record ohne Labels entscheidet) bleibt dokumentierte Grenze mit `from_split_record` und
+  `expected_record_digest`. 103 Tests, 54/54 Gate-Mutanten KILLED, Katalog 539.
+  Danach GPT (Pruefpaket Rev9): HX-01 P1 -- eine an `dataclasses.replace` uebergebene Liste blieb von aussen
+  veraenderbar (`scales[0] = 10` liess die Schwelle 8 den Score 9 annehmen); jetzt kopiert jede Konstruktion die Felder
+  in unveraenderliche Werte, Entscheidungs-Arrays sind schreibgeschuetzt. HX-02 (Maske hinter `__array__` bei
+  `hard_reject`) war mit N1 schon geschlossen; GPTs sechs HX-Kontrollen bestehen. 104 Tests, 60/60 Gate-Mutanten,
+  Katalog 545.
+  _Evidenz:_ `results/2026-12-21_abstain-gate_local-gate.log`, volle Mutationsproben 506/506 an 8685694 und a7ba293
+  (`results/2026-12-21_full-probe-abstain-gate.log`, `results/2026-12-21_full-probe-abstain-gate-float-alpha.log`).
+
 - [x] **Laufstatistiken der Normierungsschichten beim Resume; exakte EMA unendlicher Puffereintraege (2026-12-18,
   dritte Runde zu #133, vor dem Merge von #135).** Selbstpruefung der zweiten Runde, gemessen auf fd02452: (1) ein
   Checkpoint mit NaN in `running_mean` wurde angenommen, der Lauf endete normal (im Trainingsmodus normiert BatchNorm
@@ -1070,6 +1130,16 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   `TestDocsContract.test_engine_is_inside_the_lint_gate`. _Evidenz: coworker-dde-Fix-PR + Engine-Gate PASS._
 
 ## Offen
+
+- [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
+  (1) fuer T1 oder eine spaetere Phase uebernehmen (Vorregistrierungs-Nachtrag VOR jeder T1-Zahl) und mit welchem
+  alpha; (2) Gruppen- und Strata-Definition (Geometrie-, Randbedingungsfamilie); (3) Merkmalsquelle (Eingabeparameter
+  jetzt, Operator-Latents erst mit trainiertem Operator); (4) ob neben dem torch-2.6.0-Pin je eine
+  PhysicsNeMo-Umgebung (torch >= 2.13) gewuenscht ist. Planung: fuer alpha = 1/20, epsilon = 0.05, delta = 0.05
+  ab n = 61 Kalibriergruppen (Spec Abschnitt 7). Nebenbefund: `requirements-operator.txt` zieht Pillow transitiv
+  (matplotlib) ungepinnt, aufgeloest 2026-12-21 zu 13.0.0 (enthaelt die Fixes der GitHub-Advisories GHSA-5x8w-8jj5-q52h,
+  GHSA-8g5g-8vmr-9782, GHSA-cp9v-662q-vvx9; die CVE-Nummern dazu nennen parallele Pruefungen uneinheitlich);
+  eine Untergrenze waere Defense-in-Depth, der Code des Repos nutzt PIL nicht.
 
 - [ ] **Engine-Abdeckung als Gate? (Gesamtbericht 2026-10-27, HXB-09).** Gemessen, nicht gegated:
   Branch-Coverage `src/hexantk_v3.py` 86 % (Engine-Gate allein) / 87 % (mit Toolkit-Tests),

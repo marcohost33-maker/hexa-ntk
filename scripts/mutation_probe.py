@@ -44,6 +44,17 @@ neuraloperator backend ran for 84 minutes and then reported M418 SURVIVED,
 because its expected test ``TestRealBackend.test_every_built_gino_refuses_data_parallel``
 never ran; the same mutant was KILLED by that test once the backend was installed.
 
+Stale bytecode (2026-12-23, #138): CPython reuses a cached .pyc when the source's
+size and its mtime in whole seconds match the header. Two mutants of one file that
+change its size by the same number of bytes, written within one second (fast test
+classes), therefore ran the FIRST mutant's code for the second: M495 of the ABSTAIN
+gate reported KILLED_ELSEWHERE with the failures of M494. 23 consecutive pairs of the
+catalogue shared module and size change, 12 of them with the same class and the same
+expectation, where a borrowed kill would have looked like a true one. The cached
+bytecode of the mutated file is now removed before and after every run, and the
+test runs never write bytecode (PYTHONDONTWRITEBYTECODE), so each run compiles the
+source it was given.
+
 Run from anywhere (every file is restored, also on failure):
     python scripts/mutation_probe.py
 Exit codes: 0 every mutant killed; 1 a mutant survived, was killed elsewhere
@@ -55,6 +66,7 @@ from __future__ import annotations
 import builtins
 import functools
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -115,6 +127,19 @@ PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
 EN = "src/hexantk_v3.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
+AG = "abstain_gate_hex_v3.py"
+AGR = "test_abstain_gate_hex_v3.TestAlphaAndRank"
+AGX = "test_abstain_gate_hex_v3.TestExactExchangeability"
+AGD = "test_abstain_gate_hex_v3.TestCalibrateAndDecide"
+AGK = "test_abstain_gate_hex_v3.TestKnnNoveltyScores"
+AGG = "test_abstain_gate_hex_v3.TestScalesAndGroups"
+AGM = "test_abstain_gate_hex_v3.TestMondrian"
+AGC = "test_abstain_gate_hex_v3.TestRiskCoverage"
+AGV = "test_abstain_gate_hex_v3.TestConditionalValidity"
+AGS = "test_abstain_gate_hex_v3.TestSelectiveReport"
+AGB = "test_abstain_gate_hex_v3.TestRecordBinding"
+AGO = "test_abstain_gate_hex_v3.TestDecisionOrientation"
+AGI = "test_abstain_gate_hex_v3.TestIndependentAudit"
 _SHADOW_SITE = ("        if isinstance(attr, str) and attr not in tolerated"
                 " and _is_method(inspect.getattr_static(cls, attr, None))\n")
 RS = "test_resume_with_other_shared_state_on_one_rank_fails_both"
@@ -1488,6 +1513,147 @@ MUTANTS = (
            expect=("test_min_val_groups_must_be_an_int",)),
     Mutant(DS, "    if not min_val_groups >= 1:\n", "    if not min_val_groups >= 0:\n", SV,
            expect=("test_min_val_groups_must_be_an_int",)),
+    # spec/ABSTAIN_GATE_v1.md (2026-12-21): one mutant per guarantee-bearing line of the conformal gate,
+    # several of them the defects of the input's section 3.5 put back.
+    Mutant(AG, "    k = math.ceil((n + 1) * (1 - a))\n", "    k = math.floor((n + 1) * (1 - a))\n", AGR,
+           expect=("test_rank_matches_exact_formula",)),
+    Mutant(AG, "    if k > n:\n        raise InsufficientCalibrationError(",
+           "    k = min(k, n)\n    if k > n:\n        raise InsufficientCalibrationError(", AGR,
+           expect=("test_minimum_group_counts", "test_input_rule_min_one_is_invalid_below_n_min")),
+    Mutant(AG, "        value = Fraction(repr(as_float))\n", "        value = Fraction(as_float)\n", AGR,
+           expect=("test_float_alpha_is_read_as_its_shortest_decimal",)),
+    Mutant(AG, "threshold=ordered[rank - 1],", "threshold=ordered[min(rank, len(ordered) - 1)],", AGX,
+           expect=("test_exactly_k_of_n_plus_one_singletons", "test_exactly_k_of_n_plus_one_groups")),
+    Mutant(AG, "    group_ids, maxima = group_maxima(combined, labels)\n",
+           "    group_ids, maxima = tuple(str(i) for i in range(len(labels))), combined\n", AGX,
+           expect=("test_exactly_k_of_n_plus_one_groups",)),
+    Mutant(AG, "    within = combined <= thresholds\n", "    within = combined < thresholds\n", AGD,
+           expect=("test_equality_accepts_and_next_float_abstains", "test_accept_iff_p_value_above_alpha")),
+    Mutant(AG, '        at_least = maxima.size - np.searchsorted(maxima, combined, side="left")\n',
+           '        at_least = maxima.size - np.searchsorted(maxima, combined, side="right")\n', AGD,
+           expect=("test_accept_iff_p_value_above_alpha",)),
+    Mutant(AG, "    check_disjoint_groups(reference=sorted(reference), calibration=sorted(groups))\n", "",
+           AGD, expect=("test_calibration_contract",)),
+    Mutant(AG, "        check_disjoint_groups(reference=sorted(self.reference_groups or ()),\n",
+           "        check_disjoint_groups(reference=(),\n", AGD, expect=("test_test_group_leakage",)),
+    Mutant(AG, "    if not gate.threshold == maxima[rank - 1]:", "    if False:", AGD,
+           expect=("test_tampered_records_fail_closed",)),
+    Mutant(AG, "                    dist[diag - q0, diag - r0] = np.inf\n", "                    pass\n", AGK,
+           expect=("test_leave_one_out_excludes_only_the_row_itself", "test_matches_brute_force")),
+    Mutant(AG, "    valid = np.isfinite(q).all(axis=1) & np.isfinite(q_norms)\n",
+           "    valid = np.ones(q.shape[0], dtype=bool)\n", AGK, expect=("test_bad_query_rows_abstain_alone",)),
+    Mutant(AG, "            out.append(str(int(label)))\n", '            out.append(f"i{int(label)}")\n', AGG,
+           expect=("test_labels_are_canonical_and_typed",)),
+    Mutant(AG, "    if np.isnan(values).any():\n", "    if False:\n", AGG, expect=("test_group_maxima",)),
+    Mutant(AG, "        if home.setdefault(label, stratum) != stratum:\n", "        if False:\n", AGM,
+           expect=("test_contract",)),
+    Mutant(AG, "    if not known:\n", "    if False:\n", AGM,
+           expect=("test_unknown_stratum_abstains_per_row",)),
+    Mutant(AG, "    cumulative = before[block] + (position - starts[block]) * (block_sum / sizes)[block]\n",
+           "    cumulative = np.cumsum(sorted_loss)\n", AGC,
+           expect=("test_aurc_with_ties_is_the_mean_over_tie_orders",)),
+    Mutant(AG, "    return math.fsum(cumulative / position) / n\n",
+           "    return math.fsum(np.diff(np.r_[0, ends + 1]) * np.cumsum(sorted_loss)[ends] / (ends + 1)) / n\n", AGC,
+           expect=("test_aurc_with_ties_is_the_mean_over_tie_orders", "test_perfect_ranking_has_zero_e_aurc")),
+    Mutant(AG, "    x = float(1 - alpha) - eps\n", "    x = float(1 - alpha) + eps\n", AGV,
+           expect=("test_matches_exact_binomial_tail",)),
+    Mutant(AG, "    if not (np.isfinite(loss[accepted]).all() and (loss[accepted] >= 0).all()):\n",
+           "    if False:\n", AGS, expect=("test_contract",)),
+    Mutant(AG, "rows[int(rng.integers(len(rows)))]", "rows[0]", AGG, expect=("test_one_sample_per_group",)),
+    # Hardening of #138 after cd6a9da (record and scorer binding, orientation, masked input; 2026-12-23):
+    # each guard removed alone must turn its own test red.
+    Mutant(AG, '        if record["record_digest"] != _record_digest(record):\n', "        if False:\n", AGB,
+           expect=("test_every_changed_field_is_noticed",)),
+    Mutant(AG, '        if expected_record_digest is not None and not hmac.compare_digest(record["record_digest"],\n',
+           '        if False and not hmac.compare_digest(record["record_digest"],\n', AGB,
+           expect=("test_the_kept_digest_refuses_a_resealed_forgery",)),
+    Mutant(AG, "        if given != self.scorer:\n", "        if False:\n", AGB,
+           expect=("test_other_scorer_settings_are_refused",)),
+    Mutant(AG, "        self.check_scorer(scorer)\n", "        pass\n", AGB,
+           expect=("test_other_scorer_settings_are_refused",)),
+    Mutant(AG, "    first.check_scorer(scorer)\n", "    pass\n", AGB,
+           expect=("test_other_scorer_settings_are_refused",)),
+    Mutant(AG, '"reference_sha256": self._digest}', '"reference_sha256": None}', AGB,
+           expect=("test_knn_settings_name_every_parameter_of_a_score", "test_other_scorer_settings_are_refused")),
+    Mutant(AG, 'dtype="<f8", order="C") + 0.0  # -0.0 -> 0.0', 'dtype="<f8", order="C")', AGB,
+           expect=("test_knn_settings_name_every_parameter_of_a_score",)),
+    Mutant(AG, "        if np.ma.getmaskarray(values).any():\n", "        if False:\n", AGO,
+           expect=("test_masked_entries_are_refused",)),
+    Mutant(AG, "        p = np.where(combined <= self.threshold, np.maximum(p, above), np.minimum(p, not_above))\n", "",
+           AGO, expect=("test_p_value_decides_like_the_gate",)),
+    Mutant(AG, "        not_above = nearest if Fraction(nearest) <= self.alpha else math.nextafter(nearest, 0.0)\n",
+           "        not_above = nearest\n", AGO, expect=("test_p_value_decides_like_the_gate",)),
+    Mutant(AG, "        _check_gate(self)\n", "        pass\n", AGO, expect=("test_every_construction_is_checked",)),
+    Mutant(AG, "    tested = finite & ~hard & known\n", "    tested = finite\n", AGO,
+           expect=("test_all_public_fields_tell_the_same_decision",)),
+    Mutant(AG, "        if reference != gate.reference_groups:\n", "        if False:\n", AGI,
+           expect=("test_external_split_prevents_null_downgrade",)),
+    Mutant(AG, "        gate.check_scorer(expected_scorer)\n", "        pass\n", AGI,
+           expect=("test_external_scorer_checked",)),
+    Mutant(AG, "            if not seen.isdisjoint(g.calibration_groups):\n", "            if False:\n", AGI,
+           expect=("test_mondrian_duplicate_groups",)),
+    Mutant(AG, "    if len(labels) != len(raw):\n", "    if False:\n", AGI,
+           expect=("test_duplicated_labels_in_record",)),
+    Mutant(AG, "    if isinstance(values, np.ndarray) and values.ndim != 1:\n", "    if False:\n", AGI,
+           expect=("test_zero_dimensional_labels",)),
+    Mutant(AG, "        if g.stratum != key:\n", "        if False:\n", AGM,
+           expect=("test_a_gate_is_refused_under_another_stratum",)),
+    # k-NN kernel with a fixed order of summation (2026-12-23): another order changes bits.
+    Mutant(AG, "[math.fsum(row) / nearest.shape[1] for row in nearest.tolist()]", "nearest.mean(axis=1)", AGK,
+           expect=("test_the_mean_does_not_rely_on_the_order_partition_returns",
+                   "test_scores_follow_the_fixed_order_of_summation")),
+    Mutant(AG, "                for j in range(dim):\n", "                for j in reversed(range(dim)):\n", AGK,
+           expect=("test_scores_follow_the_fixed_order_of_summation",)),
+    # pairwise sum along the contiguous axis (the order before 2026-12-23); (columns * columns).sum(axis=0)
+    # would be an equivalent mutant: numpy adds the rows of a (dim, N) array one after another.
+    Mutant(AG, "        return np.sqrt(total)\n",
+           "        return np.sqrt((np.ascontiguousarray(columns.T) ** 2).sum(axis=1))\n", AGK,
+           expect=("test_scores_follow_the_fixed_order_of_summation",)),
+    Mutant(AG, "        if q.shape[1] != self._shape[1]:\n", "        if False:\n", AGB,
+           expect=("test_knn_scorer_prepares_the_reference_once",)),
+    Mutant(AG, "        return _scores_against(self._columns, q, _row_norms(q), self._k, self._normalize, "
+               "exclude_self=False)\n",
+           "        return knn_novelty_scores(np.ascontiguousarray(self._columns.T), q, self._k, "
+           "normalize=self._normalize)\n", AGB, expect=("test_knn_scorer_prepares_the_reference_once",)),
+    # Fourth review of #138 (2026-12-23, Equalita N1-N4, Gemini HX138-F1/F3/F4).
+    Mutant(AG, "    _refuse_masked(array, name, depth=0)\n", "", AGO,
+           expect=("test_a_mask_behind_array_or_a_subclass_operator_does_not_decide",)),
+    Mutant(AG, "                    value = np.asanyarray(value)\n", "                    pass\n", AGO,
+           expect=("test_a_mask_behind_array_or_a_subclass_operator_does_not_decide",)),
+    Mutant(AG, "    return np.asarray(array)\n\n\ndef _real_array", "    return array\n\n\ndef _real_array", AGO,
+           expect=("test_a_mask_behind_array_or_a_subclass_operator_does_not_decide",)),
+    Mutant(AG, "            out.append(str.__str__(label))", "            out.append(str(label))", AGG,
+           expect=("test_a_label_is_its_characters_or_its_int",)),
+    Mutant(AG, "else str.__str__(value))", "else str(value))", AGG,
+           expect=("test_a_label_is_its_characters_or_its_int",)),
+    Mutant(AG, "        if g.stratum is None:\n", "        if False:\n", AGM,
+           expect=("test_every_gate_names_its_stratum_and_decides_only_its_rows",)),
+    Mutant(AG, "        self.check_stratum(stratum)\n", "", AGM,
+           expect=("test_every_gate_names_its_stratum_and_decides_only_its_rows",)),
+    Mutant(AG, "    if len(set(keys)) != len(keys):\n", "    if False:\n", AGM,
+           expect=("test_every_gate_names_its_stratum_and_decides_only_its_rows",)),
+    Mutant(AG, "        if g.alpha != first.alpha or g.reference_digest != first.reference_digest:\n",
+           "        if g.alpha != first.alpha:\n", AGM, expect=("test_gates_of_another_reference_are_refused",)),
+    Mutant(AG, "    if not 0.0 < float(value) < 1.0:", "    if False:", AGR,
+           expect=("test_alpha_must_stay_inside_zero_one_as_a_float",)),
+    # GPT HX-01 (2026-12-23): fields frozen on construction, decisions read-only.
+    Mutant(AG, "        for name, value in _frozen_fields(self).items():\n"
+           "            object.__setattr__(self, name, value)\n", "", AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, '"component_scales": values("component_scales", _real_value),',
+           '"component_scales": gate.component_scales,', AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, '"calibration_maxima": values("calibration_maxima", _real_value),',
+           '"calibration_maxima": gate.calibration_maxima,', AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, '"reference_groups": labels("reference_groups"),', '"reference_groups": gate.reference_groups,', AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, "    if _is_bool(value) or not isinstance(value, numbers.Real):\n"
+           "        raise GateContractError(f\"{name} must hold real",
+           "    if not isinstance(value, numbers.Real):\n        raise GateContractError(f\"{name} must hold real", AGI,
+           expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
+    Mutant(AG, "        array.flags.writeable = False", "        pass", AGO,
+           expect=("test_all_public_fields_tell_the_same_decision",)),
 )
 
 
@@ -1500,7 +1666,14 @@ def _run_tests(test: str) -> subprocess.CompletedProcess:
         cwd=TOOLKIT,
         capture_output=True,
         text=True,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},  # a mutated module is never cached
     )
+
+
+def _drop_bytecode(path: pathlib.Path) -> None:
+    """Delete every cached .pyc of ``path`` (any interpreter tag or optimisation level)."""
+    for cached in (path.parent / "__pycache__").glob(f"{path.stem}.*.pyc"):
+        cached.unlink(missing_ok=True)
 
 
 def _tests_ran(output: str) -> int:
@@ -1606,11 +1779,13 @@ def run_mutant_detail(mutant: Mutant) -> tuple[str, list[str]]:
     if reason is not None:
         print(f"    INVALID before running: {reason}")
         return "INVALID", []
+    _drop_bytecode(path)  # same size and mtime second as an earlier mutant would reuse its bytecode
     path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
     try:
         result = _run_tests(mutant.test)
     finally:
         path.write_text(original, encoding="utf-8")
+        _drop_bytecode(path)
     return judge(result.returncode, result.stderr + result.stdout, mutant.expect)
 
 

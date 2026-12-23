@@ -1,0 +1,152 @@
+{
+  "script": "scripts/bench_abstain_gate.py",
+  "platform": "Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "numpy": "2.5.3",
+  "torch": "2.6.0+cu124",
+  "torch_threads": 4,
+  "knn": [
+    {
+      "n_ref": 2000,
+      "dim": 8,
+      "queries": 1000,
+      "k": 10,
+      "numpy_exact": {
+        "median_ms": 35.995,
+        "iqr_ms": 1.547,
+        "reps": 15,
+        "queries_per_s": 27782
+      },
+      "numpy_exact_peak_extra_mib": 2.2,
+      "torch_cdist_exact_physicsnemo_kernel": {
+        "median_ms": 5.266,
+        "iqr_ms": 0.245,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 2.220446049250313e-16
+      },
+      "torch_cdist_mm": {
+        "median_ms": 3.36,
+        "iqr_ms": 0.175,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 3.885780586188048e-16
+      }
+    },
+    {
+      "n_ref": 2000,
+      "dim": 64,
+      "queries": 1000,
+      "k": 10,
+      "numpy_exact": {
+        "median_ms": 189.07,
+        "iqr_ms": 18.767,
+        "reps": 15,
+        "queries_per_s": 5289
+      },
+      "numpy_exact_peak_extra_mib": 3.5,
+      "torch_cdist_exact_physicsnemo_kernel": {
+        "median_ms": 20.774,
+        "iqr_ms": 10.056,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 4.440892098500626e-16
+      },
+      "torch_cdist_mm": {
+        "median_ms": 5.731,
+        "iqr_ms": 0.077,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 6.661338147750939e-16
+      }
+    },
+    {
+      "n_ref": 20000,
+      "dim": 8,
+      "queries": 1000,
+      "k": 10,
+      "numpy_exact": {
+        "median_ms": 212.856,
+        "iqr_ms": 9.624,
+        "reps": 15,
+        "queries_per_s": 4698
+      },
+      "numpy_exact_peak_extra_mib": 3.3,
+      "torch_cdist_exact_physicsnemo_kernel": {
+        "median_ms": 74.759,
+        "iqr_ms": 8.677,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 1.6653345369377348e-16
+      },
+      "torch_cdist_mm": {
+        "median_ms": 59.997,
+        "iqr_ms": 9.088,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 3.3306690738754696e-16
+      }
+    },
+    {
+      "n_ref": 20000,
+      "dim": 64,
+      "queries": 1000,
+      "k": 10,
+      "numpy_exact": {
+        "median_ms": 992.838,
+        "iqr_ms": 51.33,
+        "reps": 15,
+        "queries_per_s": 1007
+      },
+      "numpy_exact_peak_extra_mib": 19.8,
+      "torch_cdist_exact_physicsnemo_kernel": {
+        "median_ms": 229.64,
+        "iqr_ms": 7.769,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 4.440892098500626e-16
+      },
+      "torch_cdist_mm": {
+        "median_ms": 64.153,
+        "iqr_ms": 2.913,
+        "reps": 15,
+        "max_abs_diff_to_numpy": 4.440892098500626e-16
+      }
+    }
+  ],
+  "gate": {
+    "calibration_rows": 10000,
+    "calibration_groups": 2000,
+    "decide_rows": 100000,
+    "knn_scorer_init_sha256": {
+      "median_ms": 31.094,
+      "iqr_ms": 2.196,
+      "reps": 15,
+      "n_ref": 20000,
+      "dim": 64
+    },
+    "knn_scorer_score_1_query": {
+      "median_ms": 1.178,
+      "iqr_ms": 0.109,
+      "reps": 15
+    },
+    "knn_scorer_score_10_queries": {
+      "median_ms": 9.472,
+      "iqr_ms": 2.16,
+      "reps": 15
+    },
+    "calibrate_abstain_gate": {
+      "median_ms": 11.139,
+      "iqr_ms": 0.243,
+      "reps": 15
+    },
+    "decide": {
+      "median_ms": 20.916,
+      "iqr_ms": 0.253,
+      "reps": 15
+    },
+    "decide_mondrian_4_strata": {
+      "median_ms": 56.21,
+      "iqr_ms": 0.787,
+      "reps": 15
+    },
+    "record_round_trip": {
+      "median_ms": 3.383,
+      "iqr_ms": 0.08,
+      "reps": 15
+    }
+  }
+}
