@@ -1,0 +1,129 @@
+Conformal ABSTAIN gate, third review of PR #138 (second instance), local gate, 2026-12-23
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.7, coverage 7.18.0, neuraloperator 2.0.0 (requirements-operator.txt), torchdata 0.11.0+cpu
+base: branch head 4bfe971 (the owner's hardening, five commits 35780da..4bfe971 on top of cd6a9da, from the owner's
+  local agent; the Drive handoff of 2026-12-22 says it was not checked by a second instance). This round:
+  b11571e (code, tests, spec, probe, benchmark, counters), 0af483f (merge of main 1b4a40a: ruff 0.17.6 -> 0.17.7
+  in requirements-dev.txt only), then the commit with this log.
+The engine, the preregistration, every registered value, threshold and pin are unchanged. The gate stays PROPOSED and
+is not part of the preregistration. No physics result is claimed. CUDA was not measured.
+
+A. The owner's hardening at 4bfe971, checked before anything was changed
+ A1 test_abstain_gate_hex_v3.py 94/94 OK; branch coverage of abstain_gate_hex_v3.py 100 % (634 statements,
+    266 branches); ruff clean; verify_sources PASS.
+ A2 the input-check oracle at 4bfe971, run with the PhysicsNeMo 2.3.0 distance.py (SHA-256 9eac46a7...a218a56f76)
+    under torch 2.6.0: byte-identical to results/2026-12-21_abstain-gate-input-check.json, part A included.
+ A3 28 adversarial checks outside the test file (scratch script, not committed), all as the spec says:
+    - p-value orientation on a tie-heavy grid: not abstain <=> accept <=> s <= tau <=> p > alpha in 194 395 rows,
+      0 mismatches; the float p at most 1 float step from the exact quotient;
+    - every edit of a core field of a record is refused; a resealed forgery (scale edited, digest recomputed) is
+      accepted by from_dict -- the documented limit, closed in B2;
+    - decide refuses a missing scorer, another k, another normalize, a reordered reference, and accepts the equal
+      settings mapping; replace() refuses threshold nan, a wrong rank, scale 0, an empty stratum, another alpha;
+    - masked input refused in decide scores, hard_reject, a nested list and a KnnScorer query;
+    - decide_mondrian keeps the invariants incl. an unknown stratum and refuses swapped stratum keys;
+    - from_split_record accepts the true split and refuses a missing reference expectation, another calibration
+      and another scorer; aurc and risk_coverage_curve finite and scale-equivariant at 1e308.
+    One check first reported FAIL: my own check, which sliced m[:1] of a masked array whose first entry was not
+    masked. With m[1:2] the nested masked input is refused, as claimed.
+
+B. Findings and what was changed
+ B1 Stale bytecode in scripts/mutation_probe.py (pre-existing, not from the owner). M495 ran KILLED_ELSEWHERE on
+    the first gate-mutant run at 4bfe971 (38/39). Cause: M494 and M495 both shrink abstain_gate_hex_v3.py by 33
+    bytes and were written within the same second; the .pyc header holds the source mtime in whole seconds and the
+    size, so the test process of M495 loaded M494's cached bytecode. The catalogue has 23 consecutive pairs with
+    the same length change, 12 of them in the same test class with the same expectation, where a wrong KILLED
+    would not even show. Fix: the test processes run with PYTHONDONTWRITEBYTECODE=1 and the module's
+    __pycache__/<stem>.*.pyc is removed before the mutant is written and after the source is restored.
+    Regression test TestMutationProbeBytecode (two same-size mutants, mtime pinned with os.utime): green with
+    the fix; negative control with the fix removed: ('KILLED_ELSEWHERE', ['test_f']) instead of
+    ('KILLED', ['test_g']), test red. After the fix 39/39 gate mutants KILLED.
+ B2 record_digest detects accidents only (A3). from_dict and from_split_record take expected_record_digest (64
+    lower-case hex digits, else GateContractError); a record whose digest differs from the kept one, a resealed
+    forgery included, is refused (hmac.compare_digest). Spec section 11 also states that the canonical JSON is
+    Python's json.dumps(sort_keys=True, ensure_ascii=True, allow_nan=False) and not RFC 8785 (1e-08 vs 1e-8).
+ B3 k-NN kernel in a fixed order of summation. Before: squared differences summed by numpy's pairwise reduction,
+    the k nearest by mean -- the bits depended on the block size, the numpy version and the SIMD width (the old
+    blocking test compared with a tolerance). Now: features added one after another with elementwise IEEE
+    operations, the k nearest added exactly (math.fsum) and divided once, norms in the same order; blocks of at
+    most 2^16 query x reference distances. Tests: bit-equal to plain Python floats in that order (31 x 12
+    reference, k in {1, 5, 30, 40}, normalize and leave-one-out), bit-equal for every block size, and bit-equal
+    when np.partition returns the k nearest in descending order on distances spanning 16 orders of magnitude
+    (where a plain sum in another order changes bits in 21 of 25 rows).
+ B4 KnnScorer prepares its reference once (normalised feature columns, one transposition, one pass); score() costs
+    only the distances and has the bits of knn_novelty_scores, non-finite query rows included. Construction for
+    20000 x 64: 31 ms (77 ms in the first version of this round, which prepared the reference twice).
+ B5 spec section 5: many queries at once -- group p = smallest p of its samples; a group with a NaN p abstains and
+    is reported apart; Benjamini-Hochberg across independent test groups keeps its FDR level because conformal
+    p-values are PRDS (Bates, Candes, Lei, Romano, Sesia 2023, Ann. Statist. 51(1)); no BH or Fisher within a
+    group. Section 10: the kernel and its cost table. Section 13: references.
+
+C. Tests
+ C1 test_abstain_gate_hex_v3.py 98 tests (+4: kept digest, fixed order, partition order, prepared once), OK;
+    branch coverage of abstain_gate_hex_v3.py 100 % (663 statements, 278 branches).
+ C2 test_hex_timestep_contract.py +1 (TestMutationProbeBytecode); 53 tests OK.
+ C3 whole toolkit: 1772 tests discovered with torch, 0 import errors (1767 + 4 + 1). The CI step runs 1770 of them
+    and reports the class TestCollectiveOrderCheck(ThreeRanks) as one skip: its 2 tests run in the multi-rank
+    step under TORCH_DISTRIBUTED_DEBUG=DETAIL (91 tests OK there).
+
+D. Mutants (catalogue 529 = 506 + 23, M507-M529; gate mutants M486-M529 = 44)
+ D1 M507-M524 pin the owner's hardening: digest check, kept-digest comparison, the scorer checks of check_scorer /
+    decide / decide_mondrian, reference_sha256, signed zero, masked refusal, p rounding, not_above, _check_gate in
+    __post_init__, tested = finite, from_split_record reference and scorer, Mondrian overlap, duplicate labels,
+    label ndim, Mondrian stratum key. M525-M527 pin the order of summation, M528-M529 the prepared scorer.
+ D2 gate mutants one by one, baseline first (scratch runner over the probe's own catalogue and functions):
+    r1 at 4bfe971: 38/39 (M495 KILLED_ELSEWHERE, B1); r2 after B1: 39/39; r3: 41/42 (M525 SURVIVED, see E3);
+    r4: 42/42; r5, r6: 41/42 (M525 again, E3); r7: 42/42; r8: 44/44; r9: 43/44 (M527 SURVIVED, see E4);
+    r10 at b11571e's tree: 44/44 KILLED, each by its named test.
+
+E. Own errors of this round
+ E1 my report of the previous round called the owner's hardening comprehensive without having run anything.
+    A1-A3 is that check, done now.
+ E2 the first fixed-order kernel bounded leave-one-out with rows.shape[0] (= dim after the transposition) instead
+    of rows.shape[1]; 13 tests went red, fixed before any commit.
+ E3 M525 first removed the sort of the k nearest. numpy 2.5.3 returns the partition prefix sorted in practically
+    every case (share 1.0 on random data; 0.995 at n = 5000, k = 30), so the mutant could not be killed by
+    data. The sort was replaced by math.fsum (exact, order-free); the test now patches np.partition to return a
+    descending prefix, on distances where order matters; M525 replaces fsum by numpy's mean. A first version of
+    that test used distances of one magnitude, where no order changes a bit (M525 survived twice).
+ E4 after B4, M527 ((columns * columns).sum(axis=0)) was an equivalent mutant: numpy adds the rows of a (dim, N)
+    array one after another, the loop's order. M527 now restores the former pairwise reduction along the
+    contiguous axis.
+ E5 the spec's SOURCES row was computed before two later edits of the spec; the local chain at 0af483f caught it
+    (provenance red, H1); the row is not on main and was corrected in place.
+ E6 the first benchmark row was taken before B4 (KnnScorer construction 52.6 ms, single query 39 ms); all numbers
+    below are from the final tree.
+
+F. Input-check oracle at the new kernel
+ F1 python -I scripts/oracles/abstain_gate_input_check_oracle.py --physicsnemo-distance <wheel distance.py>:
+    parts B-F byte-identical to the file of 2026-12-21; part A: 5 of 16 parity values changed, all smaller
+    (largest 1.7763568394002505e-15 unchanged). Stored as results/2026-12-23_abstain-gate-input-check.json beside
+    the file of 2026-12-21, which stays as evidence of the code of that day.
+
+G. Benchmark (scripts/bench_abstain_gate.py --reps 15, results/2026-12-23_abstain-gate-benchmark.json;
+   median ms; 1000 queries, k = 10, normalize=True; torch with 4 threads, numpy single-threaded)
+ G1 N x dim      numpy (this kernel)  torch exact (PhysicsNeMo kernel)  torch cdist mm  max |diff|  numpy peak MiB
+    2000 x 8          36.0                  5.3                          3.4          2.2e-16        2.2
+    2000 x 64        189.1                 20.8                          5.7          4.4e-16        3.5
+    20000 x 8        212.9                 74.8                         60.0          1.7e-16        3.3
+    20000 x 64       992.8                229.6                         64.2          4.4e-16       19.8
+    Former kernel (blocks of 2^22, same machine, 5 reps): 148.2 / 235.3 / 1320.3 / 2569.9 ms, peak 34-45 MiB,
+    so 1.2-6.2x faster now. The torch kernel stays 3-9x faster.
+ G2 KnnScorer(20000 x 64) construction incl. SHA-256 31.1 ms; score 1 query 1.2 ms, 10 queries 9.5 ms;
+    calibrate_abstain_gate (10 000 rows, 2000 groups) 11.1 ms; decide (100 000 rows) 20.9 ms; decide_mondrian
+    (4 strata) 56.2 ms; to_dict + from_dict 3.4 ms. Host noise: a run with 7 reps gave 1358 ms (IQR 317) for
+    20000 x 64; with 15 reps 993 ms (IQR 51); no other process was running.
+
+H. Local chain
+ H1 python scripts/ci_local.py --group all at 0af483f: 19/20 steps green; red: gate provenance, SHA of
+    spec/ABSTAIN_GATE_v1.md != its new SOURCES row (E5). Toolkit unit tests + coverage: Ran 1770, OK
+    (skipped=8), total branch coverage 95 %; FV solver + reference case under 5 OpenBLAS kernels 126/126 each;
+    multi-rank jobs 91 OK; GINO smoke 69 OK; DCP and stateful-loader evidence lanes green.
+ H2 after the correction: verify_sources PASS (71 toolkit + 22 spec + 30 script entries).
+
+I. Web check of the claims (2026-12-23)
+ I1 PhysicsNeMo 2.3.0 is still the newest release of nvidia-physicsnemo on PyPI (pypi.org/project/nvidia-physicsnemo,
+    docs.nvidia.com/physicsnemo/latest/release-notes).
+ I2 RFC 8785 (JCS) serialises numbers as ECMAScript does (1e-8); Python's repr gives 1e-08 (rfc-editor.org/rfc/rfc8785).
+ I3 Bates et al. 2023 (Ann. Statist. 51(1); arXiv:2104.08279): conformal p-values against a shared
+    calibration set are PRDS; BH on them controls the FDR.
