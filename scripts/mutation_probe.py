@@ -55,11 +55,31 @@ bytecode of the mutated file is now removed before and after every run, and the
 test runs never write bytecode (PYTHONDONTWRITEBYTECODE), so each run compiles the
 source it was given.
 
-Run from anywhere (every file is restored, also on failure):
+Six gaps closed (2026-12-23, each reproduced on the old code first; the lesson is
+Digi's, PR #67-72): (1) A file is restored byte for byte. It used to be rewritten as
+text, which turned a CRLF checkout into LF. (2) SIGTERM (a cancelled CI job, a
+``timeout`` around the probe) restores the file as well; it used to leave the mutant in
+the tree. SIGKILL cannot be caught: check ``git status`` after one. (3) A run has a time
+limit derived from its class's baseline. An endless mutant used to hang the probe; it is
+now TIMEOUT, which is no kill, because no test said anything. (4) A site must occur once
+with overlaps counted: "aa" occurs twice in "aaa", ``str.count`` says once. (5) The
+baseline needs at least one test that really passed, and an expected test must not be
+marked ``expectedFailure``: such a test turns "unexpected success" or stays quiet, but it
+does not fail like a test. (6) A mutant after which the test class cannot be loaded (an
+ImportError, or the class is gone) is INVALID. unittest then runs a placeholder and
+reports "Ran 1 test ... FAILED (errors=1)", which counted as a kill although no test of
+the class ran. Kills in which no test FAILed but some raised an ERROR are marked
+"ERROR only" and counted: they are valid, but show a crash, not an assertion.
+
+Independent of this hand-written catalogue: ``scripts/operator_mutants.py`` derives
+mutants from the syntax tree.
+
+Run from anywhere (every file is restored, also on failure and on SIGTERM):
     python scripts/mutation_probe.py
 Exit codes: 0 every mutant killed; 1 a mutant survived, was killed elsewhere
-than its expected tests, or a run was not a valid test failure; 2 a mutant no longer applies (source moved on); 3 the
-baseline is red, or a test a mutant expects was skipped (the probe proves nothing then).
+than its expected tests, ran into its time limit, or was not a valid test failure; 2 a mutant
+no longer applies (source moved on); 3 the baseline is red, or a test a mutant expects
+was skipped or is an expected failure (the probe proves nothing then); 143 SIGTERM.
 """
 from __future__ import annotations
 
@@ -69,9 +89,11 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import symtable
 import sys
+import time
 from typing import NamedTuple
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -124,6 +146,9 @@ GS = "test_gino_training_hex_v3.TestMeanRelL2"
 GB = "test_gino_training_hex_v3.TestBuildPhase1Runner"
 GR = "test_gino_training_hex_v3.TestPhase1TrainingRecipe"
 PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
+OM = "scripts/operator_mutants.py"
+OMT = "test_operator_mutants"
+PE = "test_hex_timestep_contract.TestMutationProbeEvidence"
 EN = "src/hexantk_v3.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
@@ -1437,6 +1462,43 @@ MUTANTS = (
     Mutant("scripts/mutation_probe.py", "        expected.setdefault(mutant.test, set()).update(mutant.expect)\n",
            "        expected.setdefault(mutant.test, set())\n", PB,
            expect=("test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class",)),
+    # the probe's evidence rules of 2026-12-23, one rule off per mutant
+    Mutant("scripts/mutation_probe.py", "        path.write_bytes(original_bytes)\n",
+           '        path.write_text(original, encoding="utf-8")\n', PE,
+           expect=("test_the_file_is_restored_byte_for_byte",)),
+    Mutant("scripts/mutation_probe.py", '    return len(re.findall(f"(?={re.escape(site)})", text))\n',
+           "    return text.count(site)\n", PE, expect=("test_overlapping_sites_are_counted",)),
+    Mutant("scripts/mutation_probe.py", "                    os.killpg(process.pid, signal.SIGKILL)\n",
+           "                    process.kill()\n", PE,
+           expect=("test_an_endless_mutant_is_stopped_with_its_children_and_is_no_kill",)),
+    Mutant("scripts/mutation_probe.py", '    if returncode is None:\n        return "TIMEOUT", []\n',
+           '    if returncode is None:\n        return "KILLED", []\n', PE,
+           expect=("test_an_endless_mutant_is_stopped_with_its_children_and_is_no_kill",)),
+    Mutant("scripts/mutation_probe.py", "    signal.signal(signal.SIGTERM, _stop)\n", "", PE,
+           expect=("test_sigterm_restores_the_file",)),
+    Mutant("scripts/mutation_probe.py", ' in output) or _LOAD_FAILED.search(output):\n', " in output):\n", PE,
+           expect=("test_a_class_that_cannot_be_loaded_is_no_kill",)),
+    Mutant("scripts/mutation_probe.py", '    return kinds == {"ERROR"}\n', '    return "ERROR" in kinds\n', PE,
+           expect=("test_kills_by_a_crash_alone_are_marked",)),
+    Mutant("scripts/mutation_probe.py", "    if marked:\n", "    if False:\n", PB,
+           expect=("test_baseline_verdicts", "test_the_baseline_run_names_whole_skips")),
+    Mutant("scripts/mutation_probe.py", '    if len(report["skipped"]) + len(report["xfail"]) >= report["ran"]:\n',
+           "    if False:\n", PB, expect=("test_baseline_verdicts", "test_the_baseline_run_names_whole_skips")),
+    Mutant("scripts/mutation_probe.py", "        _TIME_LIMITS[test] = 60.0 + 10.0 * (time.monotonic() - started)\n",
+           "", PB, expect=("test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class",)),
+    # scripts/operator_mutants.py (2026-12-23): what makes its verdicts worth reading
+    Mutant(OM, "    if first is None or _LOAD_FAILED.search(output):\n", "    if first is None:\n", OMT + ".TestJudge",
+           expect=("test_verdicts",)),
+    Mutant(OM, "        os.killpg(pid, signal.SIGKILL)\n        os.waitpid(pid, 0)\n",
+           "        os.killpg(pid, signal.SIGKILL)\n        done, status = os.waitpid(pid, 0)\n", OMT + ".TestRun",
+           expect=("test_forked_run",)),
+    Mutant(OM, "                if code != 0:\n", "                if code is None:\n", OMT + ".TestRun",
+           expect=("test_a_red_baseline_ends_the_run",)),
+    Mutant(OM, '    data = source.encode("utf-8")\n    starts = [0]\n',
+           '    data = source.encode("latin-1", "replace")\n    starts = [0]\n', OMT + ".TestSites",
+           expect=("test_offsets_are_bytes_and_precedence_survives",)),
+    Mutant(OM, "        if isinstance(node, ast.Raise) or _call_name(node) in", "        if _call_name(node) in",
+           OMT + ".TestSites", expect=("test_what_cannot_change_behaviour_is_left_alone",)),
     # Issue #129: the engine guards written as "x < bound" let NaN, inf and bool through.
     Mutant(EN, "        if not _is_finite_real(self.min_delta) or self.min_delta < 0:\n",
            "        if self.min_delta < 0:\n", ENG,
@@ -1654,20 +1716,50 @@ MUTANTS = (
            expect=("test_what_is_passed_in_cannot_change_the_gate_later",)),
     Mutant(AG, "        array.flags.writeable = False", "        pass", AGO,
            expect=("test_all_public_fields_tell_the_same_decision",)),
+    # two defects found by the triage of scripts/operator_mutants.py (2026-12-23)
+    Mutant(AG, '            if "e" in alpha.lower() and not 0.0 < float(alpha) < 1.0:\n', "            if False:\n",
+           "test_abstain_gate_hex_v3.TestOperatorMutantGaps", expect=("test_a_huge_exponent_is_refused_at_once",)),
+    Mutant(AG, "    except OverflowError:  # an int or Fraction beyond binary64, e.g. 10**400\n",
+           "    except ZeroDivisionError:\n", "test_abstain_gate_hex_v3.TestOperatorMutantGaps",
+           expect=("test_an_int_beyond_binary64_is_a_contract_error",)),
 )
 
 
 _RAN = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 
 
+_TIME_LIMITS: dict[str, float] = {}  # seconds per target class, set by check_baseline
+_DEFAULT_LIMIT = 1800.0
+
+
 def _run_tests(test: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, "-m", "unittest", test],
+    """One run of a target class; returncode None = stopped at its time limit."""
+    command = [sys.executable, "-m", "unittest", test]
+    with subprocess.Popen(
+        command,
         cwd=TOOLKIT,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},  # a mutated module is never cached
-    )
+        start_new_session=True,  # its own process group, so that its children can be stopped too
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=_TIME_LIMITS.get(test, _DEFAULT_LIMIT))
+            return subprocess.CompletedProcess(command, process.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(command, None, "", "")
+        finally:
+            if process.returncode is None:  # time limit, Ctrl+C or SIGTERM: stop the whole group
+                if hasattr(os, "killpg"):
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+
+
+def occurrences(text: str, site: str) -> int:
+    """How often ``site`` starts in ``text``, overlaps included (``str.count`` skips them)."""
+    return len(re.findall(f"(?={re.escape(site)})", text))
 
 
 def _drop_bytecode(path: pathlib.Path) -> None:
@@ -1740,6 +1832,8 @@ def static_invalid(module_text: str, mutant: Mutant) -> str | None:
 
 # unittest's "FAIL: test_name (module.Class.test_name) [sub] (k=v)" / "ERROR: ..."
 _FAILED = re.compile(r"^(?:FAIL|ERROR): (\w+) \(", re.MULTILINE)
+# The placeholder unittest runs (and counts as "Ran 1 test") when it cannot load what it was given.
+_LOAD_FAILED = re.compile(r"^ERROR: \S+ \(unittest\.loader\._FailedTest", re.MULTILINE)
 
 
 def failed_tests(output: str) -> list[str]:
@@ -1747,12 +1841,20 @@ def failed_tests(output: str) -> list[str]:
     return sorted(set(_FAILED.findall(output)))
 
 
-def judge(returncode: int, output: str, expect: tuple[str, ...] = ()) -> tuple[str, list[str]]:
+def error_only(output: str) -> bool:
+    """True if tests raised, but none failed by assertion."""
+    kinds = set(re.findall(r"^(FAIL|ERROR): \w+ \(", output, re.MULTILINE))
+    return kinds == {"ERROR"}
+
+
+def judge(returncode: int | None, output: str, expect: tuple[str, ...] = ()) -> tuple[str, list[str]]:
     """Verdict and ``killed_by`` of one mutant run (see the module docstring)."""
+    if returncode is None:
+        return "TIMEOUT", []
     if returncode == 0:
         return "SURVIVED", []
     killed_by = failed_tests(output)
-    if not (_tests_ran(output) > 0 and "FAILED (" in output):
+    if not (_tests_ran(output) > 0 and "FAILED (" in output) or _LOAD_FAILED.search(output):
         return "INVALID", killed_by
     if any(name not in killed_by for name in expect):
         return "KILLED_ELSEWHERE", killed_by
@@ -1763,42 +1865,52 @@ def run_mutant(mutant: Mutant) -> str:
     """Apply one mutant, run its test class, restore.
 
     Returns "KILLED", "SURVIVED", "KILLED_ELSEWHERE" (red, but an expected
-    test stayed green) or "INVALID" (the run failed without executing tests,
-    e.g. a crash before discovery).
+    test stayed green), "TIMEOUT" or "INVALID" (the run failed without executing
+    tests, e.g. a crash before discovery).
     """
     return run_mutant_detail(mutant)[0]
 
 
 def run_mutant_detail(mutant: Mutant) -> tuple[str, list[str]]:
     """``run_mutant`` plus the failing test methods (``killed_by``)."""
+    return run_mutant_output(mutant)[:2]
+
+
+def run_mutant_output(mutant: Mutant) -> tuple[str, list[str], str]:
+    """``run_mutant_detail`` plus the output of the test run."""
     path = (REPO if "/" in mutant.module else TOOLKIT) / mutant.module
+    original_bytes = path.read_bytes()
     original = path.read_text(encoding="utf-8")
-    if original.count(mutant.original) != 1:
+    if occurrences(original, mutant.original) != 1:
         raise LookupError(f"{mutant.module}: mutation site not found exactly once: {mutant.original!r}")
     reason = static_invalid(original, mutant)
     if reason is not None:
         print(f"    INVALID before running: {reason}")
-        return "INVALID", []
+        return "INVALID", [], ""
     _drop_bytecode(path)  # same size and mtime second as an earlier mutant would reuse its bytecode
-    path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
     try:
+        path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
         result = _run_tests(mutant.test)
     finally:
-        path.write_text(original, encoding="utf-8")
+        path.write_bytes(original_bytes)
         _drop_bytecode(path)
-    return judge(result.returncode, result.stderr + result.stdout, mutant.expect)
+    output = result.stderr + result.stdout
+    return *judge(result.returncode, output, mutant.expect), output
 
 
 # The baseline run of one target class: the TestProgram of ``python -m unittest``,
 # then one JSON line with what a mutant run's summary does not say -- which tests
 # were skipped as a whole, and why (a skip inside one subtest leaves the test able
-# to fail and is not listed).
+# to fail and is not listed), and which are expected failures.
 _BASELINE_RUN = (
     "import json, sys, unittest\n"
     "result = unittest.main(module=None, argv=['python -m unittest', sys.argv[1]], exit=False).result\n"
     "skipped = sorted([getattr(t, '_testMethodName', str(t)), str(why)]\n"
     "                 for t, why in result.skipped if not hasattr(t, 'test_case'))\n"
-    "print('\\n' + json.dumps({'ran': result.testsRun, 'ok': result.wasSuccessful(), 'skipped': skipped}))\n"
+    "xfail = sorted({getattr(getattr(t, 'test_case', t), '_testMethodName', str(t))\n"
+    "                for t, _ in result.expectedFailures})\n"
+    "print('\\n' + json.dumps({'ran': result.testsRun, 'ok': result.wasSuccessful(), 'skipped': skipped,\n"
+    "                         'xfail': xfail}))\n"
 )
 
 
@@ -1810,9 +1922,10 @@ def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozense
     """Why one target class's unmutated run proves nothing, else None.
 
     Red when the run ended without its report (a crash), a test failed or
-    errored, no test ran, every test was skipped, or a test a mutant names in
-    ``expect`` was skipped: such a test cannot fail here, so its mutant would
-    end SURVIVED for want of a running test, not for want of a guard.
+    errored, no test ran, no test really passed (all skipped or expected
+    failures), or a test a mutant names in ``expect`` was skipped or is an
+    expected failure: such a test cannot fail here, so its mutant would end
+    SURVIVED for want of a running test, not for want of a guard.
     """
     lines = stdout.strip().splitlines()
     try:
@@ -1829,34 +1942,49 @@ def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozense
     if len(report["skipped"]) >= report["ran"]:
         reasons = "; ".join(sorted({why for _, why in report["skipped"]}))
         return f"all {report['ran']} tests skipped ({reasons})"
+    marked = sorted(expect.intersection(report["xfail"]))
+    if marked:
+        return f"expected tests are marked expectedFailure, they cannot fail: {', '.join(marked)}"
+    if len(report["skipped"]) + len(report["xfail"]) >= report["ran"]:
+        return f"none of {report['ran']} tests really passed (skipped or expected failures)"
     return None
 
 
 def check_baseline() -> list[str]:
-    """Every target class must pass unmutated, with every expected test run; return the red ones."""
+    """Every target class must pass unmutated, with every expected test run; return the red ones.
+
+    Also sets each class's time limit: ten times its baseline plus a minute.
+    """
     expected: dict[str, set[str]] = {}
     for mutant in MUTANTS:
         expected.setdefault(mutant.test, set()).update(mutant.expect)
     red = []
     for test in sorted(expected):
+        started = time.monotonic()
         result = _run_baseline(test)
+        _TIME_LIMITS[test] = 60.0 + 10.0 * (time.monotonic() - started)
         reason = baseline_red(result.returncode, result.stdout, frozenset(expected[test]))
         if reason is not None:
             red.append(f"{test}: {reason}")
     return red
 
 
+def _stop(signum: int, frame: object) -> None:
+    raise SystemExit(128 + signum)  # unwinds through the ``finally`` that restores the file
+
+
 def main() -> int:
+    signal.signal(signal.SIGTERM, _stop)
     red = check_baseline()
     if red:
         for test in red:
             print(f"[BASELINE RED] {test}")
         print("[MUTATION-PROBE] baseline red - no mutant result is valid | FAIL")
         return 3
-    killed = 0
+    killed = by_error = 0
     for index, mutant in enumerate(MUTANTS, 1):
         try:
-            status, killed_by = run_mutant_detail(mutant)
+            status, killed_by, output = run_mutant_output(mutant)
         except LookupError as exc:
             print(f"M{index:02d} STALE     {exc}")
             return 2
@@ -1864,9 +1992,13 @@ def main() -> int:
         line = f"M{index:02d} {status:<8}  {mutant.module} -> {mutant.test.rsplit('.', 1)[-1]}"
         if mutant.expect or status == "KILLED_ELSEWHERE":
             line += f" | expect {','.join(mutant.expect)} | killed_by {','.join(killed_by) or '-'}"
+        if status == "KILLED" and error_only(output):
+            by_error += 1
+            line += " | ERROR only"
         print(line)
     ok = killed == len(MUTANTS)
-    print(f"[MUTATION-PROBE] baseline green | {killed}/{len(MUTANTS)} killed | {'PASS' if ok else 'FAIL'}")
+    print(f"[MUTATION-PROBE] baseline green | {killed}/{len(MUTANTS)} killed | {by_error} by ERROR only | "
+          f"{'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 

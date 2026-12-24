@@ -1379,5 +1379,117 @@ class TestDecisionOrientation(unittest.TestCase):
             self.assertEqual(decision.reasons, ("accept", "novelty"))
 
 
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps and two defects found by scripts/operator_mutants.py and its triage on 2026-12-23."""
+
+    def test_a_huge_exponent_is_refused_at_once(self) -> None:
+        # Defect: Fraction("1e999999999") builds a number of a billion digits before any check. Fraction is
+        # replaced here, so that a regression fails instead of hanging.
+        for alpha in ("1e30000000", "1E-30000000", " 1e30000000 "):
+            with self.subTest(alpha=alpha), mock.patch.object(gate_module, "Fraction", side_effect=AssertionError), \
+                    self.assertRaisesRegex(GateContractError, r"\(0, 1\)"):
+                alpha_fraction(alpha)
+        self.assertEqual(alpha_fraction("5e-2"), Fraction(1, 20))
+        self.assertEqual(alpha_fraction(" 5E-2 "), Fraction(1, 20))
+        with self.assertRaisesRegex(GateContractError, "is not a number"):
+            alpha_fraction("one")
+
+    def test_labels_outside_ascii_and_frozen_records(self) -> None:
+        # Both digests are over ASCII JSON (spec section 11): any label must have one.
+        groups = ["Gebäude 1", "Gebäude 2", "楼 3"]
+        gate = calibrate_abstain_gate([1.0, 2.0, 3.0], groups, "0.5", scorer={"name": "Büro"},
+                                      reference_groups=["Büro"])
+        gate = dataclasses.replace(gate, stratum="Süd")
+        self.assertEqual(gate.reference_groups, frozenset({"Büro"}))
+        record = json.loads(json.dumps(gate.to_dict(include_group_labels=True), ensure_ascii=False))
+        again = AbstainGate.from_dict(record, expected_record_digest=record["record_digest"])
+        self.assertEqual(again.to_dict(include_group_labels=True), record)
+        decision = gate.decide([1.0], scorer={"name": "Büro"}, stratum="Süd")
+        for obj, name in ((gate, "threshold"), (decision, "abstain")):
+            with self.subTest(type=type(obj).__name__), self.assertRaises(dataclasses.FrozenInstanceError):
+                setattr(obj, name, None)
+
+    def test_an_int_beyond_binary64_is_a_contract_error(self) -> None:
+        # Defect: float(10**400) raised a raw OverflowError.
+        for epsilon in (10**400, -(10**400), Fraction(10**400, 3)):
+            with self.subTest(sign=epsilon > 0), self.assertRaisesRegex(GateContractError, "epsilon must be finite"):
+                conditional_miscoverage_probability(50, "1/20", epsilon)
+
+    def test_refusals_name_the_broken_rule(self) -> None:
+        for call, text in (
+            (lambda: alpha_fraction(0), r"\(0, 1\), got"),
+            (lambda: alpha_fraction(1), r"\(0, 1\), got"),
+            (lambda: conformal_rank(0, "0.1"), "n must be >= 1, got 0"),
+            (lambda: conditional_miscoverage_probability(50, "1/20", math.nan), "epsilon must be finite"),
+            (lambda: calibration_groups_for_conditional_validity("1/20", 0.02, 0.0), "delta must lie"),
+            (lambda: calibration_groups_for_conditional_validity("1/20", 0.02, 0.5, n_max=18), "below the minimum 19"),
+            (lambda: calibrate(np.empty((20, 0))), "no score columns"),
+            (lambda: calibrate([0.0] * 19 + [math.inf]), "calibration scores must be finite"),
+            (lambda: calibrate(np.zeros((20, 2))), "need component_scales"),
+            (lambda: calibrate(np.full((20, 2), 1e308), component_scales=[1e-3, 1.0]), "overflows"),
+            (lambda: calibrate(np.arange(20.0), component_scales=[0.0]), "scales must be finite and > 0"),
+            (lambda: calibrate(np.arange(20.0), component_names=[""]), "names must be non-empty"),
+            (lambda: knn_novelty_scores([[0.0], [1.0]]), "query is required"),
+            (lambda: component_scales_from_reference(np.empty((0, 2))), "non-empty and finite"),
+            (lambda: component_scales_from_reference([1.0, math.inf]), "non-empty and finite"),
+            (lambda: dataclasses.replace(calibrate(np.arange(20.0)), reference_groups=["a"]), "must be a set of str"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(GateContractError, text):
+                call()
+
+    def test_planning_boundaries_are_inclusive(self) -> None:
+        exact = conditional_miscoverage_probability(19, "1/20", 0.02)
+        self.assertEqual(calibration_groups_for_conditional_validity("1/20", 0.02, exact, n_max=19), 19)
+        with self.assertRaisesRegex(GateContractError, "does not reach"):
+            calibration_groups_for_conditional_validity("1/20", 0.02, math.nextafter(exact, 0.0), n_max=19)
+
+    def test_smallest_valid_references(self) -> None:
+        np.testing.assert_array_equal(knn_novelty_scores([[0.0], [3.0]], normalize=False, leave_one_out=True), [3, 3])
+        np.testing.assert_array_equal(knn_novelty_scores([[1.0]], [[3.0]], normalize=False), [2.0])
+        np.testing.assert_array_equal(component_scales_from_reference([[0.25, 4.0]]), [0.25, 4.0])
+
+    def test_default_k_is_ten(self) -> None:
+        reference, query = np.arange(12.0)[:, None] ** 2, [[0.0]]
+        expected = float(np.mean(np.arange(10.0) ** 2))
+        self.assertEqual(knn_novelty_scores(reference, query, normalize=False)[0], expected)
+        scorer = KnnScorer(reference, normalize=False)
+        self.assertEqual((scorer.settings["k"], scorer.score(query)[0]), (10, expected))
+        self.assertFalse(scorer._columns.flags.writeable)
+
+    def test_scorer_settings_do_not_depend_on_key_order_or_alphabet(self) -> None:
+        gate = calibrate(np.arange(20.0), scorer={"kind": "Abstand \u00e4", "k": 3})
+        self.assertEqual(gate.decide([0.0], scorer={"k": 3, "kind": "Abstand \u00e4"}).reasons, ("accept",))
+        self.assertTrue(gate.scorer.isascii())
+
+    def test_p_value_equal_to_a_representable_alpha_is_kept(self) -> None:
+        # n = 3, alpha = 1/4: a score above all maxima has p = 1/4 exactly, which is <= alpha as it stands.
+        gate = calibrate([1.0, 2.0, 3.0], alpha="1/4")
+        self.assertEqual(gate.p_values([4.0])[0], 0.25)
+        self.assertGreater(gate.p_values([3.0])[0], 0.25)
+
+    def test_risks_near_the_largest_float_are_scaled_exactly(self) -> None:
+        # Multiplying by a power of two is exact, so every risk must scale with it, sums that overflow included.
+        score, loss = np.array([0.0, 1.0, 1.0, 2.0, 3.0]), np.array([0.25, 1.0, 0.5, 0.0, 0.75])
+        scale = 2.0**1023
+        for small, large in zip(risk_coverage_curve(score, loss)[1:], risk_coverage_curve(score, loss * scale)[1:]):
+            factor = scale if small[-1] == 0.5 else 1.0
+            np.testing.assert_allclose(large, small * factor, rtol=1e-15)
+        self.assertAlmostEqual(aurc(score, loss * scale) / scale, aurc(score, loss), places=15)
+        decision = calibrate(np.arange(20.0)).decide(score)
+        plain = selective_report(decision, loss)["all"]
+        scaled = selective_report(decision, loss * scale)["all"]
+        for key in ("selective_risk", "full_risk", "aurc", "e_aurc"):
+            with self.subTest(key=key):
+                self.assertAlmostEqual(scaled[key] / scale, plain[key], places=15)
+        self.assertEqual((scaled["coverage"], plain["full_risk"]), (1.0, 0.5))
+
+    def test_an_abstained_sample_may_have_any_loss(self) -> None:
+        decision = calibrate(np.arange(20.0)).decide([0.0, 1e9])
+        for bad in (math.nan, math.inf, -1.0):
+            with self.subTest(loss=bad):
+                report = selective_report(decision, [0.5, bad])["all"]
+                self.assertEqual((report["selective_risk"], report["full_risk"], report["aurc"]), (0.5, None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -132,7 +132,12 @@ def alpha_fraction(alpha: Any) -> Fraction:
     """
     if isinstance(alpha, str):
         try:
+            # Fraction("1e999999999") would build that integer first: minutes and gigabytes for a refusal.
+            if "e" in alpha.lower() and not 0.0 < float(alpha) < 1.0:
+                raise GateContractError(f"alpha must lie in (0, 1) also as a float, got {alpha!r}")
             value = Fraction(alpha.strip())
+        except GateContractError:
+            raise
         except (ValueError, ZeroDivisionError):
             raise GateContractError(f"alpha {alpha!r} is not a number") from None
     elif _is_bool(alpha) or not isinstance(alpha, numbers.Real):
@@ -193,7 +198,10 @@ def _binomial_tail_ge(n: int, p: float, k: int, log_fact: np.ndarray) -> float:
 def _real_scalar(value: Any, name: str) -> float:
     if _is_bool(value) or not isinstance(value, numbers.Real):
         raise GateContractError(f"{name} must be a real number, got {value!r}")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError:  # an int or Fraction beyond binary64, e.g. 10**400
+        result = math.inf
     if not math.isfinite(result):
         raise GateContractError(f"{name} must be finite, got {value!r}")
     return result

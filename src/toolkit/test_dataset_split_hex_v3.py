@@ -15,6 +15,7 @@ import unittest
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Dict, List
+from unittest import mock
 
 import numpy as np
 import torch
@@ -1123,6 +1124,89 @@ class TestDtInputContract(unittest.TestCase):
             ds, val_fraction=0.5, seed=0, group_by_dt=True, dt_round_ndigits=0
         )
         self.assertEqual(len(train) + len(val), len(ds))
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 23 of 164 mutants survived here."""
+
+    @staticmethod
+    def _two_dts(first: float, second: float, *, extra: tuple = ()) -> FakeTrajectoryDataset:
+        dts = (first, *extra, second)
+        return FakeTrajectoryDataset([{"trajectory_id": t, "dt": dt} for t in range(3) for dt in dts])
+
+    def _split(self, ds: Dataset, **kwargs: Any) -> tuple:
+        return split_dataset_by_trajectory(ds, val_fraction=0.4, seed=0, group_by_dt=True, **kwargs)
+
+    def test_same_step_tolerance_is_two_to_the_minus_twenty(self) -> None:
+        with self.assertRaisesRegex(ValueError, "below float32 resolution"):
+            self._split(self._two_dts(1.0, 1.0 + 2.0**-20.5))
+        train, val = self._split(self._two_dts(1.0, 1.0 + 2.0**-19.5))
+        self.assertEqual(len(train) + len(val), 6)
+
+    def test_same_step_is_found_between_non_neighbours(self) -> None:
+        # In file order 0.1, 0.2, float32(0.1) no neighbours are close; only sorting brings them together.
+        with self.assertRaisesRegex(ValueError, "below float32 resolution"):
+            self._split(self._two_dts(0.1, float(np.float32(0.1)), extra=(0.2,)))
+
+    def test_rounded_dt_is_the_reported_dt(self) -> None:
+        train, val = self._split(self._two_dts(0.1000001, 0.25), dt_round_ndigits=3)
+        summary = summarize_group_split(train, val, group_by_dt=True, dt_round_ndigits=3)
+        self.assertEqual(summary["train_dt_values"], [0.1, 0.25])
+        self.assertEqual(summary["val_dt_values"], [0.1, 0.25])
+
+    def test_unrepresentable_rounding_is_refused_by_name(self) -> None:
+        class Overflowing(float):
+            def __round__(self, ndigits=None):
+                raise OverflowError
+
+        with mock.patch.object(dataset_split, "float", Overflowing, create=True), \
+                self.assertRaisesRegex(ValueError, "cannot be rounded to 2 digits"):
+            dataset_split._normalize_dt_value(1.0, 2)
+
+    def test_an_item_method_alone_is_no_tensor(self) -> None:
+        class Boxed:
+            def item(self) -> int:
+                return 7
+
+        boxed = Boxed()
+        self.assertIs(dataset_split._unwrap_scalar(boxed, name="dt"), boxed)
+
+    def test_metadata_errors_are_named(self) -> None:
+        for samples, exc, text in (
+            ([], ValueError, "No groups found"),
+            ([{"dt": 0.1}], KeyError, "missing required key 'trajectory_id'"),
+            ([{"trajectory_id": 0}, ("trajectory_id", 1)], TypeError, "index 1 must be a mapping"),
+            ([{"trajectory_id": 0}], ValueError, "Validation split would be empty after constraints"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(exc, text):
+                split_dataset_by_trajectory(FakeTrajectoryDataset(samples), val_fraction=0.5, seed=0)
+
+    def test_override_errors_are_named(self) -> None:
+        ds = make_dataset(2)
+        for keys, text in (([TrajectoryGroupKey(0), TrajectoryGroupKey(1)], "Training split would be empty under"),
+                           ([], "Validation split would be empty under")):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, text):
+                split_dataset_by_trajectory(ds, val_fraction=0.5, seed=0, val_group_keys_override=keys)
+
+    def test_missing_override_groups_are_listed_by_dt(self) -> None:
+        ds = FakeTrajectoryDataset([{"trajectory_id": t, "dt": dt} for t in range(2) for dt in (0.4, 0.2, 0.1)])
+        with self.assertRaisesRegex(ValueError, r"dt=0\.1\).*dt=0\.4\)"):
+            self._split(ds, val_group_keys_override=[TrajectoryGroupKey(0, 0.2)])
+
+    def test_default_is_one_validation_trajectory(self) -> None:
+        _, val = split_dataset_by_trajectory(make_dataset(10), val_fraction=0.01, seed=0)
+        self.assertEqual(len({s["trajectory_id"] for s in val.samples}), 1)
+
+    def test_subset_indices_follow_the_dataset_order(self) -> None:
+        # Interleaved trajectories: grouping alone would list them trajectory by trajectory.
+        ds = FakeTrajectoryDataset([{"trajectory_id": i % 6} for i in range(18)])
+        for subset in split_dataset_by_trajectory(ds, val_fraction=0.5, seed=0):
+            self.assertEqual(subset.sample_indices, sorted(subset.sample_indices))
+
+    def test_summary_groups_by_trajectory_unless_asked(self) -> None:
+        train, val = self._split(self._two_dts(0.1, 0.2))
+        self.assertEqual(summarize_group_split(train, val)["num_train_groups"], 2)
+        self.assertEqual(summarize_group_split(train, val, group_by_dt=True)["num_train_groups"], 4)
 
 
 if __name__ == "__main__":

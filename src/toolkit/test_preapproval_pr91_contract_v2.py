@@ -6,8 +6,10 @@ never assert an official GitHub measurement verification. No PyTorch dependency.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import math
 import pathlib
@@ -373,6 +375,182 @@ class TestPR91Contract(unittest.TestCase):
         self.assertLess(r["median_training_hours"], r["estimated_median_hours"])
         self.assertLess(r["estimated_median_hours"], 48)
         self.assertGreater(r["stress_hours_median_base"]["1.10x"], 48)
+
+
+def _put(record: dict, path: str, value) -> dict:
+    """``record`` with one entry replaced, e.g. ``configs.0.n_modes``."""
+    *parents, last = (int(k) if k.isdigit() else k for k in path.split("."))
+    node = record
+    for key in parents:
+        node = node[key]
+    node[last] = value
+    return record
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 107 of 387 mutants survived both test
+    modules, among them a wrong sign of both headrooms and a survey from any commit."""
+
+    def test_budget_in_closed_form(self) -> None:
+        # medians 2, 4 s (maxima 6, 5) per epoch and 1, 3 s (2, 4) per validation pass; 10 epochs, 2 final fits
+        record = candidate_like()
+        record["configs"] = record["configs"][:2]
+        for row, epochs, passes in zip(record["configs"], ([1.0, 2.0, 6.0], [3.0, 5.0, 4.0]),
+                                       ([0.5, 2.0, 1.0], [4.0, 3.0, 1.0])):
+            row.update(epoch_seconds=epochs, epoch_seconds_median=statistics.median(epochs),
+                       val_pass_seconds=passes, val_pass_seconds_median=statistics.median(passes))
+        r = audit.audit_cost(record, epochs=10, final_seeds=2, budget_hours=0.125, expected_configs=2)
+        train, train_max = 10 * (2 + 4 + 2 * 4), 10 * (6 + 5 + 2 * 6)
+        val, val_max = 1 + 3 + 2 * 3, 2 + 4 + 2 * 4
+        expected = {
+            "median_training_hours": train / 3600, "median_validation_hours": val / 3600,
+            "estimated_median_hours": (train + val) / 3600, "median_headroom_hours": (450 - train - val) / 3600,
+            "observed_sample_max_scenario_hours": (train_max + val_max) / 3600,
+            "observed_sample_max_headroom_hours": (450 - train_max - val_max) / 3600,
+            "median_break_even_train_slowdown_factor": (450 - val) / train,
+            "observed_max_break_even_train_slowdown_factor": (450 - val_max) / train_max,
+            "config_count": 2, "measured_epochs_per_config": 3, "epochs_per_fit": 10, "final_seeds_assumed": 2,
+            "budget_hours": 0.125, "validation_passes_counted": 4, "fit_epochs_counted": 40,
+        }
+        for key, value in expected.items():
+            with self.subTest(key=key):
+                self.assertAlmostEqual(r[key], value, places=12)
+        for table, base, passes in (("stress_hours_median_base", train, val),
+                                    ("stress_hours_sample_max_base", train_max, val_max)):
+            self.assertEqual(list(r[table]), ["1.00x", "1.05x", "1.10x", "1.20x"])
+            for label, hours in r[table].items():
+                with self.subTest(table=table, factor=label):
+                    self.assertAlmostEqual(hours, (float(label[:-1]) * base + passes) / 3600, places=12)
+
+    def test_defaults_are_the_proposed_phase1_budget(self) -> None:
+        record = candidate_like()
+        self.assertEqual(audit.audit_cost(record), audit.audit_cost(record, epochs=50, final_seeds=5, budget_hours=48.0,
+                                                                    expected_configs=8))
+
+    def test_a_break_even_factor_uses_up_the_budget_exactly(self) -> None:
+        r = audit.audit_cost(candidate_like())
+        for factor, train in (("median_break_even_train_slowdown_factor", r["median_training_hours"]),):
+            self.assertAlmostEqual(r[factor] * train + r["median_validation_hours"], 48.0, places=9)
+        self.assertAlmostEqual(r["estimated_median_hours"] + r["median_headroom_hours"], 48.0, places=9)
+        self.assertAlmostEqual(r["observed_sample_max_scenario_hours"] + r["observed_sample_max_headroom_hours"], 48.0,
+                               places=9)
+
+    def test_scalars_and_limits(self) -> None:
+        self.assertEqual(audit.MAX_SOURCE_BYTES, 2**20)
+        self.assertEqual([audit._integer(n, "n", 1, 3) for n in (1, 2, 3)], [1, 2, 3])
+        for value in (0, 4, 2.0, True, "2", None):
+            with self.subTest(value=value), self.assertRaisesRegex(audit.EvidenceError, r"n: integer in \[1,3\]"):
+                audit._integer(value, "n", 1, 3)
+        for value, text in ((True, "finite positive number"), ("1", "finite positive number"), (0, "finite positive"),
+                            (-1.0, "finite positive"), (math.nan, "finite positive"), (10**400, "unrepresentable")):
+            with self.subTest(value=repr(value)[:9]), self.assertRaisesRegex(audit.EvidenceError, "x: " + text):
+                audit._number(value, "x")
+        exactly_full = b'{"a": 1}'.ljust(audit.MAX_SOURCE_BYTES)
+        self.assertEqual(audit._decode_evidence(exactly_full), {"a": 1})
+        pins = {"sha256_pin": hashlib.sha256(exactly_full).hexdigest(), "blob_pin": _git_blob(exactly_full)}
+        self.assertEqual(audit._verify_named_bytes(exactly_full, label="x", **pins),
+                         {"sha256": pins["sha256_pin"], "git_blob": pins["blob_pin"]})
+
+    def test_integer_ranges(self) -> None:
+        for name, high in (("epochs", 10000), ("final_seeds", 100), ("expected_configs", 64)):
+            for value in (0, high + 1):
+                with self.subTest(name=name, value=value), \
+                        self.assertRaisesRegex(audit.EvidenceError, rf"{name}: integer in \[1,{high}\]"):
+                    audit.audit_cost(candidate_like(), **{name: value})
+        for path, high in (("protocol.measured_epochs", 100), ("configs.0.hidden_channels", 4096),
+                           ("configs.0.latent_resolution", 4096), ("configs.0.n_modes", 4096)):
+            for value in (0, high + 1):
+                with self.subTest(path=path, value=value), \
+                        self.assertRaisesRegex(audit.EvidenceError, rf"integer in \[1,{high}\]"):
+                    audit.audit_cost(_put(candidate_like(), path, value))
+
+    def test_cost_record_refusals_name_the_broken_rule(self) -> None:
+        for path, value, text in (
+            ("hardware", None, "hardware: object"), ("environment", [], "environment: object"),
+            ("protocol.statistic", "mean", "median statistic"), ("configs", {}, "number of configurations"),
+            ("configs", candidate_like()["configs"][:7], "number of configurations"),
+            ("configs.0.epoch_seconds", [1e306] * 3, "stale or fabricated epoch"),
+        ):
+            with self.subTest(path=path), self.assertRaisesRegex(audit.EvidenceError, text):
+                audit.audit_cost(_put(candidate_like(), path, value))
+        with self.assertRaisesRegex(audit.EvidenceError, "not strict UTF-8 JSON"):
+            audit._decode_evidence(b"\xff{}")
+        huge = candidate_like()
+        huge["configs"][0].update(epoch_seconds=[1e307] * 3, epoch_seconds_median=1e307)
+        with self.assertRaisesRegex(audit.EvidenceError, "projected duration overflow"):
+            audit.audit_cost(huge)
+
+    def test_contract_refusals_name_the_broken_rule(self) -> None:
+        for path, value, text in (
+            ("passed", False, "PR91 passed"), ("command", ["python.exe"], "PR91 command"),
+            ("configs.0.config_digest", None, "invalid config digest"),
+            ("configs.0.config_digest", "A" * 64, "invalid config digest"),
+            ("configs.0.n_parameters", 100_000_001, r"n_parameters: integer in \[1,100000000\]"),
+            ("configs.0.warmup_steps_seconds", 0, "warmup_steps_seconds: finite"),
+            ("configs.0.warmup_val_pass_seconds", None, "warmup_val_pass_seconds: finite"),
+            ("summary.epoch_seconds_median_sum", 1.0, "summary mismatch: epoch_seconds_median_sum"),
+            ("summary.epoch_seconds_median_max", 1.0, "summary mismatch: epoch_seconds_median_max"),
+            ("summary.epoch_seconds_median_min", 1.0, "summary mismatch: epoch_seconds_median_min"),
+        ):
+            with self.subTest(path=path, value=str(value)[:9]), self.assertRaisesRegex(audit.EvidenceError, text):
+                audit.verify_pr91_contract(_put(candidate_like(), path, value))
+        r = audit.verify_pr91_contract(candidate_like())
+        self.assertIs(r["hardware_verified_against_candidate"], True)
+        self.assertEqual((r["measurement_scheduler_t_max"], r["planned_scheduler_t_max"]), (3, 50))
+
+    def test_survey_refusals_name_the_broken_rule(self) -> None:
+        rows = "survey.flip_free_candidates"
+        nine = survey_like()["survey"]["flip_free_candidates"]
+        without_grid_point = [{**row, "radius_factor": 3.0} if row["radius_factor"] == 2.25 else row for row in nine]
+        at_the_error = {**nine[0], "margin_over_float32_error": 1.0, "min_relative_margin": 0.0001}
+        self.assertEqual((nine[0]["latent_resolution"], nine[0]["radius_factor"]), (16, 1.5))
+        for path, value, text in (
+            ("source.bound", False, "survey source.bound"), ("source.worktree_dirty", True, "worktree_dirty"),
+            ("source.git_sha", "a" * 40, "survey source git SHA"), ("environment.torch", "2.7.0", "environment.torch"),
+            ("environment.python", "3.12.3", "environment.python"), ("survey.passed", False, "survey.passed"),
+            ("survey.positive_control.default_flips_total", 0, "default_flips_total: integer"),
+            (rows, tuple(nine), "candidate count"), (rows, nine[:8], "candidate count"),
+            (rows, [*nine[:8], nine[0]], "duplicate survey margin"), (rows, without_grid_point, "grid incomplete"),
+            (rows, [at_the_error, *nine[1:]], "too close to float32"),
+            (rows + ".0.latent_resolution", 4097, r"latent_resolution: integer in \[1,4096\]"),
+        ):
+            with self.subTest(path=path, text=text), self.assertRaisesRegex(audit.EvidenceError, text):
+                audit.verify_radius_survey(_put(survey_like(), path, value))
+        audit.verify_radius_survey(_put(survey_like(), "survey.positive_control.default_flips_total", 1))
+
+    def test_each_of_the_two_byte_pins_decides_alone(self) -> None:
+        raw = b"evidence"
+        sha, blob = hashlib.sha256(raw).hexdigest(), _git_blob(raw)
+        for sha_pin, blob_pin in (("0" * 64, blob), (sha, "0" * 40)):
+            with mock.patch.multiple(audit, PR91_EVIDENCE_SHA256=sha_pin, PR91_EVIDENCE_BLOB=blob_pin), \
+                    self.subTest(sha=sha_pin[:4], blob=blob_pin[:4]):
+                with self.assertRaisesRegex(audit.EvidenceError, "differ from pinned commit"):
+                    audit.verify_pr91_bytes(raw)
+                with self.assertRaisesRegex(audit.EvidenceError, "survey: bytes differ"):
+                    audit._verify_named_bytes(raw, sha256_pin=sha_pin, blob_pin=blob_pin, label="survey")
+        with mock.patch.multiple(audit, PR91_EVIDENCE_SHA256=sha, PR91_EVIDENCE_BLOB=blob):
+            self.assertEqual(audit.verify_pr91_bytes(raw),
+                             {"sha256": sha, "git_blob": blob, "head_revision": audit.PR91_HEAD})
+        for bad in ("text", b" " * (audit.MAX_SOURCE_BYTES + 1)):
+            with self.subTest(type=type(bad).__name__), self.assertRaisesRegex(audit.EvidenceError, "byte budget"):
+                audit._verify_named_bytes(bad, sha256_pin=sha, blob_pin=blob, label="survey")
+
+    def test_cli_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "fixture.json"
+            path.write_text(json.dumps(candidate_like(), allow_nan=False), encoding="utf-8")
+            for args, code, text in (([str(path)], 2, "requires --radius-survey"),
+                                     ([str(path), "--radius-survey", str(path)], 2, "differ from pinned commit"),
+                                     ([str(path), "--fixture-only"], 0, "HOLD_UNPINNED_TEST_FIXTURE")):
+                out = io.StringIO()
+                with self.subTest(args=args[1:]), mock.patch.object(sys, "argv", ["audit", *args]), \
+                        contextlib.redirect_stdout(out):
+                    self.assertEqual(audit.main(), code)
+                    self.assertIn(text, out.getvalue())
+
+
+def _git_blob(raw: bytes) -> str:
+    return hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
 
 
 if __name__ == "__main__":

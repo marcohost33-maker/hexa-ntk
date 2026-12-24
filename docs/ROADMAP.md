@@ -22,6 +22,28 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Systematische Operator-Mutanten und sechs Luecken der Mutationsprobe (2026-12-24, Lehre aus Digi PR #67-72 "Eigene
+  Mutanten messen nur die eigene Vorstellung").** Der Katalog in `scripts/mutation_probe.py` ist von Hand geschrieben: 545/545
+  hiess nur, dass bekannte Fixes festgenagelt bleiben. Neu ist `scripts/operator_mutants.py`: alle Mutanten der ueblichen
+  Operatorklassen eines Moduls, aus dem Syntaxbaum, in Wegwerf-Kopien des Repos. Kein Gate und keine Quote, weil
+  aequivalente Mutanten nicht toetbar sind; ein Ueberlebender ist eine Frage.
+  _Gemessen (11 Module, Ueberlebende mit den alten -> neuen Tests):_ `reference_spec` 70 -> 5, `preapproval_budget`
+  107 -> 18, `abstain_gate` 68 -> 31, `hex_fv_solver` 83 -> 46, `heat_operator_task` 73 -> 22, `stress` 49 -> 4,
+  `phase1_envelope` 45 -> 5, `param_ntk` 29 -> 6, `dataset_split` 23 -> 3, `linear_baseline` 20 -> 1, `ema` 4 -> 0;
+  zusammen 571 -> 141. Die schwersten Luecken: ein Referenzfall mit fehlgeschlagener Raumpruefung haette ungetestet
+  VERIFIED werden koennen, und das Vorzeichen beider Budgetreserven der Phase-1-Kostenpruefung war ungeprueft. In beiden
+  Faellen war der Code richtig, nur kein Test haette einen Fehler gesehen.
+  _Zwei echte Fehler im ABSTAIN-Gate behoben:_ `alpha_fraction("1e999999999")` baute vor der Ablehnung eine Zahl mit einer
+  Milliarde Stellen (haengt; nur ueber ein direktes String-Argument, nicht ueber gespeicherte Records), `10**400` als
+  epsilon warf einen rohen `OverflowError` statt `GateContractError`.
+  _Probe gehaertet (je am alten Code reproduziert):_ bytegenaue Wiederherstellung (CRLF), SIGTERM stellt die Datei wieder
+  her, Zeitlimit je Klasse (TIMEOUT zaehlt nicht als Kill), ueberlappende Fundstellen, Baseline verlangt einen echten
+  Erfolg, eine nicht ladbare Testklasse ist INVALID statt KILLED. +127 Tests, Katalog 562.
+  _Offen:_ `phase1_protocol` und die nicht genannten Module (u. a. Runner, DDP, Resume, GINO, Spektral-Audit) sind mit dem
+  neuen Werkzeug noch nicht durchgesehen. Die 141 Ueberlebenden stehen im JSON; durchgesehen, aber nicht jeder einzeln als
+  aequivalent bewiesen.
+  _Evidenz:_ `results/2026-12-24_operator-mutants_local-gate.log`, `results/2026-12-24_operator-mutants.json`.
+
 - [x] **Echter PR-#91-Replay lief nie in CI (2026-12-23, Lehre aus Digi PR #63 "Ausnahmen regelmaessig fragen: ist der
   Grund noch wahr?").** `test_r5_real_pr91_replay.TestRealCommit` (5 Tests: der dokumentierte Befehlsaufbau gegen den echten
   Commit 1a54cd8 der Vorregistrierungs-Linie) war mit `skipUnless(... 'shallow checkout')` in jedem CI-Lauf und in jeder
@@ -447,7 +469,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   (`TestIssue82Residuals` braucht git) -> im git-Worktree wiederholt.
   Grenzen: kein T1-Fit, kein Kostenmass eines echten Laufs, CUDA und DDP mit echtem GINO nicht gelaufen.
   _Nachtrag 2026-11-23:_ DDP mit echtem GINO inzwischen gemessen -- auf gloo (torch 2.6.0) nicht
-  konstruierbar (komplexe Spektralgewichte), siehe den offenen Punkt "GINO unter DDP auf gloo" und Spec Abschnitt 8a.
+  konstruierbar (komplexe Spektralgewichte), siehe den Punkt "GINO unter DDP auf gloo" und Spec Abschnitt 8a.
   _Evidenz:_ `results/2026-11-19_gino-training_local-gate.log`,
   `results/2026-11-19_gino_runner_integration.json` (quellgebunden, exit 0).
   Offen fuer den Owner (Spec Abschnitt 7): die freigegebene Vorregistrierung sollte Clipping, EMA,
@@ -1273,7 +1295,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   `grad.coalesce().values()` selbst berechnen, oder Sparse-Gradienten bei der Konstruktion klar ablehnen.
   Owner-Entscheid; Phase 1 (GINO) braucht keine Sparse-Gradienten.
 
-- [ ] **GINO unter DDP auf gloo nicht lauffaehig (Befund 2026-11-23, Linux-Container, Python 3.12.3,
+- [x] **GINO unter DDP auf gloo nicht lauffaehig (entschieden 2026-11-27: GINO wird nie datenparallel trainiert, siehe unten; Befund 2026-11-23, Linux-Container, Python 3.12.3,
   torch 2.6.0, neuraloperator 2.0.0; `spec/GINO_TRAINING_PHASE1_v1.md` Abschnitt 8a).** Die Spec v1.0 fuehrte
   "DDP mit dem echten GINO" als nicht gelaufen und nahm an, es gehe, weil das Modul keinen Kollektiv-Aufruf
   hinzufuegt. Gemessen: `DistributedDataParallel(GinoRunnerModule(...))` wirft auf jedem Rank schon bei der

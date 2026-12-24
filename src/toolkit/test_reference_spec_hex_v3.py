@@ -7,6 +7,7 @@ Contract tests for ReferenceSpec v1 credibility and claim ceilings.
 from __future__ import annotations
 
 import unittest
+from dataclasses import FrozenInstanceError
 
 from reference_spec_hex_v3 import (
     ClaimCeiling,
@@ -419,6 +420,199 @@ class TestReferenceClaimCeiling(unittest.TestCase):
                 quantity_of_interest="drag_coefficient",
                 spatial_study=study,
             )
+
+
+def verified_kwargs(**changes: object) -> dict:
+    """A transient numerical reference with complete evidence; each test removes one part."""
+    kwargs = dict(
+        reference_id="solver/transient",
+        kind=ReferenceKind.NUMERICAL,
+        context_of_use="transient external-flow regression",
+        quantity_of_interest="drag_coefficient",
+        code_verification=pass_check("results/code.log"),
+        spatial_verification=pass_check("results/space.json"),
+        temporal_verification=pass_check("results/time.json"),
+        iterative_verification=pass_check("results/iter.log"),
+        spatial_study=three_level_study(ConvergenceAxis.SPATIAL),
+        temporal_study=three_level_study(ConvergenceAxis.TEMPORAL),
+        numerical_uncertainty=UncertaintyStatement(UncertaintyKind.ABSOLUTE, 0.0012, "results/u.json"),
+    )
+    kwargs.update(changes)
+    return kwargs
+
+
+class TestClaimCeilingOneMissingPiece(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 70 of 206 mutants survived here.
+
+    The gravest one promoted a reference whose spatial check had FAILED, because every
+    older negative case lacked more than one piece of evidence at once.
+    """
+
+    def test_complete_evidence_is_the_positive_control(self) -> None:
+        self.assertIs(ReferenceSpec(**verified_kwargs()).claim_ceiling(), ClaimCeiling.VERIFIED_NUMERICAL_REFERENCE)
+
+    def test_each_single_missing_piece_caps_the_ceiling(self) -> None:
+        failed = EvidenceCheck(EvidenceStatus.FAIL, rationale="order not reached")
+        cases = [(name, bad)
+                 for name in ("code_verification", "spatial_verification", "temporal_verification",
+                              "iterative_verification")
+                 for bad in (failed, EvidenceCheck())]
+        cases += [("spatial_study", None), ("temporal_study", None), ("numerical_uncertainty", None)]
+        for name, bad in cases:
+            with self.subTest(field=name, value=getattr(bad, "status", None)):
+                spec = ReferenceSpec(**verified_kwargs(**{name: bad}))
+                self.assertIs(spec.claim_ceiling(), ClaimCeiling.COMPARISON_ONLY)
+                self.assertEqual(spec.to_dict()["claim_ceiling"], "comparison_only")
+
+    def test_not_applicable_axis_with_a_study_is_contradictory(self) -> None:
+        spec = ReferenceSpec(**verified_kwargs(temporal_verification=na_check("steady")))
+        self.assertIs(spec.claim_ceiling(), ClaimCeiling.COMPARISON_ONLY)
+
+    def test_unknown_kind_never_exceeds_comparison(self) -> None:
+        # __post_init__ refuses it; the last line of claim_ceiling is the second barrier.
+        spec = ReferenceSpec(**verified_kwargs())
+        object.__setattr__(spec, "kind", "something_new")
+        self.assertIs(spec.claim_ceiling(), ClaimCeiling.COMPARISON_ONLY)
+
+
+class TestFieldContracts(unittest.TestCase):
+    def test_wrong_types_are_refused_by_name(self) -> None:
+        level = RefinementLevel("fine", 0.25, 1.0)
+        other = RefinementLevel("medium", 0.5, 2.0)
+        study = dict(axis=ConvergenceAxis.SPATIAL, quantity_of_interest="q", levels=(level, other), evidence_ref="r")
+        cases = (
+            (lambda: EvidenceCheck("pass", evidence_ref="r"), TypeError, "status must be"),
+            (lambda: EvidenceCheck(EvidenceStatus.PASS, evidence_ref=3), ValueError, "evidence_ref must be"),
+            (lambda: EvidenceCheck(EvidenceStatus.PASS, evidence_ref="  "), ValueError, "evidence_ref must be"),
+            (lambda: EvidenceCheck(EvidenceStatus.FAIL, rationale=""), ValueError, "rationale must be"),
+            (lambda: RefinementLevel(" ", 1.0, 1.0), ValueError, "level_id must be"),
+            (lambda: RefinementLevel("a", True, 1.0), TypeError, "characteristic_size must be a real"),
+            (lambda: RefinementLevel("a", "1", 1.0), TypeError, "characteristic_size must be a real"),
+            (lambda: RefinementLevel("a", 0.0, 1.0), ValueError, "characteristic_size must be > 0"),
+            (lambda: RefinementLevel("a", -1.0, 1.0), ValueError, "characteristic_size must be > 0"),
+            (lambda: RefinementLevel("a", 1.0, float("nan")), ValueError, "quantity_value must be finite"),
+            (lambda: ConvergenceStudy(**{**study, "axis": "spatial"}), TypeError, "axis must be"),
+            (lambda: ConvergenceStudy(**{**study, "quantity_of_interest": ""}), ValueError, "quantity_of_interest"),
+            (lambda: ConvergenceStudy(**{**study, "evidence_ref": ""}), ValueError, "evidence_ref"),
+            (lambda: ConvergenceStudy(**{**study, "levels": [level, other]}), TypeError, "levels must be a tuple"),
+            (lambda: ConvergenceStudy(**{**study, "levels": (level,)}), ValueError, "at least two levels"),
+            (lambda: ConvergenceStudy(**{**study, "levels": (level, "medium")}), TypeError, "only RefinementLevel"),
+            (lambda: ConvergenceStudy(**{**study, "observed_order": 0.0}), ValueError, "observed_order must be > 0"),
+            (lambda: ConvergenceStudy(**{**study, "fine_grid_relative_error_estimate": -0.1}), ValueError, ">= 0"),
+            (lambda: ConvergenceStudy(**{**study, "asymptotic_range_checked": 1}), TypeError, "must be bool"),
+            (lambda: UncertaintyStatement("absolute", 1.0, "r"), TypeError, "kind must be"),
+            (lambda: UncertaintyStatement(UncertaintyKind.ABSOLUTE, -1.0, "r"), ValueError, "uncertainty value"),
+            (lambda: UncertaintyStatement(UncertaintyKind.ABSOLUTE, 1.0, ""), ValueError, "evidence_ref"),
+        )
+        for i, (build, exc, text) in enumerate(cases):
+            with self.subTest(case=i, text=text), self.assertRaisesRegex(exc, text):
+                build()
+
+    def test_reference_spec_fields_are_refused_by_name(self) -> None:
+        temporal, spatial = three_level_study(ConvergenceAxis.TEMPORAL), three_level_study(ConvergenceAxis.SPATIAL)
+        lift = ConvergenceStudy(ConvergenceAxis.TEMPORAL, "lift", temporal.levels, "r")
+        for name, bad, exc, text in (
+            ("reference_id", " ", ValueError, "reference_id"),
+            ("kind", "numerical", TypeError, "kind must be"),
+            ("context_of_use", "", ValueError, "context_of_use"),
+            ("quantity_of_interest", "", ValueError, "quantity_of_interest must be"),
+            ("iterative_verification", "pass", TypeError, "must be EvidenceCheck"),
+            ("spatial_study", "study", TypeError, "spatial_study must be"),
+            ("temporal_study", "study", TypeError, "temporal_study must be"),
+            ("temporal_study", spatial, ValueError, "temporal axis"),
+            ("temporal_study", lift, ValueError, "temporal_study quantity_of_interest"),
+            ("numerical_uncertainty", 0.1, TypeError, "numerical_uncertainty must be"),
+            ("measurement_uncertainty", 0.1, TypeError, "measurement_uncertainty must be"),
+        ):
+            with self.subTest(field=name, text=text), self.assertRaisesRegex(exc, text):
+                ReferenceSpec(**verified_kwargs(**{name: bad}))
+
+    def test_equal_sizes_are_not_a_refinement(self) -> None:
+        with self.assertRaisesRegex(ValueError, "strictly"):
+            ConvergenceStudy(ConvergenceAxis.SPATIAL, "q",
+                             (RefinementLevel("a", 0.5, 1.0), RefinementLevel("b", 0.5, 2.0)), "r")
+
+    def test_zero_is_a_valid_error_estimate_and_uncertainty(self) -> None:
+        self.assertEqual(UncertaintyStatement(UncertaintyKind.ABSOLUTE, 0, "r").value, 0.0)
+
+    def test_values_are_normalised(self) -> None:
+        check = EvidenceCheck(EvidenceStatus.PASS, evidence_ref=" r ", rationale=" why ")
+        self.assertEqual((check.evidence_ref, check.rationale), ("r", "why"))
+        level = RefinementLevel(" fine ", 1, 2)
+        self.assertEqual((level.level_id, level.characteristic_size, level.quantity_value), ("fine", 1.0, 2.0))
+        self.assertIs(type(level.characteristic_size), float)
+        self.assertIs(type(level.quantity_value), float)
+        study = ConvergenceStudy(ConvergenceAxis.SPATIAL, " q ", (
+            RefinementLevel("f", 1, 0), RefinementLevel("m", 2, 1), RefinementLevel("c", 4, 3)), " r ",
+            observed_order=1, fine_grid_relative_error_estimate=0)
+        self.assertEqual((study.quantity_of_interest, study.evidence_ref), ("q", "r"))
+        self.assertIs(type(study.observed_order), float)
+        self.assertIs(type(study.fine_grid_relative_error_estimate), float)
+        stated = UncertaintyStatement(UncertaintyKind.ABSOLUTE, 1, " r ")
+        self.assertEqual(stated.evidence_ref, "r")
+        self.assertIs(type(stated.value), float)
+        spec = ReferenceSpec(**verified_kwargs(reference_id=" id ", context_of_use=" c ",
+                                               quantity_of_interest=" drag_coefficient "))
+        self.assertEqual((spec.reference_id, spec.context_of_use, spec.quantity_of_interest),
+                         ("id", "c", "drag_coefficient"))
+
+    def test_records_are_frozen(self) -> None:
+        spec = ReferenceSpec(**verified_kwargs())
+        for obj, name in ((spec, "kind"), (spec.code_verification, "status"), (spec.spatial_study, "observed_order"),
+                          (spec.spatial_study.levels[0], "quantity_value"), (spec.numerical_uncertainty, "value")):
+            with self.subTest(type=type(obj).__name__), self.assertRaises(FrozenInstanceError):
+                setattr(obj, name, getattr(obj, name))
+
+    def test_to_dict_carries_the_evidence(self) -> None:
+        got = ReferenceSpec(**verified_kwargs(
+            iterative_verification=EvidenceCheck(EvidenceStatus.PASS, "results/iter.log", "tol 1e-12"))).to_dict()
+        self.assertEqual(got["iterative_verification"],
+                         {"status": "pass", "evidence_ref": "results/iter.log", "rationale": "tol 1e-12"})
+        self.assertEqual(got["oracle_verification"],
+                         {"status": "not_assessed", "evidence_ref": None, "rationale": None})
+        self.assertEqual(got["numerical_uncertainty"],
+                         {"kind": "absolute", "value": 0.0012, "evidence_ref": "results/u.json"})
+        self.assertIsNone(got["measurement_uncertainty"])
+        self.assertEqual(got["temporal_study"]["axis"], "temporal")
+        self.assertEqual(got["temporal_study"]["levels"][0],
+                         {"level_id": "fine", "characteristic_size": 0.25, "quantity_value": 0.9710})
+
+
+class TestObservedOrder(unittest.TestCase):
+    @staticmethod
+    def study(values: tuple, order: float, sizes: tuple = (1.0, 2.0, 4.0, 8.0)) -> ConvergenceStudy:
+        levels = tuple(RefinementLevel(str(i), h, v) for i, (h, v) in enumerate(zip(sizes, values)))
+        return ConvergenceStudy(ConvergenceAxis.SPATIAL, "q", levels, "r", observed_order=order)
+
+    def test_only_the_three_finest_levels_count(self) -> None:
+        # Differences 1, 2 -> p = 1 on the finest three; the fourth level alone would say otherwise.
+        self.assertEqual(self.study((0.0, 1.0, 3.0, 100.0), 1.0).observed_order, 1.0)
+
+    def test_falling_values_converge_as_well(self) -> None:
+        self.assertEqual(self.study((9.0, 8.0, 4.0), 2.0).observed_order, 2.0)
+
+    def test_small_differences_are_monotone_too(self) -> None:
+        # Both signs of d below 1.0: a sign test against 1.0 instead of 0.0 would misjudge them.
+        self.assertEqual(self.study((0.0, 0.25, 1.25), 2.0).observed_order, 2.0)
+        for values in ((0.0, 0.5, -1.5), (0.0, -0.5, 1.5), (0.0, 0.0, 1.0), (0.0, 1.0, 1.0), (0.0, -1.0, -1.0)):
+            with self.subTest(values=values), self.assertRaisesRegex(ValueError, "monotone, non-degenerate"):
+                self.study(values, 2.0)
+
+    def test_nonpositive_or_infinite_recomputed_order_is_refused(self) -> None:
+        for values in ((0.0, 1.0, 2.0), (0.0, 2.0, 3.0), (0.0, 1e-320, 1e300)):
+            with self.subTest(values=values), self.assertRaisesRegex(ValueError, "recomputed observed_order"):
+                self.study(values, 1.0)
+
+    def test_order_below_one_is_valid(self) -> None:
+        self.assertEqual(self.study((0.0, 1.0, 3.0), 0.5, sizes=(1.0, 4.0, 16.0)).observed_order, 0.5)
+
+    def test_tolerances_are_the_documented_ones(self) -> None:
+        self.study((0.0, 1.0, 5.0), 2.0 * (1 + 0.9e-9))
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.study((0.0, 1.0, 5.0), 2.0 * (1 + 1.5e-9))
+        self.study((0.0, 1.0, 5.0), 2.0, sizes=(1.0, 2.0, 4.0 * (1 + 0.5e-10)))
+        with self.assertRaisesRegex(ValueError, "equal refinement ratios"):
+            self.study((0.0, 1.0, 5.0), 2.0, sizes=(1.0, 2.0, 4.0 * (1 + 1.5e-10)))
 
 
 if __name__ == "__main__":

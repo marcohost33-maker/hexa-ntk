@@ -16,6 +16,7 @@ S to <= 8.5e-14; the default alpha_rel = 1e-10 with 2K..4K samples to
 from __future__ import annotations
 
 import unittest
+from dataclasses import FrozenInstanceError
 
 import numpy as np
 
@@ -310,6 +311,76 @@ class TestCodexFollowup76(unittest.TestCase):
                 self.assertAlmostEqual(info["log10_alpha"], base["log10_alpha"] + 2 * np.log10(c), places=9)
         zero = PODRidgeBaseline(TRI.w, LinearBaselineConfig(alpha_rel=0.0)).fit(u0, ut, range(TRI.k)).info
         self.assertEqual((zero["alpha"], zero["log10_alpha"]), (0.0, -np.inf))
+
+
+class TestClosedForms(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 20 of 185 mutants survived here."""
+
+    @staticmethod
+    def fit(u0, ut, weights=None, **config):
+        u0 = np.asarray(u0, dtype=float)
+        w = np.ones(u0.shape[1]) if weights is None else weights
+        return PODRidgeBaseline(w, LinearBaselineConfig(**config)).fit(u0, ut, range(len(u0)))
+
+    def test_ridge_shrinks_by_the_closed_form(self):
+        # Singular values 2 and 1, alpha = 0.5 * 2^2 = 2: factors s^2/(s^2 + alpha) = 2/3 and 1/3.
+        d = np.diag([2.0, 1.0])
+        np.testing.assert_allclose(self.fit(d, d, alpha_rel=0.5).matrix(), np.diag([2 / 3, 1 / 3]), rtol=0, atol=1e-14)
+
+    def test_default_alpha_rel(self):
+        self.assertEqual(LinearBaselineConfig().alpha_rel, 1e-10)
+        with self.assertRaises(FrozenInstanceError):
+            LinearBaselineConfig().alpha_rel = 0.0
+
+    def test_rank_threshold_is_strict_and_relative_to_the_largest(self):
+        self.assertEqual(self.fit(np.diag([2.0, 1.0]), np.eye(2), rank_rtol=0.5).info["rank_in"], 1)
+        self.assertEqual(self.fit(np.diag([4.0, 1.0]), np.eye(2), rank_rtol=0.5).info["rank_in"], 1)
+        self.assertEqual(self.fit(np.diag([4.0, 3.0]), np.eye(2), rank_rtol=0.5).info["rank_in"], 2)
+
+    def test_rank_one_and_cap_one(self):
+        one = self.fit([[1.0, 0.0], [2.0, 0.0]], [[0.0, 3.0], [0.0, 6.0]], alpha_rel=0.0)
+        self.assertEqual((one.info["rank_in"], one.info["rank_out"]), (1, 1))
+        np.testing.assert_allclose(one.matrix(), [[0.0, 0.0], [3.0, 0.0]], rtol=0, atol=1e-14)
+        self.assertEqual(self.fit(np.diag([2.0, 1.0]), np.eye(2), max_rank=1).info["rank_in"], 1)
+
+    def test_a_single_node_is_a_valid_grid(self):
+        np.testing.assert_allclose(self.fit([[2.0]], [[1.0]], alpha_rel=0.0).matrix(), [[0.5]], rtol=0, atol=1e-15)
+
+    def test_shape_errors_name_the_field(self):
+        model = PODRidgeBaseline(np.ones(3))
+        for u0, ut, text in ((np.ones((2, 4)), np.ones((2, 3)), "u0 must have 3 columns, got 4"),
+                             (np.ones((2, 1)), np.ones((2, 1)), "u0 must have 3 columns, got 1"),
+                             (np.ones((2, 3)), np.ones((2, 2)), "uT must have 3 columns, got 2"),
+                             (np.ones((2, 3)), np.ones((1, 3)), "same shape"),
+                             (np.ones((2, 0)), np.ones((2, 3)), "S, M >= 1")):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, text):
+                model.fit(u0, ut, range(2))
+
+    def test_text_ids_and_non_real_weights_are_refused_by_name(self):
+        for bad in ("12", b"12"):
+            with self.subTest(ids=bad), self.assertRaisesRegex(TypeError, "sequence of ints"):
+                PODRidgeBaseline(np.ones(2)).fit(np.eye(2), np.eye(2), bad)
+        for dtype in (bool, complex, object):
+            with self.subTest(dtype=dtype), self.assertRaisesRegex(TypeError, "weights must be a real numeric"):
+                PODRidgeBaseline(np.ones(2, dtype=dtype))
+        np.testing.assert_array_equal(PODRidgeBaseline(np.array([1, 2])).weights, [1.0, 2.0])
+
+    def test_distinct_tiny_rows_are_no_leak(self):
+        # The canonical row form may only merge -0.0 with 0.0, not values that vanish next to 1.0.
+        model = self.fit([[1e-20, 0.0], [0.0, 1e-20]], np.eye(2))
+        self.assertEqual(model.predict([[3e-20, 0.0]], [7]).shape, (1, 2))
+        with self.assertRaises(LeakageError):
+            model.predict([[1e-20, -0.0]], [7])
+
+    def test_unrepresentable_solution_is_refused(self):
+        with np.errstate(all="ignore"), self.assertRaisesRegex(ValueError, "ridge solution is not finite"):
+            self.fit([[1e-200]], [[1e200]], alpha_rel=0.0)
+
+    def test_every_fitted_array_is_read_only(self):
+        fitted = self.fit(np.eye(2), np.eye(2))._fitted
+        for name in ("p_in", "p_out", "b", "s_in", "s_out"):
+            with self.subTest(array=name):
+                self.assertFalse(fitted[name].flags.writeable)
 
 
 if __name__ == "__main__":
