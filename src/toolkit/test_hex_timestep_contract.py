@@ -1021,6 +1021,16 @@ class TestMutationProbeBaseline(unittest.TestCase):
             self.assertGreaterEqual(probe._TIME_LIMITS[test], 60.0)
             self.assertLess(probe._TIME_LIMITS[test], 70.0)
 
+    def test_a_red_baseline_names_the_failed_tests(self) -> None:
+        # a test that fails only now and then is not found by running the class again (2026-12-24)
+        probe = _load_mutation_probe()
+        probe.MUTANTS = (probe.Mutant("m.py", "a\n", "b\n", "hx.C"), probe.Mutant("m.py", "c\n", "d\n", "hx.D"))
+        errors = "FAIL: test_b (hx.C.test_b) (k=1)\n...\nERROR: test_a (hx.C.test_a)\n"
+        probe._run_baseline = lambda test: subprocess.CompletedProcess(
+            [], 1, self._report(3, ok=False) if test == "hx.C" else "", errors if test == "hx.C" else "killed\n")
+        self.assertEqual(probe.check_baseline(), ["hx.C: a test failed or errored: test_a, test_b",
+                                                  "hx.D: no report: the run ended before its result"])
+
 
 if __name__ == "__main__":
     unittest.main()
