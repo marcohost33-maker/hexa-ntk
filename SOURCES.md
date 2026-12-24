@@ -1301,3 +1301,24 @@
 | 830E8F6CDCE93C89 | 2026-12-24 07:24 | src/toolkit | 116 tests (+1): refusals of numbers too long to print; 27 survivors of operator_mutants at this state: test_abstain_gate_hex_v3.py |
 | 5B6443A8B6240214 | 2026-12-24 07:25 | src/toolkit | TestMutationProbeEvidence: a signal during the restore; the endless mutant starts a child only where process groups exist: test_hex_timestep_contract.py |
 | 22CFE983B90A7A97 | 2026-12-24 07:49 | src/toolkit | a failed subtest stops the processes it left before the next one forgets their ids: test_operator_mutants.py |
+| 0DC550D0E80EF73F | 2026-12-24 13:45 | scripts | 613 mutants (+36): the defects of 2026-12-24 second part, the selection of operator_mutants; a red baseline names the failed tests: mutation_probe.py |
+| DF974BE440C808B4 | 2026-12-24 12:51 | scripts | runs only the tests that can notice a mutant (recorded per test; processes, source readers and import lines count for all), a kill needs the same tests green without the mutant, survivors printed at once, --recheck, --all-tests: operator_mutants.py |
+| B2B7DD235AB5ABF1 | 2026-12-24 13:43 | spec | v1.10: warm-up scales the rate only for the step, spike baseline follows a lasting rise, max_replay_capsules, capsule context as data, prediction and target of one shape, weights_only read-back before a checkpoint is replaced, batch samplers that shuffle by themselves (set_epoch, generator), ReduceLROnPlateau refused: DDP_RUNNER_v1.md |
+| 967661FFDD8815A1 | 2026-12-24 12:02 | spec | note: the registered recipe has warmup_steps=0 and is not affected by the warm-up defect: GINO_TRAINING_PHASE1_v1.md |
+| 580E45DAF66B6D85 | 2026-12-24 13:39 | spec | v1.2: the resume record carries the unscaled learning rate and the generator of a batch sampler: MID_EPOCH_RESUME_v1.md |
+| 6A196014B4AA4D20 | 2026-12-24 12:53 | spec | note: C6 and C7 of the heat study refuse divergence: REFERENCE_CASES_HEX_PHASE0B_v1.md |
+| 7416F64CF094459F | 2026-12-24 12:53 | spec | v1.1: monotone convergence, not divergence, on both triplets (C6, C7); numbers stored as Python numbers: REFERENCE_CASE_HEX_HEAT_TRI_v1.md |
+| 8A0098B14C0988CF | 2026-12-24 12:13 | src/toolkit | best.pt and last.pt are read back with weights_only=True before they replace the older file; min_delta stored as float: checkpoint_integration_hex_v3.py |
+| 259FDD84B0F37351 | 2026-12-24 11:54 | src/toolkit | docstring only: what the runner records with a signature: failure_signature_hex_v3.py |
+| 89381675B25A5511 | 2026-12-24 12:53 | src/toolkit | a diverging sequence is no monotone convergence (C6) and has no asymptotic range (C7); config numbers stored as Python numbers: reference_case_hex_v3.py |
+| C89F671210000B1E | 2026-12-24 13:43 | src/toolkit | warm-up rate only for the step, spike baseline follows a lasting rise, bounded replay capsules with the context as data, prediction and target of one shape, set_epoch and generator of a batch sampler, ReduceLROnPlateau refused at construction: runner_hex_v3.py |
+| D59729CCD33D70ED | 2026-12-24 12:15 | src/toolkit | read-back before replacement, NumPy min_delta: test_checkpoint_integration_hex_v3.py |
+| 0E51BCAE4BBD3421 | 2026-12-24 13:47 | src/toolkit | survivors of operator_mutants: digest encoding written out, every part of the behaviour guard, RNG state without a cached gaussian, NCCL device, partition of one sample: test_ddp_hex_v3.py |
+| AF3543688CEA0ECE | 2026-12-24 11:55 | src/toolkit | new: the module had no tests of its own: test_failure_signature_hex_v3.py |
+| 9815696D4F82F817 | 2026-12-24 12:02 | src/toolkit | survivors of operator_mutants: limits, messages, dtypes: test_gino_adapter_hex_v3.py |
+| 7CC330039EB42322 | 2026-12-24 12:57 | src/toolkit | survivors of operator_mutants: recipe defaults and digest written out, limits, eval mode of the selection metric: test_gino_training_hex_v3.py |
+| 9E03695BF162202D | 2026-12-24 12:35 | src/toolkit | a red baseline of the mutation probe names the failed tests: test_hex_timestep_contract.py |
+| AFB011F9D9A9537C | 2026-12-24 13:39 | src/toolkit | learning rate inside the warm-up, batch samplers that shuffle by themselves, every field of the record at its limits: test_mid_epoch_resume_hex_v3.py |
+| 5E42762599FD925F | 2026-12-24 12:55 | src/toolkit | test selection, kills by order, processes started outside the tests, survivors of a stopped run, recheck: test_operator_mutants.py |
+| 8FE32772550461B9 | 2026-12-24 12:53 | src/toolkit | divergence, oscillation and asymptotic range on both triplets, survivors of operator_mutants: test_reference_case_hex_v3.py |
+| FE7A8E720DE8147D | 2026-12-24 13:43 | src/toolkit | warm-up, spike baseline, replay capsules, shapes, configuration limits and digest, AMP mode, loader generators, adapter context, what a resume restores and says: test_runner_hex_v3.py |

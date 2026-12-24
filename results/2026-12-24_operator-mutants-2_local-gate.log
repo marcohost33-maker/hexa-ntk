@@ -1,0 +1,50 @@
+Operator mutants, second part: eleven defects fixed, test selection in the tool, local gate, 2026-12-24
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.7, neuraloperator 2.0.0, torchdata 0.11.0+cpu; OMP_NUM_THREADS=1
+base: main 942e790. Commits: the branch of this file
+Production code changed: runner_hex_v3.py, checkpoint_integration_hex_v3.py, reference_case_hex_v3.py (and the docstring of
+failure_signature_hex_v3.py). Engine, preregistration, registered values, thresholds and pins are unchanged. No physics
+result is claimed. CUDA and Windows were not run.
+
+A. Defects, each reproduced on 942e790 and fixed (the new test is red there)
+ A1 runner, warm-up: the scaled learning rate stayed in the parameter group. warmup_steps=1 trained the whole run at 1 % of
+    the rate, warmup_steps=10 at 90.1 %. The registered GINO recipe has warmup_steps=0: its numbers are the same as before.
+ A2 runner, spike detector: spikes were kept out of the window, so after a lasting rise every step was a spike and wrote a
+    replay capsule with the whole model.
+ A3 runner, replay capsules without a bound: max_replay_capsules (default 20, 0 = off).
+ A4 runner, replay capsules: the operator context was its printed text; now tensors, also for the OperatorBatchContext that
+    every operator adapter uses. A view is saved without the rest of its storage.
+ A5 runner, shapes: (B, 1) against (B,) was broadcast to (B, B): val_nrmse 2.97 instead of 1.03 in the example; now ValueError.
+ A6 runner, order of the batches: a batch sampler with a set_epoch of its own never got the call: every epoch had the same
+    order.
+ A7 runner, resume: the generator of a batch sampler that shuffles by itself was not in the checkpoint: a resumed run (4
+    epochs, stopped after 2) repeated the orders of epochs 0 and 1 without a warning.
+ A8 runner, ReduceLROnPlateau: TypeError after a whole epoch, before any checkpoint; now a ValueError at construction.
+ A9 checkpoint: a min_delta from NumPy made best.pt unreadable for torch.load(weights_only=True). best.pt and last.pt are
+    now read back before they replace the older file.
+ A10 reference case: a sequence whose error grows by 4 per refinement got the observed order 2.0; C5-C8 passed, only C9 failed.
+ A11 reference case: NumPy numbers in a config were kept (float32 arithmetic, evidence that JSON refuses).
+    C7 (asymptotic range) used the order of the coarse triplet without asking whether that triplet converges: fixed too.
+ A12 control: the three registered default studies give byte-identical numbers before and after (all criteria pass).
+
+B. scripts/operator_mutants.py runs only the tests that can notice a mutant
+ B1 no kill is lost: reference_case, 757 mutants, all tests per mutant (689 KILLED, 29 UNLOADED, 1 TIMEOUT, 38 SURVIVED) against
+    the selection (700, 29, 1, 27): 0 mutants killed before survive now; the 11 new kills name tests added in between.
+ B2 forked and selected against a fresh interpreter with all tests: ema, 47 mutants, the same status for every one.
+ B3 a kill counts only if the same tests, up to the failing one, pass without the mutant; otherwise all tests run in their
+    own order. Processes started in setUpClass or setUpModule, or at import, count for the tests of that class or module.
+ B4 a stopped run has printed the survivors found so far (before: nothing).
+ B5 negative result, not built in: Trivial Compiler Equivalence. 0 of 9024 mutants of 26 modules compile to the same bytecode.
+
+C. Operator mutants, survivors before -> after (tests of 942e790 -> tests of this change), per module in
+   results/2026-12-24_operator-mutants-2.json
+   running
+
+D. Mutation probe
+   running
+
+E. Whole local chain
+   running
+
+F. Independent review
+   see the pull request
