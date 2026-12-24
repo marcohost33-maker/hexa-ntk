@@ -1,6 +1,7 @@
 # Reference case `hex-heat-tri` v1 — Reality Anchor Phase 0a
 
-**Version:** 1.0
+**Version:** 1.1 (2026-12-24: criterion 6 also refuses a diverging triplet, criterion 7 a coarse
+triplet that is not monotone; no threshold and no number of the registered studies changed)
 **Status:** PROPOSED — becomes contractual after merge.
 **Decision:** issue #60, comment of 2026-10-06 (E4 = A: mechanistic baseline first);
 wave plan W1-K08. Credibility contract: `spec/REFERENCE_SPEC_v1.md`.
@@ -113,11 +114,17 @@ least four levels with one constant ratio `r > 1.3` (Celik et al. 2008).
   `GCI_fine = 1.25 * e_a21 / (r^p - 1)`. Here `f1` is the finest level.
 
 5. `p` is in `[1.95, 2.05]` (decision #60).
-6. `eps32/eps21 > 0`, i.e. the convergence is monotone, not oscillatory.
+6. `eps32/eps21 > 1`, i.e. the convergence is monotone: neither oscillatory
+   (`< 0`) nor diverging (absolute value `< 1`: the changes grow with
+   refinement). Until v1.1 only the sign was read. The outer absolute value in
+   the formula for `p` hides divergence: `lambda_RQ` values whose error grows
+   fourfold with every refinement gave `p = 2` and passed 5, 6, 7 and 8; only 9
+   failed.
 7. Asymptotic range: `|p(16,32,64) - p(32,64,128)| <= 0.05`. This uses four
-   levels. Roache's single-triplet ratio `GCI_32 / (r^p GCI_21)` equals
-   `f1/f2` by construction for constant `r`, so it carries no information and
-   is not used.
+   levels. The coarse triplet must be monotone in the sense of 6 as well (since
+   v1.1), else its `p` is no order to compare with. Roache's single-triplet
+   ratio `GCI_32 / (r^p GCI_21)` equals `f1/f2` by construction for constant
+   `r`, so it carries no information and is not used.
 8. `GCI_fine` is finite and `>= 0`. It is reported as the numerical
    uncertainty, a relative fraction.
 9. `GCI_fine >= |lambda - lambda_RQ(finest)| / lambda`. The exact value is
@@ -149,6 +156,12 @@ and `p` is not a valid observed order, although the Celik formula still
 yields a finite number. `observed_order` is then omitted; the levels and the
 failed criterion are kept, so the study still serialises as negative evidence
 with `comparison_only`. The same mapping is used by the Phase 0b cases.
+
+(Added 2026-12-24.) The same holds for a diverging triplet, and there
+`fine_grid_relative_error_estimate` and `numerical_uncertainty` are omitted as
+well: a GCI estimates the distance to a limit the sequence does not approach.
+Before, building the ReferenceSpec raised `ValueError` instead. The evidence
+carries both flags, `oscillatory` and `diverging`.
 
 ## 7. Positivity gate on the assembled operator (issue #60, item 1)
 

@@ -140,6 +140,16 @@ def _positive_finite(value: Any, *, name: str) -> float:
     return result
 
 
+def _store(config: Any, **checked: Any) -> None:
+    """Keep the checked Python numbers of a frozen dataclass, not what was passed in.
+
+    A NumPy integer or float32 passes the checks; kept as it came, it made the evidence
+    no JSON and computed the amplitudes in float32 (2026-12-24).
+    """
+    for name, value in checked.items():
+        object.__setattr__(config, name, value)
+
+
 def _check_coords(coords: Any) -> np.ndarray:
     xy = np.asarray(coords, dtype=np.float64)
     if xy.ndim != 2 or xy.shape[1] != 2:
@@ -196,8 +206,7 @@ class LameMode:
     parity: str = "sin"
 
     def __post_init__(self) -> None:
-        _int_at_least(self.m, name="m", minimum=1)
-        _int_at_least(self.n, name="n", minimum=1)
+        _store(self, m=_int_at_least(self.m, name="m", minimum=1), n=_int_at_least(self.n, name="n", minimum=1))
         if self.parity not in ("sin", "cos"):
             raise ValueError(f"parity must be 'sin' or 'cos', got {self.parity!r}")
         if self.parity == "cos" and self.m == self.n:
@@ -254,6 +263,7 @@ class TorusMode:
         for name, value in (("p", self.p), ("q", self.q)):
             if isinstance(value, bool) or not isinstance(value, numbers.Integral):
                 raise TypeError(f"{name} must be an int, got {value!r}")
+        _store(self, p=int(self.p), q=int(self.q))
         if self.parity not in ("sin", "cos"):
             raise ValueError(f"parity must be 'sin' or 'cos', got {self.parity!r}")
         if self.parity == "sin" and self.p == 0 and self.q == 0:
@@ -301,7 +311,10 @@ def celik_three_grid(f1: float, f2: float, f3: float, ratio: float = 2.0) -> Dic
     f1 is the FINEST solution. eps21 = f2 - f1, eps32 = f3 - f2,
     p = |ln|eps32 / eps21|| / ln r, e_a21 = |(f1 - f2) / f1|,
     GCI_fine = 1.25 * e_a21 / (r^p - 1). A negative eps32/eps21 flags
-    oscillatory convergence. Degenerate inputs raise ValueError.
+    oscillatory convergence. ``diverging`` flags |eps32/eps21| < 1: the changes
+    grow with refinement. The outer absolute value of p hides that, so a
+    sequence that runs away from its limit reports the order of one that
+    approaches it. Degenerate inputs raise ValueError.
     """
     values = [float(v) for v in (f1, f2, f3)]
     if not all(math.isfinite(v) for v in values):
@@ -322,6 +335,7 @@ def celik_three_grid(f1: float, f2: float, f3: float, ratio: float = 2.0) -> Dic
     return {
         "observed_order": p,
         "oscillatory": quotient < 0.0,
+        "diverging": abs(quotient) < 1.0,
         "eps21": eps21,
         "eps32": eps32,
         "relative_change_fine": e_a21,
@@ -349,7 +363,7 @@ def _validate_levels(levels: Any, *, minimum: int, multiple_of: int = 1) -> Tupl
     return tuple(values)
 
 
-def _validate_modes(modes: Any, mode_type: type) -> None:
+def _validate_modes(modes: Any, mode_type: type) -> Tuple[Tuple[Any, float], ...]:
     if not isinstance(modes, tuple) or not modes:
         raise ValueError(f"modes must be a non-empty tuple of ({mode_type.__name__}, amplitude)")
     for entry in modes:
@@ -360,6 +374,7 @@ def _validate_modes(modes: Any, mode_type: type) -> None:
             raise TypeError("mode amplitude must be a real number")
         if not math.isfinite(float(amplitude)) or float(amplitude) == 0.0:
             raise ValueError("mode amplitude must be finite and non-zero")
+    return tuple((mode, float(amplitude)) for mode, amplitude in modes)
 
 
 def _failed(criteria: Dict[str, bool], keys: Tuple[str, ...]) -> str:
@@ -378,8 +393,11 @@ def _spatial_study(study: Dict[str, Any], qoi_name: str, qoi_key: str, evidence_
     # An oscillatory finest triplet (C6 fails) is negative evidence: celik_three_grid
     # still returns a finite p, which ConvergenceStudy would reject as non-monotone.
     # Omit the order, keep the raw levels and the failed criterion (PR #61 Codex P2).
-    if celik["oscillatory"]:
+    # The same holds for a diverging one, whose GCI estimates nothing either.
+    if celik["oscillatory"] or celik["diverging"]:
         order = math.nan
+    if celik["diverging"]:
+        gci = math.nan
     levels = tuple(
         RefinementLevel(f"N={level['n']}", level["h"], level[qoi_key]) for level in reversed(study["levels"])
     )
@@ -396,7 +414,7 @@ def _spatial_study(study: Dict[str, Any], qoi_name: str, qoi_key: str, evidence_
 
 def _uncertainty(study: Dict[str, Any], evidence_ref: str) -> Optional[UncertaintyStatement]:
     gci = study["celik_fine"]["gci_fine"]
-    if math.isfinite(gci) and gci >= 0.0:
+    if not study["celik_fine"]["diverging"] and math.isfinite(gci) and gci >= 0.0:
         return UncertaintyStatement(UncertaintyKind.RELATIVE_FRACTION, gci, evidence_ref)
     return None
 
@@ -409,8 +427,10 @@ def _solution_criteria(qoi: List[float], exact: float, r: float) -> Tuple[Dict[s
     exact_rel_error_fine = abs(exact - qoi[-1]) / abs(exact)
     criteria = {
         "C5_observed_order": _within(celik_fine["observed_order"], ORDER_BAND),
-        "C6_monotone": not celik_fine["oscillatory"],
-        "C7_asymptotic_range": abs(celik_fine["observed_order"] - celik_coarse["observed_order"]) <= _ASYMPTOTIC_TOL,
+        "C6_monotone": not (celik_fine["oscillatory"] or celik_fine["diverging"]),
+        "C7_asymptotic_range": (
+            not (celik_coarse["oscillatory"] or celik_coarse["diverging"])  # else its order means nothing
+            and abs(celik_fine["observed_order"] - celik_coarse["observed_order"]) <= _ASYMPTOTIC_TOL),
         "C8_gci_reported": math.isfinite(celik_fine["gci_fine"]) and celik_fine["gci_fine"] >= 0.0,
         "C9_gci_covers_exact_error": celik_fine["gci_fine"] >= exact_rel_error_fine,
     }
@@ -603,10 +623,8 @@ class HexHeatTriConfig:
     modes: Tuple[Tuple[LameMode, float], ...] = field(default_factory=_default_modes)
 
     def __post_init__(self) -> None:
-        _validate_levels(self.levels, minimum=3)
-        _positive_finite(self.kappa, name="kappa")
-        _positive_finite(self.t_final, name="t_final")
-        _validate_modes(self.modes, LameMode)
+        _store(self, levels=_validate_levels(self.levels, minimum=3), kappa=_positive_finite(self.kappa, name="kappa"),
+               t_final=_positive_finite(self.t_final, name="t_final"), modes=_validate_modes(self.modes, LameMode))
 
     @property
     def refinement_ratio(self) -> float:
@@ -680,10 +698,9 @@ class HexHeatTorusConfig:
     modes: Tuple[Tuple[TorusMode, float], ...] = field(default_factory=_default_torus_modes)
 
     def __post_init__(self) -> None:
-        _validate_levels(self.levels, minimum=4, multiple_of=2)
-        _positive_finite(self.kappa, name="kappa")
-        _positive_finite(self.t_final, name="t_final")
-        _validate_modes(self.modes, TorusMode)
+        _store(self, levels=_validate_levels(self.levels, minimum=4, multiple_of=2),
+               kappa=_positive_finite(self.kappa, name="kappa"), t_final=_positive_finite(self.t_final, name="t_final"),
+               modes=_validate_modes(self.modes, TorusMode))
         if all(mode.eigenvalue == 0.0 for mode, _ in self.modes):
             raise ValueError("at least one mode must decay (lambda > 0)")
 
@@ -753,8 +770,8 @@ class HexMmsTriConfig:
     cg_stopping: str = "v2"
 
     def __post_init__(self) -> None:
-        _validate_levels(self.levels, minimum=3, multiple_of=3)
-        _validate_modes(self.modes, LameMode)
+        _store(self, levels=_validate_levels(self.levels, minimum=3, multiple_of=3),
+               modes=_validate_modes(self.modes, LameMode))
         if not isinstance(self.cg_stopping, str) or self.cg_stopping not in CG_STOPPING_RULES:
             raise ValueError(f"cg_stopping must be one of {CG_STOPPING_RULES}, got {self.cg_stopping!r}")
         amplitude = self.kappa_amplitude
@@ -762,6 +779,7 @@ class HexMmsTriConfig:
             raise TypeError("kappa_amplitude must be a real number")
         if not math.isfinite(float(amplitude)) or abs(float(amplitude)) >= 1.0:
             raise ValueError("kappa_amplitude must be finite with |kappa_amplitude| < 1 (kappa > 0)")
+        _store(self, kappa_amplitude=float(amplitude))
 
     @property
     def refinement_ratio(self) -> float:

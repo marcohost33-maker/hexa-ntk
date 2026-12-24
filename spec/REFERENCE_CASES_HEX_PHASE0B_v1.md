@@ -137,7 +137,8 @@ The mapping is that of Phase 0a section 6, except:
 
 **Solution verification**
 - QoI: `u_h` at the centroid.
-- Criteria C5-C9 as in Phase 0a.
+- Criteria C5-C9 as in Phase 0a (since 2026-12-24 C6 also refuses a diverging
+  triplet and C7 a coarse triplet that is not monotone, Phase 0a v1.1).
 - For C9, the exact value is `u*(centroid)`.
 
 **Iterative verification**
