@@ -871,6 +871,45 @@ class TestMinDeltaContract(unittest.TestCase):
                 self.assertTrue(BestCheckpointPolicy(min_delta=value).is_improved(0.0, 1.0))
 
 
+class TestReadableModelCheckpoints(_TmpRootCase):
+    """A best.pt or last.pt that weights_only=True refuses is not written (2026-12-24)."""
+
+    def _files(self) -> dict:
+        return {path.name: path.read_bytes() for path in self.root.iterdir()}
+
+    def test_a_min_delta_from_numpy_leaves_best_and_resume_readable(self) -> None:
+        # Defect: np.logspace gives float64 scalars, best.pt recorded one and could never be loaded again.
+        for delta in (np.logspace(-4, -2, 3)[0], np.float32(1e-4), Fraction(1, 10)):
+            policy = BestCheckpointPolicy(min_delta=delta)
+            self.assertIs(type(policy.min_delta), float)
+            self.assertEqual(policy.min_delta, float(delta))
+            mgr, model = CheckpointIntegrationManager(self.root, best_policy=policy), build_test_model()
+            with self.subTest(delta=repr(delta)):
+                mgr.save_best_model_checkpoint(model=model, metric_value=0.5, metric_name="v", epoch=0)
+                mgr.load_best_model_checkpoint(model=model)
+                mgr.save_resume(model=model, optimizer=build_test_optimizer(model), epoch=0,
+                                include_python_rng=False, include_numpy_rng=False)
+                torch.load(mgr.resume_path, weights_only=True)
+
+    def test_what_the_safe_loader_refuses_is_not_written_and_the_good_file_stays(self) -> None:
+        class HoldsAFunction(nn.Linear):
+            def state_dict(self, *args: object, **kwargs: object) -> dict:  # as the raw neuraloperator GINO
+                return {**super().state_dict(*args, **kwargs), "_metadata": {"act": nn.functional.gelu}}
+
+        mgr, model = CheckpointIntegrationManager(self.root), build_test_model()
+        mgr.save_best_model_checkpoint(model=model, metric_value=0.5, metric_name="v", epoch=0)
+        mgr.save_last_model_checkpoint(model=model, epoch=0)
+        before = self._files()
+        for name, bad, extra in (("function", HoldsAFunction(4, 2), None), ("numpy", model, {"lr": np.float64(0.1)})):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "best.pt not written: weights_only=True .*(gelu|numpy)"):
+                    mgr.save_best_model_checkpoint(model=bad, metric_value=0.1, metric_name="v", epoch=1, extra=extra)
+                with self.assertRaisesRegex(ValueError, "last.pt not written: weights_only=True .*(gelu|numpy)"):
+                    mgr.save_last_model_checkpoint(model=bad, epoch=1, extra=extra)
+                self.assertEqual(self._files(), before)
+                self.assertEqual(mgr.best_metric_value, 0.5)
+
+
 class TestStepCounterContract(_TmpRootCase):
     """int(epoch)/int(global_step) raised raw OverflowError on inf and
     truncated 1.5 silently (issue #40); now a contract error, before any write."""
@@ -1865,8 +1904,8 @@ class TestOperatorMutantGaps(_TmpRootCase):
         model = self._saved_run(mgr, 0.4)
         real = AtomicCheckpointWriter.save_torch_payload_atomic
 
-        def replaced_but_not_durable(path: Any, payload: Any, *, pin: Any = None) -> str:
-            written = real(path, payload, pin=pin)
+        def replaced_but_not_durable(path: Any, payload: Any, **options: Any) -> str:
+            written = real(path, payload, **options)
             raise CheckpointDurabilityError("injected", path=written)
 
         optimizer = build_test_optimizer(model)
