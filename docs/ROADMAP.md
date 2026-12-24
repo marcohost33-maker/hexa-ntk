@@ -44,9 +44,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   her, Zeitlimit je Klasse (TIMEOUT zaehlt nicht als Kill), ueberlappende Fundstellen, Baseline verlangt einen echten
   Erfolg, eine nicht ladbare Testklasse ist INVALID statt KILLED. Ein Kill nur durch ERROR nennt den Ausnahmetyp: eine
   zufaellige Ausnahme belegt nicht, dass ein Test die Regel prueft. +216 Tests, Katalog 577.
-  _Unabhaengiges Review vor dem Merge, vier Befunde bestaetigt und behoben:_ Ctrl+C liess einen endlosen Mutanten von
+  _Unabhaengiges Review vor dem Merge, drei Defekte am alten Stand reproduziert und behoben:_ Ctrl+C liess einen endlosen Mutanten von
   `operator_mutants.py` weiterlaufen, `--fresh` nach einem Zeitlimit dessen Kindprozesse; SIGTERM waehrend des
-  Zurueckschreibens konnte die Quelldatei leer lassen; ein Test haette unter Windows seinen Ordner offen gehalten.
+  Zurueckschreibens konnte die Quelldatei leer lassen. Ein vierter (ein Test haelt
+  unter Windows seinen Ordner offen) ist aus dem Code erschlossen und behoben, unter Windows aber nicht gelaufen.
   _Offen:_ `phase1_protocol`, `runner`, `reference_case`, `gino_adapter`, `gino_training`, `ddp` und `failure_signature`
   sowie die Engine sind mit dem neuen Werkzeug noch nicht durchgesehen. Die 189 Ueberlebenden stehen im JSON;
   durchgesehen, aber nicht jeder einzeln als aequivalent bewiesen.
