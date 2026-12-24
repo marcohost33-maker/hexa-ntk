@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 import math
 import unittest
+from typing import Any
 from unittest import mock
 
 import numpy as np
@@ -1215,6 +1217,185 @@ class TestCrossFamilyR88R98(unittest.TestCase):
         reference = _run(Product(), _states(a=[1.0, 2.0], b=[0.5, 0.5]))
         for e, r in zip(traj.entries, reference.entries):
             self.assertEqual((e.state_sha256, e.kernel_sha256), (r.state_sha256, r.kernel_sha256))
+
+
+def _frame(data: bytes) -> bytes:
+    return len(data).to_bytes(8, "little") + data
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps shown by scripts/operator_mutants.py on 2026-12-24 (64 survivors).
+
+    The digests were compared with the functions that produce them, so a changed
+    byte layout went unnoticed although it gives every written record another
+    identity. The layout is written out here a second time, from the docstrings.
+    """
+
+    def test_digests_follow_the_documented_byte_layout(self) -> None:
+        def sha(*parts: bytes) -> str:
+            return hashlib.sha256(b"".join(parts)).hexdigest()
+
+        single = np.array([1.5, -2.0], dtype="<f4")
+        self.assertEqual(nt.tensor_sha256(torch.from_numpy(single)), sha(b"torch.float32|(2,)|", single.tobytes()))
+        count = np.array(7, dtype="<i8")
+        state = {"w": torch.from_numpy(single), "n": torch.tensor(7), "_metadata": {"width": 3, "a": [1, None]}}
+        expected = [_frame(b"_metadata"), b"json|", _frame(b'{"a":[1,null],"width":3}'),
+                    _frame(b"n"), b"tensor|", b"torch.int64|()|", _frame(count.tobytes()),
+                    _frame(b"w"), b"tensor|", b"torch.float32|(2,)|", _frame(single.tobytes())]
+        self.assertEqual(nt.state_dict_sha256(state), sha(*expected))
+
+        target = np.array([1.0, 0.5, 0.25])
+        traj = _run(Product(), _states(a=[1.0], b=[0.5]), target_coefficients=target)
+        kernel = traj.entries[0].kernel
+        self.assertEqual(traj.entries[0].kernel_sha256, sha(b"(3, 3)|", kernel.astype("<f8").tobytes(order="C")))
+        self.assertEqual(traj.basis_sha256, sha(b"(6, 3)|", np.ascontiguousarray(MODES, "<f8").tobytes(),
+                                                b"(6,)|", np.ascontiguousarray(WEIGHTS, "<f8").tobytes()))
+        self.assertEqual(traj.target_sha256, sha(b"(3,)|", target.astype("<f8").tobytes()))
+        self.assertEqual(traj.parameter_signature_sha256, sha(
+            b'{"buffers":[],"parameters":[["a","torch.float64",[],true],["b","torch.float64",[],true]]}'))
+
+    def test_signature_covers_parameters_buffers_and_trainability(self) -> None:
+        frozen = Product()
+        frozen.b.requires_grad_(False)
+        signatures = {nt._signature_sha256(m) for m in (Product(), frozen, SquareScale(), SquarePlusMode())}
+        self.assertEqual(len(signatures), 4)
+
+    def test_record_names_the_extreme_eigenvalues(self) -> None:
+        traj = _run(SquarePlusMode(), _states(a=[1.0], b=[0.0]), x=MODES[:, 0])  # Theta = diag(4, 1, 0)
+        entry = traj.to_dict()["entries"][0]
+        self.assertAlmostEqual(entry["eigenvalue_min"], 0.0, delta=1e-12)
+        self.assertAlmostEqual(entry["eigenvalue_max"], 4.0, delta=1e-12)
+        for frozen in (traj, traj.entries[0]):
+            with self.assertRaises(dataclasses.FrozenInstanceError):
+                frozen.policy = "other"
+
+    def test_declared_limits_are_the_documented_ones_and_inclusive(self) -> None:
+        self.assertEqual((nt.MAX_CHECKPOINTS, nt.MAX_MODES), (1000, 256))
+        self.assertEqual(len(nt._declared(range(1000))), 1000)
+        with self.assertRaisesRegex(nt.NTKTrajectoryError, "at most 1000 checkpoints"):
+            nt._declared(range(1001))
+        with mock.patch.object(nt, "MAX_MODES", K):
+            self.assertEqual(_run(Product(), _states(a=[1.0], b=[0.5])).n_modes, K)
+        with mock.patch.object(nt, "MAX_MODES", K - 1):
+            with self.assertRaisesRegex(nt.NTKTrajectoryError, "at most 2 modes"):
+                _run(Product(), _states(a=[1.0], b=[0.5]))
+
+    def test_metadata_limits_are_exact(self) -> None:
+        def nested(levels: int) -> list:
+            value: list = []
+            for _ in range(levels):
+                value = [value]
+            return value
+
+        def refused(value, message: str) -> None:
+            with self.assertRaisesRegex(nt.NTKTrajectoryError, message):
+                nt._metadata_bytes("k", value)
+
+        self.assertEqual(nt._metadata_bytes("k", nested(64)), b"[" * 65 + b"]" * 65)
+        refused(nested(65), "nested deeper than 64 levels")
+        wrapped: Any = 1
+        for _ in range(64):
+            wrapped = {"a": wrapped}
+        self.assertEqual(nt._metadata_bytes("k", wrapped), b'{"a":' * 64 + b"1" + b"}" * 64)
+        refused({"a": wrapped}, "nested deeper than 64 levels")
+        self.assertEqual(len(nt._metadata_bytes("k", [0] * 99_999)), 2 * 99_999 + 1)  # the list counts too
+        refused([0] * 100_000, "more than 100000 values")
+        self.assertEqual(len(nt._metadata_bytes("k", "x" * (2 ** 20 - 2))), 2 ** 20)
+        refused("x" * (2 ** 20 - 1), "exceed 1048576")
+
+    def test_a_callable_of_an_unknown_module_is_not_bound(self) -> None:
+        def ghost() -> None:
+            """Its names are overwritten below."""
+
+        ghost.__module__, ghost.__qualname__ = "no_such_module_hexa_ntk", "ghost"
+        with self.assertRaisesRegex(nt.NTKTrajectoryError, "no stable qualified name"):
+            nt._metadata_bytes("k", ghost)
+
+    def test_drift_and_distance_at_the_edges(self) -> None:
+        # k - k0 = 2.5e308 overflows, the ratio 2.5 does not.
+        self.assertAlmostEqual(nt._relative_drift(np.array([[1.5e308]]), np.array([[-1e308]])), 2.5, delta=1e-12)
+        good = np.eye(2)
+        for bad in (np.full((2, 2), math.inf), np.full((2, 2), math.nan)):
+            for pair in ((bad, good), (good, bad)):
+                with self.assertRaisesRegex(nt.NTKTrajectoryError, "non-finite kernel"):
+                    nt._relative_drift(*pair)
+        self.assertEqual(nt.kernel_distance(good, -good), 1.0)  # clipped: S is 2 without the PSD premise
+        for a, b in ((np.ones((2, 3)), np.ones((2, 3))), (np.ones(2), np.ones(2)), (np.eye(2), np.eye(3))):
+            with self.assertRaisesRegex(ValueError, "square and of equal shape"):
+                nt.kernel_distance(a, b)
+
+    def test_shape_metrics_of_a_full_kernel(self) -> None:
+        kernel, target = np.array([[2.0, 1.0], [1.0, 3.0]]), np.array([1.0, 2.0])
+        rank, offdiag, alignment = nt._shape_metrics(kernel, target)
+        self.assertAlmostEqual(rank, 25.0 / 15.0, delta=1e-14)
+        self.assertAlmostEqual(offdiag, 2.0 / 15.0, delta=1e-14)
+        self.assertAlmostEqual(alignment, 18.0 / (5.0 * math.sqrt(15.0)), delta=1e-14)
+
+    def test_refusals_name_the_contract(self) -> None:
+        good = _states(a=[1.0], b=[0.5])
+        for call, error, message in (
+            (lambda: nt._declared([-1]), nt.NTKTrajectoryError, "must be >= 0"),
+            (lambda: nt._declared([]), nt.NTKTrajectoryError, "must not be empty"),
+            (lambda: _run(Product(), good, apply="f"), TypeError, "apply must be callable"),
+            (lambda: _run(Product(), [(0, [1, 2])]), nt.NTKTrajectoryError, "state must be a mapping"),
+            (lambda: _run(Product(), dict(good), declared_steps=[0]), nt.NTKTrajectoryError, "must be a sequence"),
+            (lambda: _run(Product(), (p for p in good), declared_steps=[0]), nt.NTKTrajectoryError,
+             "must be a sequence"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(error, message):
+                    call()
+        self.assertEqual(nt._declared([0]), (0,))
+
+    def test_big_endian_hosts_are_refused(self) -> None:
+        with mock.patch.object(nt.sys, "byteorder", "big"):
+            for call in (lambda: nt.tensor_sha256(_f64(1.0)), lambda: nt.state_dict_sha256({})):
+                with self.assertRaisesRegex(nt.NTKTrajectoryError, "big-endian"):
+                    call()
+
+    def test_record_entries_must_be_a_list_of_mappings(self) -> None:
+        record = _run(Product(), _states(a=[1.0], b=[0.5])).to_dict()
+        for entries in (tuple(record["entries"]), [1], None):
+            with self.subTest(entries=type(entries).__name__):
+                with self.assertRaisesRegex(nt.NTKTrajectoryError, "entries must be a list of mappings"):
+                    nt.check_trajectory_record(_reseal(dict(record, entries=entries)))
+
+    def test_measurement_gets_the_defaults_and_a_private_read_only_basis(self) -> None:
+        modes, weights = MODES.copy(), WEIGHTS.copy()
+        with mock.patch.object(nt.pn, "param_ntk", wraps=nt.pn.param_ntk) as measure:
+            _run(Product(), _states(a=[1.0], b=[0.5]), modes=modes, weights=weights)
+        args, kwargs = measure.call_args
+        for private, given in ((args[2], modes), (args[3], weights)):
+            self.assertFalse(np.shares_memory(private, given))
+            self.assertTrue(given.flags.writeable)
+        self.assertEqual(kwargs, {"float32_crosscheck": True, "model_dtype": "float64", "seed": 0})
+        self.assertFalse(args[2].flags.writeable or args[3].flags.writeable)
+
+    def test_tied_parameters_and_buffers_are_read_back(self) -> None:
+        class Tied(Product):
+            """state_dict() lists a shared tensor under both of its names."""
+
+            def __init__(self):
+                super().__init__()
+                self.a2 = self.a
+                self.register_buffer("c", _f64(1.0))
+                self.register_buffer("c2", self.c)
+
+        states = [(0, {name: _f64(value) for name, value in
+                       (("a", 1.0), ("b", 0.5), ("a2", 1.0), ("c", 1.0), ("c2", 1.0))})]
+        np.testing.assert_array_equal(_run(Tied(), states).entries[0].kernel,
+                                      _run(Product(), _states(a=[1.0], b=[0.5])).entries[0].kernel)
+
+    def test_a_load_that_switches_to_training_mode_is_measured_in_eval_mode(self) -> None:
+        class Switches(Product):
+            def load_state_dict(self, state_dict, strict=True, assign=False):
+                result = super().load_state_dict(state_dict, strict=strict, assign=assign)
+                self.train()
+                return result
+
+        states = _states(a=[1.0], b=[0.5])
+        np.testing.assert_array_equal(_run(Switches(), states).entries[0].kernel,
+                                      _run(Product(), states).entries[0].kernel)
 
 
 if __name__ == "__main__":

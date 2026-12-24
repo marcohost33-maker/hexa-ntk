@@ -13,6 +13,8 @@ test_spectral_audit_oracles_hex_v3.py.
 from __future__ import annotations
 
 import copy
+import inspect
+import itertools
 import math
 import unittest
 from unittest import mock
@@ -558,6 +560,179 @@ class TestCodexFollowup76(unittest.TestCase):
     @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
     def test_cuda_callable(self):
         self.assertEqual(self._device_seen("cuda"), {"cuda"})
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps shown by scripts/operator_mutants.py on 2026-12-24 (61 survivors with three test modules).
+
+    With Q = (e_1 .. e_K) and W = 1 the audit of y = A x has S = A[:K, :K] exactly (torch
+    forward mode), so every derived quantity has a value written down by hand.
+    """
+
+    @staticmethod
+    def _audit(a, k: int, **kwargs):
+        a = torch.tensor(a, dtype=torch.float64)
+        m = a.shape[0]
+        kwargs.setdefault("backend", "torch")
+        return sa.input_jacobian_spectrum(lambda x: a @ x, np.eye(m)[:, :k], np.ones(m), **kwargs)
+
+    def test_derived_metrics_have_their_closed_form_values(self):
+        out = self._audit([[1.0, 2.0], [2.0, 4.0]], 2, oracle=[1.0, 4.0])
+        self.assertAlmostEqual(out.coupling_fraction, math.sqrt(8.0) / 5.0, delta=1e-15)
+        self.assertAlmostEqual(out.spectral_rel_error, math.sqrt(8.0 / 17.0), delta=1e-15)
+        self.assertEqual(out.offdiag_abs_max, 2.0)
+        # Column 1 leaves the span by 4/5, column 2 is zero, column 3 is small and leaves it completely.
+        a = np.zeros((4, 4))
+        a[:, 0], a[3, 2] = [3.0, 0.0, 0.0, 4.0], 1e-3
+        out = self._audit(a, 3)
+        np.testing.assert_allclose(out.out_of_span, [0.8, 0.0, 1.0], rtol=1e-15)
+        self.assertEqual(out.out_of_span_max, out.out_of_span[2])
+        self.assertIsNone(self._audit(a, 3, torch_mode="reverse").out_of_span_max)
+
+    def test_evaluation_counts_and_the_exact_budget(self):
+        a, k = np.eye(4), 3
+        for kwargs, needed in (({}, 2 + k), ({"torch_mode": "reverse"}, 2 + k + 1),
+                               ({"backend": "numpy"}, 2 + 2 * k + 1)):
+            with self.subTest(**kwargs):
+                calls = []
+
+                def operator(x):
+                    calls.append(1)
+                    return x * 1.0
+
+                args = (operator, a[:, :k], np.ones(4))
+                kwargs = {"backend": "torch", **kwargs}
+                self.assertEqual(sa.input_jacobian_spectrum(*args, max_evaluations=needed, **kwargs).evaluations,
+                                 needed)
+                calls.clear()
+                with self.assertRaisesRegex(sa.BudgetExceededError, f"needs {needed} evaluations"):
+                    sa.input_jacobian_spectrum(*args, max_evaluations=needed - 1, **kwargs)
+                self.assertEqual(calls, [])
+        self.assertEqual(inspect.signature(sa.input_jacobian_spectrum).parameters["max_evaluations"].default, 4096)
+
+    def test_wall_time_is_a_difference_and_the_limit_inclusive(self):
+        for limit, refused in ((1.0, False), (0.5, True)):
+            with self.subTest(limit=limit):
+                readings = itertools.chain([5.0, 5.0], itertools.repeat(6.0))
+                clock = mock.Mock(perf_counter=mock.Mock(side_effect=readings))
+                with mock.patch.object(sa, "time", clock):
+                    if refused:
+                        with self.assertRaises(sa.BudgetExceededError):
+                            self._audit(np.eye(2), 2, max_seconds=limit)
+                    else:
+                        self.assertEqual(self._audit(np.eye(2), 2, max_seconds=limit).wall_time_s, 1.0)
+
+    def test_verdict_limits_are_inclusive(self):
+        def verdict(result, **changes):
+            limits = {"diag_rtol": 0.5, "coupling_tol": result.coupling_fraction,
+                      "out_of_span_tol": result.out_of_span_max, **changes}
+            return sa.audit_verdict(result, **limits)
+
+        # |S - o| = (1, 0) with o = (2, 4): exactly 0.5 |o_1|.
+        result = self._audit([[1.0, 0.0, 0.0], [1.0, 4.0, 0.0], [1.0, 0.0, 0.0]], 2, oracle=[2.0, 4.0])
+        self.assertGreater(min(result.coupling_fraction, result.out_of_span_max), 0.0)
+        self.assertEqual(verdict(result), "PASS")
+        for name, value in (("diag_rtol", 0.5), ("coupling_tol", result.coupling_fraction),
+                            ("out_of_span_tol", result.out_of_span_max)):
+            with self.subTest(limit=name):
+                self.assertEqual(verdict(result, **{name: math.nextafter(value, 0.0)}), "FAIL")
+
+    def test_overflow_is_refused_at_the_quantity_that_overflows(self):
+        huge = 1.5e308
+        with np.errstate(over="ignore"), self.assertRaisesRegex(sa.NonFiniteOutputError, "derived spectral metrics"):
+            self._audit([[huge, huge], [huge, huge]], 2)  # S is finite, its Frobenius norm is not
+        with np.errstate(over="ignore", invalid="ignore"), self.assertRaisesRegex(
+                sa.NonFiniteOutputError, "projected Jacobian S"):
+            q = np.full((4, 1), 0.5)
+            sa.input_jacobian_spectrum(lambda x: torch.full((4,), huge, dtype=torch.float64) * (x.sum() / 2.0),
+                                       q, np.ones(4), backend="torch")
+
+    def test_nonfinite_products_are_named(self):
+        def root(x):  # finite at 0, infinite slope there
+            return torch.sqrt(x)
+
+        for mode, message in (("forward", "Jacobian-vector product"), ("reverse", "vector-Jacobian product")):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(sa.NonFiniteOutputError, message):
+                    sa.input_jacobian_spectrum(root, np.eye(2), np.ones(2), backend="torch", torch_mode=mode)
+
+    def test_reverse_mode_of_nonlinear_and_input_free_operators(self):
+        base = np.array([1.0, 2.0])
+        out = sa.input_jacobian_spectrum(lambda x: x ** 3, np.eye(2), np.ones(2), base_point=base,
+                                         backend="torch", torch_mode="reverse")
+        np.testing.assert_allclose(out.projection, np.diag([3.0, 12.0]), rtol=1e-15)
+
+        class Constant(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.c = torch.nn.Parameter(torch.ones(2, dtype=torch.float64))
+
+            def forward(self, x):
+                return self.c * 2.0  # requires grad, but not with respect to x
+
+        out = sa.input_jacobian_spectrum(Constant().eval(), np.eye(2), np.ones(2), torch_mode="reverse")
+        np.testing.assert_array_equal(out.projection, np.zeros((2, 2)))
+        self.assertIsNone(out.coupling_fraction)
+
+    def test_requested_dtype_reaches_the_operator(self):
+        seen = []
+
+        def operator(x):
+            seen.append(x.dtype)
+            return x * 2.0
+
+        out = sa.input_jacobian_spectrum(operator, np.eye(2), np.ones(2), backend="torch", torch_dtype=torch.float32)
+        self.assertEqual((set(seen), out.dtype), ({torch.float32}, "float32"))
+
+    def test_arguments_are_refused_with_their_own_message(self):
+        eye, ones = np.eye(2), np.ones(2)
+
+        def call(operator=lambda x: x, modes=eye, weights=ones, **kwargs):
+            return lambda: sa.input_jacobian_spectrum(operator, modes, weights, backend="numpy", **kwargs)
+
+        for name, run, error, message in (
+            ("operator", call(operator=3), TypeError, "operator must be callable"),
+            ("weights 2-D", call(weights=np.ones((2, 1))), ValueError, "non-empty 1-D"),
+            ("weights empty", call(weights=np.ones(0)), ValueError, "non-empty 1-D"),
+            ("weights zero", call(weights=[1.0, 0.0]), ValueError, "weights must be > 0"),
+            ("weights bool", call(weights=[True, True]), TypeError, "weights must be a real numeric array"),
+            ("weights complex", call(weights=[1j, 1j]), TypeError, "weights must be a real numeric array"),
+            ("no modes", call(modes=np.ones((2, 0))), ValueError, "K >= 1"),
+            ("base point", call(base_point=[1.0]), ValueError, "base_point must have shape"),
+            ("oracle", call(oracle=[1.0]), ValueError, "oracle must have shape"),
+        ):
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(error, message):
+                    run()
+        single = sa.input_jacobian_spectrum(lambda x: x, np.ones((1, 1)), np.ones(1), backend="numpy")
+        self.assertEqual(single.projection.shape, (1, 1))  # one node, one mode is valid
+
+    def test_heat_mode_matrix_names_what_is_wrong(self):
+        for lattice in ("triangle_dirichlet", torus_hex_lattice(8)):
+            with self.assertRaisesRegex(ValueError, "lattice must be a triangle_dirichlet HexLattice"):
+                sa.heat_mode_matrix(TRI, lattice)
+        real = mode_basis(TRI)
+        zero = mock.Mock(key="gone", evaluate=lambda coords: np.zeros(len(coords)))
+        with mock.patch.object(sa, "mode_basis", return_value=[*real, zero]):
+            with self.assertRaisesRegex(ValueError, r"vanish on this lattice \(too coarse\): \['gone'\]"):
+                sa.heat_mode_matrix(TRI, triangle_hex_lattice(16))
+
+    def test_cuda_generators_are_read_only_when_cuda_is_in_use(self):
+        # Reading them otherwise would initialise CUDA as a side effect of an audit.
+        for available, initialized in ((True, True), (True, False), (False, False)):
+            with self.subTest(available=available, initialized=initialized):
+                with mock.patch.object(torch.cuda, "is_available", return_value=available), \
+                        mock.patch.object(torch.cuda, "is_initialized", return_value=initialized), \
+                        mock.patch.object(torch.cuda, "get_rng_state_all", return_value=["state"]) as read:
+                    snapshot = sa._rng_snapshot()
+                used = available and initialized
+                self.assertEqual((snapshot[3], read.call_count), (["state"], 1) if used else ([], 0))
+
+    def test_results_are_immutable_and_hashable_by_identity(self):
+        for result in (self._audit(np.eye(2), 2), _setup(TRI, 16)[1]):
+            self.assertEqual(len({result, result}), 1)
+            with self.assertRaises(AttributeError):
+                result.orthonormality_tol = 1.0
 
 
 if __name__ == "__main__":

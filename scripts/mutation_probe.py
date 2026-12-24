@@ -69,7 +69,10 @@ does not fail like a test. (6) A mutant after which the test class cannot be loa
 ImportError, or the class is gone) is INVALID. unittest then runs a placeholder and
 reports "Ran 1 test ... FAILED (errors=1)", which counted as a kill although no test of
 the class ran. Kills in which no test FAILed but some raised an ERROR are marked
-"ERROR only" and counted: they are valid, but show a crash, not an assertion.
+"ERROR only" and counted: they are valid, but show a crash, not an assertion. The
+exception types stand next to the mark (2026-12-24): a contract's own exception raised
+where it must not be is what the test is for, an incidental KeyError inside the test is
+not, and only reading tells them apart.
 
 Independent of this hand-written catalogue: ``scripts/operator_mutants.py`` derives
 mutants from the syntax tree.
@@ -149,6 +152,7 @@ PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
 OM = "scripts/operator_mutants.py"
 OMT = "test_operator_mutants"
 PE = "test_hex_timestep_contract.TestMutationProbeEvidence"
+CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
 EN = "src/hexantk_v3.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
@@ -1722,6 +1726,40 @@ MUTANTS = (
     Mutant(AG, "    except OverflowError:  # an int or Fraction beyond binary64, e.g. 10**400\n",
            "    except ZeroDivisionError:\n", "test_abstain_gate_hex_v3.TestOperatorMutantGaps",
            expect=("test_an_int_beyond_binary64_is_a_contract_error",)),
+    # an incidental exception is no proof that the rule was tested: the report names the type (2026-12-24)
+    Mutant("scripts/mutation_probe.py",
+           '            trace = block[block.rfind("\\nTraceback (most recent call last):\\n") + 1:]',
+           '            trace = block[block.find("\\nTraceback (most recent call last):\\n") + 1:]', PE,
+           expect=("test_a_crash_is_named_by_the_exception_that_ended_the_test",)),
+    # gaps of further modules shown by scripts/operator_mutants.py (2026-12-24): each of these survived there
+    Mutant("benchmark_hex_v3.py", "    return numerator / denominator\n", "    return numerator * denominator\n",
+           "test_benchmark_hex_v3.TestOperatorMutantGaps", expect=("test_nrmse_equals_an_independent_calculation",)),
+    Mutant("benchmark_hex_v3.py", "        h1_nrmse = h1_rmse / (h1_target + eps_value)\n",
+           "        h1_nrmse = h1_rmse * (h1_target + eps_value)\n",
+           "test_benchmark_hex_v3.TestOperatorMutantGaps",
+           expect=("test_rollout_h1_agrees_with_the_single_metric_functions",)),
+    Mutant(CK, "        payload = torch.load(path, map_location=map_location, weights_only=True)\n",
+           "        payload = torch.load(path, map_location=map_location, weights_only=False)\n", CKO,
+           expect=("test_best_load_never_unpickles_objects",)),
+    Mutant(CK, "                os.fsync(f.fileno())\n", "", CKO,
+           expect=("test_content_is_synced_before_the_rename_and_the_directory_after_it",)),
+    Mutant(CK, '                self._publish_generation("best.pt", pin)\n            except OSError:\n',
+           "                pass\n            except OSError:\n", CKO,
+           expect=("test_replaced_file_is_pinned_although_its_durability_error_is_raised",)),
+    Mutant(CK, '        if not at_least_as_good:\n            return False, "best_checkpoint_mismatch"\n',
+           '        if not at_least_as_good:\n            return True, "best_checkpoint_mismatch"\n', CKO,
+           expect=("test_every_refused_restore_says_false_and_adopts_nothing",)),
+    Mutant("resume_utils_hex_v3.py",
+           '        ema_model.load_state_dict(payload["ema_state_dict"], strict=strict)\n', "",
+           "test_resume_utils_hex_v3.TestOperatorMutantGaps", expect=("test_ema_weights_and_counter_are_restored",)),
+    Mutant("resume_utils_hex_v3.py", '        grad_scaler.load_state_dict(payload["grad_scaler_state_dict"])\n', "",
+           "test_resume_utils_hex_v3.TestOperatorMutantGaps", expect=("test_grad_scaler_state_is_restored",)),
+    Mutant(NT, '        h.update(len(encoded).to_bytes(8, "little"))\n', "",
+           "test_ntk_trajectory_hex_v3.TestOperatorMutantGaps",
+           expect=("test_digests_follow_the_documented_byte_layout",)),
+    Mutant("spectral_audit_hex_v3.py", "        spectral = diff / o_norm if o_norm > 0.0",
+           "        spectral = diff * o_norm if o_norm > 0.0", "test_spectral_audit_hex_v3.TestOperatorMutantGaps",
+           expect=("test_derived_metrics_have_their_closed_form_values",)),
 )
 
 
@@ -1845,6 +1883,16 @@ def error_only(output: str) -> bool:
     """True if tests raised, but none failed by assertion."""
     kinds = set(re.findall(r"^(FAIL|ERROR): \w+ \(", output, re.MULTILINE))
     return kinds == {"ERROR"}
+
+
+def error_types(output: str) -> list[str]:
+    """The exceptions that ended the errored tests of a unittest run, sorted, once each."""
+    types = set()
+    for block in re.split(r"^={70}$", output, flags=re.MULTILINE)[1:]:
+        if block.startswith("\nERROR: "):
+            trace = block[block.rfind("\nTraceback (most recent call last):\n") + 1:]  # the last of a chain
+            types.update(re.findall(r"^[^\s:]+", "\n".join(trace.splitlines()[1:]), re.MULTILINE)[:1])
+    return sorted(types)
 
 
 def judge(returncode: int | None, output: str, expect: tuple[str, ...] = ()) -> tuple[str, list[str]]:
@@ -1994,7 +2042,7 @@ def main() -> int:
             line += f" | expect {','.join(mutant.expect)} | killed_by {','.join(killed_by) or '-'}"
         if status == "KILLED" and error_only(output):
             by_error += 1
-            line += " | ERROR only"
+            line += f" | ERROR only ({', '.join(error_types(output))})"
         print(line)
     ok = killed == len(MUTANTS)
     print(f"[MUTATION-PROBE] baseline green | {killed}/{len(MUTANTS)} killed | {by_error} by ERROR only | "

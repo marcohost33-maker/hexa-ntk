@@ -27,21 +27,26 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   hiess nur, dass bekannte Fixes festgenagelt bleiben. Neu ist `scripts/operator_mutants.py`: alle Mutanten der ueblichen
   Operatorklassen eines Moduls, aus dem Syntaxbaum, in Wegwerf-Kopien des Repos. Kein Gate und keine Quote, weil
   aequivalente Mutanten nicht toetbar sind; ein Ueberlebender ist eine Frage.
-  _Gemessen (11 Module, Ueberlebende mit den alten -> neuen Tests):_ `reference_spec` 70 -> 5, `preapproval_budget`
-  107 -> 18, `abstain_gate` 68 -> 31, `hex_fv_solver` 83 -> 46, `heat_operator_task` 73 -> 22, `stress` 49 -> 4,
-  `phase1_envelope` 45 -> 5, `param_ntk` 29 -> 6, `dataset_split` 23 -> 3, `linear_baseline` 20 -> 1, `ema` 4 -> 0;
-  zusammen 571 -> 141. Die schwersten Luecken: ein Referenzfall mit fehlgeschlagener Raumpruefung haette ungetestet
-  VERIFIED werden koennen, und das Vorzeichen beider Budgetreserven der Phase-1-Kostenpruefung war ungeprueft. In beiden
-  Faellen war der Code richtig, nur kein Test haette einen Fehler gesehen.
+  _Gemessen (19 Module, Ueberlebende mit den alten -> neuen Tests):_ `reference_spec` 70 -> 5, `preapproval_budget`
+  107 -> 18, `abstain_gate` 68 -> 27, `hex_fv_solver` 83 -> 45, `heat_operator_task` 73 -> 22, `stress` 49 -> 4,
+  `phase1_envelope` 45 -> 5, `param_ntk` 29 -> 6, `dataset_split` 23 -> 3, `linear_baseline` 20 -> 1, `ema` 4 -> 0,
+  `checkpoint_integration` 99 -> 12, `benchmark` 92 -> 8, `ntk_trajectory` 64 -> 8, `spectral_audit` 61 -> 21,
+  `resume_utils` 17 -> 1, `operator_adapter` 16 -> 2, `dataloader_utils` 8 -> 0, `warmstart_utils` 5 -> 1;
+  zusammen 933 -> 189. Die schwersten Luecken, jeweils ohne einen roten Test im Modul: nRMSE und H1-nRMSE mit `*` statt
+  `/`; ein Referenzfall mit fehlgeschlagener Raumpruefung wird VERIFIED; das Vorzeichen beider Budgetreserven der
+  Phase-1-Kostenpruefung; `best.pt` mit `weights_only=False` geladen; der Checkpoint-Inhalt ohne `fsync` vor dem
+  Umbenennen; EMA- und GradScaler-Zustand beim Resume als "restored" gemeldet, aber nicht geladen. In all diesen Faellen
+  war der Code richtig, nur haette kein Test des Moduls einen Fehler gesehen.
   _Zwei echte Fehler im ABSTAIN-Gate behoben:_ `alpha_fraction("1e999999999")` baute vor der Ablehnung eine Zahl mit einer
   Milliarde Stellen (haengt; nur ueber ein direktes String-Argument, nicht ueber gespeicherte Records), `10**400` als
   epsilon warf einen rohen `OverflowError` statt `GateContractError`.
   _Probe gehaertet (je am alten Code reproduziert):_ bytegenaue Wiederherstellung (CRLF), SIGTERM stellt die Datei wieder
   her, Zeitlimit je Klasse (TIMEOUT zaehlt nicht als Kill), ueberlappende Fundstellen, Baseline verlangt einen echten
-  Erfolg, eine nicht ladbare Testklasse ist INVALID statt KILLED. +127 Tests, Katalog 562.
-  _Offen:_ `phase1_protocol` und die nicht genannten Module (u. a. Runner, DDP, Resume, GINO, Spektral-Audit) sind mit dem
-  neuen Werkzeug noch nicht durchgesehen. Die 141 Ueberlebenden stehen im JSON; durchgesehen, aber nicht jeder einzeln als
-  aequivalent bewiesen.
+  Erfolg, eine nicht ladbare Testklasse ist INVALID statt KILLED. Ein Kill nur durch ERROR nennt den Ausnahmetyp: eine
+  zufaellige Ausnahme belegt nicht, dass ein Test die Regel prueft. +212 Tests, Katalog 573.
+  _Offen:_ `phase1_protocol`, `runner`, `reference_case`, `gino_adapter`, `gino_training`, `ddp` und `failure_signature`
+  sowie die Engine sind mit dem neuen Werkzeug noch nicht durchgesehen. Die 189 Ueberlebenden stehen im JSON;
+  durchgesehen, aber nicht jeder einzeln als aequivalent bewiesen.
   _Evidenz:_ `results/2026-12-24_operator-mutants_local-gate.log`, `results/2026-12-24_operator-mutants.json`.
 
 - [x] **Echter PR-#91-Replay lief nie in CI (2026-12-23, Lehre aus Digi PR #63 "Ausnahmen regelmaessig fragen: ist der

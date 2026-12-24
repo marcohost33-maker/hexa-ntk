@@ -878,6 +878,15 @@ class TestMutationProbeEvidence(unittest.TestCase):
         self.assertFalse(probe.error_only(TestMutationProbeKilledBy._OUT))  # a FAIL and an ERROR
         self.assertFalse(probe.error_only("Ran 1 test\n\nOK\n"))
 
+    def test_a_crash_is_named_by_the_exception_that_ended_the_test(self) -> None:
+        source = ("def f():\n    return 1\n\n\ndef chained():\n    try:\n        {}['a']\n"
+                  "    except KeyError as exc:\n        raise OSError('first line\\nNot: a type') from exc\n")
+        probe, _ = self._probe_on(source.encode())
+        for mutated, types in (("return 1 // 0", ["ZeroDivisionError"]), ("return chained()", ["OSError"]),
+                               ("return 2", [])):  # a FAIL is no crash
+            output = probe.run_mutant_output(self._mutant(probe, "return 1", mutated))[2]
+            self.assertEqual(probe.error_types(output), types, mutated)
+
 
 class TestMutationProbeBaseline(unittest.TestCase):
     """Baseline of scripts/mutation_probe.py (2026-12-10): a skipped test passes, so a mutant

@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -25,6 +26,7 @@ from resume_utils_hex_v3 import (
     EMADecayError,
     as_step_count,
     build_resume_payload,
+    check_ema_save_metadata,
     load_resume_checkpoint,
     restore_rng_states,
     save_resume_checkpoint,
@@ -526,6 +528,109 @@ class TestRestoreRngStates(unittest.TestCase):
             {"python_random_state": False, "numpy_random_state": False,
              "torch_random_state": False, "torch_cuda_random_state_all": False},
         )
+
+    def test_cuda_states_are_stored_and_restored_only_where_cuda_exists(self) -> None:
+        states = [torch.tensor([1, 2], dtype=torch.uint8), torch.tensor([3], dtype=torch.uint8)]
+        model = _model()
+        parts = {"model": model, "optimizer": torch.optim.SGD(model.parameters(), lr=0.1), "epoch": 0}
+        with mock.patch.object(torch.cuda, "is_available", return_value=True), \
+                mock.patch.object(torch.cuda, "get_rng_state_all", return_value=states), \
+                mock.patch.object(torch.cuda, "set_rng_state_all") as put:
+            payload = build_resume_payload(**parts)
+            self.assertIs(payload["torch_cuda_random_state_all"], states)
+            self.assertTrue(restore_rng_states(payload)["torch_cuda_random_state_all"])
+            (given,), _ = put.call_args
+            self.assertTrue(len(given) == 2 and all(map(torch.equal, given, states)))
+            put.reset_mock()
+            self.assertFalse(restore_rng_states({})["torch_cuda_random_state_all"])
+            put.assert_not_called()
+        with mock.patch.object(torch.cuda, "is_available", return_value=False), \
+                mock.patch.object(torch.cuda, "set_rng_state_all") as put:
+            self.assertNotIn("torch_cuda_random_state_all", build_resume_payload(**parts))
+            self.assertFalse(restore_rng_states(payload)["torch_cuda_random_state_all"])
+            put.assert_not_called()
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Found by scripts/operator_mutants.py (2026-12-24): the report said "restored", and no test of
+    this module looked at the EMA weights or the GradScaler themselves."""
+
+    def setUp(self) -> None:
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "resume.pt"
+
+    def _save(self, model: nn.Module, **kw):
+        kw = {"include_python_rng": False, "include_numpy_rng": False, **kw}
+        return save_resume_checkpoint(self.path, model=model, epoch=1,
+                                      optimizer=torch.optim.SGD(model.parameters(), lr=0.1), **kw)
+
+    def _load(self, model: nn.Module, **kw):
+        return load_resume_checkpoint(self.path, model=model,
+                                      optimizer=torch.optim.SGD(model.parameters(), lr=0.1), **kw)
+
+    def test_ema_weights_and_counter_are_restored(self) -> None:
+        def averaged(net: nn.Module) -> torch.optim.swa_utils.AveragedModel:
+            return torch.optim.swa_utils.AveragedModel(
+                net, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.5))
+
+        torch.manual_seed(0)
+        model = _model()
+        ema = averaged(model)
+        for _ in range(3):
+            with torch.no_grad():
+                model.weight.add_(1.0)
+            ema.update_parameters(model)
+        self._save(model, ema_state_dict=ema.state_dict(), ema_decay=0.5)
+        fresh = _model()
+        restored = averaged(fresh)
+        report = self._load(fresh, ema_model=restored, ema_decay=0.5)
+        self.assertTrue(report["has_ema_state"] and report["ema_restored"])
+        self.assertTrue(_state_equal(restored, ema))
+        self.assertEqual(int(restored.n_averaged), 3)
+        self.assertFalse(torch.equal(restored.module.weight, fresh.weight))  # the average, not the weights
+
+    def test_grad_scaler_state_is_restored(self) -> None:
+        saved = torch.amp.GradScaler("cpu", init_scale=1024.0, growth_interval=7)
+        model = _model()
+        self._save(model, grad_scaler=saved)
+        scaler = torch.amp.GradScaler("cpu")
+        self.assertNotEqual(scaler.state_dict(), saved.state_dict())
+        self.assertTrue(self._load(_model(), grad_scaler=scaler)["grad_scaler_restored"])
+        self.assertEqual(scaler.state_dict(), saved.state_dict())
+        self.assertFalse(self._load(_model())["grad_scaler_restored"])  # stored, not asked for
+        self._save(model)
+        untouched = torch.amp.GradScaler("cpu", init_scale=8.0)
+        report = self._load(_model(), grad_scaler=untouched)  # asked for, not stored
+        self.assertFalse(report["grad_scaler_restored"] or report["has_ema_state"])
+        self.assertEqual(untouched.get_scale(), 8.0)
+
+    def test_loading_is_strict_by_default(self) -> None:
+        self._save(_model())
+        wider = nn.Module()
+        wider.weight, wider.bias = nn.Parameter(torch.zeros(2, 3)), nn.Parameter(torch.zeros(2))
+        wider.extra = nn.Parameter(torch.zeros(1))
+        with self.assertRaisesRegex(RuntimeError, "extra"):
+            self._load(wider)
+
+    def test_either_foreign_generator_needs_a_trusted_load(self) -> None:
+        for python, numpy in ((True, False), (False, True), (False, False)):
+            with self.subTest(python=python, numpy=numpy):
+                report = self._save(_model(), include_python_rng=python, include_numpy_rng=numpy)
+                self.assertEqual(report["requires_trusted_load"], python or numpy)
+        self.assertTrue(self._save(_model())["has_torch_rng"])  # on by default
+
+    def test_the_ends_of_the_decay_range_are_valid(self) -> None:
+        ema = torch.optim.swa_utils.AveragedModel(_model()).state_dict()
+        self.assertEqual([check_ema_save_metadata(ema, decay) for decay in (0, 0.0, 1, 1.0)], [0.0, 0.0, 1.0, 1.0])
+
+    def test_missing_directories_are_created_on_save(self) -> None:
+        self.path = self.path.parent / "a" / "b" / "resume.pt"
+        for _ in range(2):  # the second save finds them
+            self._save(_model())
+        self.assertFalse(self._load(_model())["has_ema_state"])
+
+    def test_a_missing_file_is_named(self) -> None:
+        with self.assertRaisesRegex(FileNotFoundError, "Resume checkpoint not found"):
+            self._load(_model())
 
 
 if __name__ == "__main__":

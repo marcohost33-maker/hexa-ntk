@@ -359,6 +359,78 @@ class TestInputValidation(unittest.TestCase):
 
 
 # ------------------------------------------------------------------
+# Tests: gaps found by scripts/operator_mutants.py (2026-12-24)
+# ------------------------------------------------------------------
+
+
+class _Recorder(nn.Module):
+    """Keeps the keyword arguments it is called with; ``out`` replaces its answer."""
+
+    def __init__(self, out: Any = None) -> None:
+        super().__init__()
+        self.seen: dict[str, Any] = {}
+        self.out = out
+
+    def forward(self, x: torch.Tensor, **kwargs: Any) -> Any:
+        self.seen = kwargs
+        return x if self.out is None else self.out
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """The dummies above accept and ignore every keyword, so a dropped ``dt`` went unseen."""
+
+    def test_the_model_receives_exactly_the_given_fields(self) -> None:
+        x, edges, coords, dt = make_x(), make_edge_index(), make_coords(), make_dt_batch()
+        extra = {"sdf": torch.ones(N, 1), "boundary_mask": torch.zeros(N, 1)}
+        cases = (
+            ("graph_operator_v3", OperatorBatchContext(edge_index=edges), {"edge_index": edges}),
+            ("graph_operator_v3", OperatorBatchContext(edge_index=edges, coords=coords, dt=dt, extra=extra),
+             {"edge_index": edges, "coords": coords, "dt": dt, **extra}),
+            ("gino_hex_v3", OperatorBatchContext(coords=coords), {"coords_cart": coords}),
+            ("gino_hex_v3_v2", OperatorBatchContext(coords=coords, dt=dt, extra=extra),
+             {"coords_cart": coords, "dt": dt, **extra}),
+        )
+        for model_type, ctx, expected in cases:
+            with self.subTest(model_type=model_type, fields=sorted(expected)):
+                model = _Recorder()
+                OperatorAdapterV3(model, model_type)(x, ctx)
+                self.assertEqual(sorted(model.seen), sorted(expected))
+                for name, value in expected.items():
+                    self.assertIs(model.seen[name], value, name)
+
+    def test_every_field_that_is_no_tensor_is_named(self) -> None:
+        x, edges, coords = make_x(), make_edge_index(), make_coords()
+        graph, gino = "graph_operator_v3", "gino_hex_v3"
+        cases = (
+            (graph, {"edge_index": [[0], [1]]}, r"ctx\.edge_index must be a torch\.Tensor"),
+            (graph, {"edge_index": edges, "coords": [[0.0, 0.0]]}, r"ctx\.coords must be a torch\.Tensor when"),
+            (graph, {"edge_index": edges, "dt": 0.1}, r"ctx\.dt must be a torch\.Tensor"),
+            (gino, {"coords": [[0.0, 0.0]]}, r"ctx\.coords must be a torch\.Tensor"),
+            (gino, {"coords": coords, "dt": 0.1}, r"ctx\.dt must be a torch\.Tensor"),
+            (gino, {"coords": coords, "extra": {"sdf": [1.0]}}, r"\['sdf'\] must be a torch\.Tensor"),
+            (gino, {"coords": coords, "extra": {"boundary_mask": [1.0]}},
+             r"\['boundary_mask'\] must be a torch\.Tensor"),
+        )
+        for model_type, fields, message in cases:
+            with self.subTest(model_type=model_type, message=message), self.assertRaisesRegex(TypeError, message):
+                OperatorAdapterV3(_Recorder(), model_type)(x, OperatorBatchContext(**fields))
+
+    def test_gino_shapes_are_refused_by_name(self) -> None:
+        x, coords = make_x(), make_coords()
+        adapter = OperatorAdapterV3(_Recorder(), "gino_hex_v3")
+        with self.assertRaisesRegex(ValueError, r"ctx\.coords must have shape \[N, D\]"):
+            adapter(x, OperatorBatchContext(coords=torch.randn(N, D, 1)))
+        with self.assertRaisesRegex(ValueError, r"ctx\.dt must be scalar-like or batch-aligned"):
+            adapter(x, OperatorBatchContext(coords=coords, dt=torch.zeros(B + 1)))
+        adapter(x, OperatorBatchContext(coords=coords, dt=torch.zeros(B)))  # batch size, not node count
+
+    def test_gino_output_is_validated(self) -> None:
+        adapter = OperatorAdapterV3(_Recorder(out=torch.zeros(B, 1, C)), "gino_hex_v3")
+        with self.assertRaisesRegex(ValueError, "shape"):
+            adapter(make_x(), OperatorBatchContext(coords=make_coords()))
+
+
+# ------------------------------------------------------------------
 # Tests: GINO v2 variant
 # ------------------------------------------------------------------
 
