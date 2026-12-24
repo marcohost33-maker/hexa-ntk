@@ -268,6 +268,21 @@ class TestMidEpochResume(unittest.TestCase):
             self.assertEqual(report["loader_generators_missing"], ["train.batch_sampler"])
             self.assertIn("no generator state for the train.batch_sampler", " ".join(logs.output))
 
+    def test_a_resume_between_two_epochs_equals_the_uninterrupted_run(self) -> None:
+        # Operator mutants 2026-12-24: only the mid-epoch save was tested with a loss that draws from every stream.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            full = _runner(tmp / "full", save_every_n_steps=0)
+            reference = full.run()
+            with self.assertRaises(_Crash):
+                _runner(tmp / "split", crash_at=6, save_every_n_steps=0).run()  # in epoch 1; saved after epoch 0
+            resumed = _runner(tmp / "split", save_every_n_steps=0, resume_trusted=True,
+                              resume_from=str(tmp / "split" / "checkpoints" / "resume_last.pt"))
+            history = resumed.run()["history"]
+            self.assertEqual(_state(resumed), _state(full))
+            self.assertEqual(history["train"], reference["history"]["train"][1:])
+            self.assertEqual(history["val"], reference["history"]["val"][1:])
+
     def test_interrupted_equals_uninterrupted_inside_the_warmup(self) -> None:
         # the save at step 6 and the resume lie in the warm-up; its factor must follow the global step
         warm = self._check(workers=0, warmup_steps=10)
@@ -354,6 +369,8 @@ class TestMidEpochResume(unittest.TestCase):
             tmp = Path(tmp)
             with self.assertRaisesRegex(ValueError, "save_every_n_steps > 0, but .* persistent_workers=True"):
                 _runner(tmp / "a", workers=1, persistent=True)
+            with self.assertRaisesRegex(ValueError, "save_every_n_steps > 0, but .* persistent_workers=True"):
+                _runner(tmp / "a", workers=1, persistent=True, save_every_n_steps=1)
             # a mid-epoch checkpoint resumed by a persistent-worker loader (no
             # mid-epoch saves of its own) is refused at the resume
             interrupted = _runner(tmp / "b", crash_at=7)

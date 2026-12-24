@@ -25,6 +25,7 @@ import functools
 import gc
 import hashlib
 import json
+import logging
 import math
 import os
 import random
@@ -74,6 +75,7 @@ from runner_hex_v3 import (
     _TRUSTED_GRAD_SCALERS,
     _TRUSTED_OPTIMIZERS,
     _TRUSTED_SCHEDULERS,
+    ConsecutiveSkipsError,
     HexTrainingRunner,
     RunnerConfig,
     _admit_behaviour,
@@ -367,6 +369,10 @@ class TestRunnerWithoutProcessGroup(unittest.TestCase):
                 DataLoader(_Data(4, 2), batch_size=2),
             )
             runner.run()
+            self.assertEqual(calls, [0, 1])
+            calls.clear()
+            runner.train_loader, runner.val_loader = runner.val_loader, runner.train_loader
+            runner.run()  # the validation's sampler too
         self.assertEqual(calls, [0, 1])
 
 
@@ -1148,6 +1154,8 @@ class TestBehaviourGuardR12(unittest.TestCase):
             (lambda: functools.partialmethod(helper, 1, k=2), lambda p: p.keywords.clear(), "keywords"),
             (lambda: functools.partialmethod(helper, 1),
              lambda p: setattr(p, "__class__", type("Sub", (functools.partialmethod,), {})), "type"),
+            (lambda: functools.partialmethod(helper),  # a dict that may answer what it likes is not asked
+             lambda p: setattr(p, "__dict__", type("Sub", (dict,), {})(vars(p))), "func"),
             (lambda: functools.lru_cache(maxsize=None)(helper), lambda c: setattr(c, "__wrapped__", other), "func"),
         ]
         for number, (make, change, part) in enumerate(cases):
@@ -1167,6 +1175,11 @@ class TestBehaviourGuardR12(unittest.TestCase):
 
     def test_a_torch_without_the_named_functions_is_refused(self) -> None:
         # Another torch version could rename them: then nothing is admitted, and the message says what is missing.
+        self.assertEqual(_PINS_MISSING, [])  # at import; torch.compile (another test) replaces _fused_sgd later
+        held = next(node[0] for node in _GRAPH.nodes.values() if getattr(node[0], "__name__", "") == "_fused_sgd")
+        original = mock.patch.object(_sgd_impl, "_fused_sgd", held)
+        original.start()
+        self.addCleanup(original.stop)
         self.assertEqual(_missing_pins(), [])
         with mock.patch.object(_sgd_impl, "sgd", lambda: None):  # a function, but not the held one
             self.assertEqual(_missing_pins(), ["<not held: torch.optim.sgd.sgd>"])
@@ -1722,6 +1735,237 @@ class TestWorldSizeOne(unittest.TestCase):
                         self.assertRaisesRegex(ValueError, "edge_index"):
                     runner._agreed_next(iter([batch]))  # one failure, so no word of a second one
 
+    def test_an_own_skip_a_peers_skip_and_no_skip(self) -> None:
+        # Operator mutants 2026-12-24: the status of a forward, and the word about a peer only when it was one.
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            batch = next(iter(runner.train_loader))
+            prepared = runner._prepare_step(batch)
+            with self.assertNoLogs("runner_hex_v3", level="ERROR"):
+                self.assertIs(runner._agreed_forward(batch, prepared)[3], False)
+            with mock.patch.object(runner.dist, "max_int", return_value=1) as agreed, \
+                    self.assertLogs("runner_hex_v3", level="ERROR") as logs:
+                self.assertIs(runner._agreed_forward(batch, prepared)[3], True)
+            agreed.assert_called_once_with(0)
+            self.assertIn("a peer rank reported a non-finite loss", logs.output[0])
+            runner.loss_fn = lambda pred, target: (pred - target).sum() * math.nan
+            with self.assertLogs("runner_hex_v3", level="ERROR") as logs:
+                self.assertIs(runner._agreed_forward(batch, prepared)[3], True)
+            self.assertFalse([line for line in logs.output if "peer" in line])
+
+    def test_updates_skipped_for_the_gradient_reach_the_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for limit, steps in ((2, 2), (3, 3), (0, 4)):  # 2 epochs of 2 batches
+                runner = self._runner(Path(tmp) / str(limit), distributed=True, num_epochs=2,
+                                      max_consecutive_skips=limit)
+                before = [p.detach().clone() for p in runner.raw_model.parameters()]
+                for p in runner.raw_model.parameters():
+                    p.register_hook(lambda grad: grad * math.nan)
+                with self.subTest(limit=limit):
+                    if limit:
+                        with self.assertRaisesRegex(ConsecutiveSkipsError, f"^{limit} training steps in a row"):
+                            runner.run()
+                    else:
+                        runner.run()
+                    self.assertEqual(runner.global_step, steps)
+                    self.assertTrue(all(map(torch.equal, before, runner.raw_model.parameters())))
+
+    def test_the_declared_step_count_and_the_words_for_a_held_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            with mock.patch.object(runner.dist, "require_equal_int") as equal:
+                runner._require_equal_batch_count()
+                runner.train_loader = DataLoader(_Stream(), batch_size=2)  # has no len()
+                runner._require_equal_batch_count()
+            self.assertEqual([call.args for call in equal.call_args_list], [(2,), (-1,)])
+            with mock.patch.object(runner, "_require_equal_batch_count", side_effect=DistributedContractError("probe")):
+                with self.assertRaisesRegex(DistributedContractError, "^probe$"):  # before the first step
+                    runner._train_one_epoch(0)
+            self.assertEqual(runner.global_step, 0)
+            runner.global_step = 3
+            self.assertRegex(runner._held_what(), r"^training step 2 after backward .*stopped before step 3\)$")
+            self.assertRegex(runner._held_what("the save"), r"^training step 2 .*stopped before the save\)$")
+
+    def test_the_end_of_an_epoch_checks_the_scheduler_and_the_validation_syncs_the_buffers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            runner.scheduler = torch.optim.lr_scheduler.StepLR(runner.optimizer, 1)
+            runner._train_one_epoch(0)
+            runner.scheduler.step = lambda: None  # patched after the construction
+            with self.assertRaisesRegex(DistributedContractError, "scheduler before step"):
+                runner._train_one_epoch(1)
+            with mock.patch.object(runner, "_sync_buffers", side_effect=DistributedContractError("probe")):
+                with self.assertRaisesRegex(DistributedContractError, "^probe$"):  # before anything is evaluated
+                    runner._validate(0)
+            for use_ema in (True, False):
+                runner = self._runner(Path(tmp), distributed=True, use_ema=use_ema)
+                with mock.patch.object(runner.dist, "sync_buffers_from_rank0") as sync:
+                    runner._validate(0)
+                want = [mock.call(runner.raw_model, what="model")]
+                self.assertEqual(sync.call_args_list,
+                                 want + ([mock.call(runner.ema_model, what="EMA model")] if use_ema else []))
+
+    def test_what_is_agreed_before_a_save_and_what_it_records(self) -> None:
+        # Operator mutants 2026-12-24. The 2-rank jobs show that a difference stops the run; this shows that no save
+        # goes without the comparison, and a record with no healthy step or one.
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = torch.Generator().manual_seed(3)
+            model = DDP(_BN(), broadcast_buffers=False)
+            runner = HexTrainingRunner(
+                _config(Path(tmp), distributed=True, num_epochs=1, save_every_n_steps=1), model,
+                torch.optim.SGD(model.parameters(), lr=0.1),
+                DataLoader(_Data(8, seed=1), batch_size=4, shuffle=True, generator=gen),
+                DataLoader(_Data(5, seed=2), batch_size=2))
+            records, compared = [], []
+            loss_fn = runner.loss_fn
+            runner.loss_fn = lambda pred, y: loss_fn(pred, y) * (math.nan if runner.global_step == 0 else 1.0)
+            save = runner.ckpt_mgr.save_resume
+            with mock.patch.object(runner, "_agree_shared_state", wraps=runner._agree_shared_state) as shared, \
+                    mock.patch.object(runner.dist, "require_same_names",
+                                      lambda listed, what: compared.append((what, listed))), \
+                    mock.patch.object(runner.ckpt_mgr, "save_resume",
+                                      lambda **kw: records.append(kw["extra"]) or save(**kw)):
+                history = runner.run()["history"]["train"]
+        self.assertEqual(shared.call_args_list, [
+            mock.call("mid-epoch-save-step-1", buffers=False), mock.call("mid-epoch-save-step-2", buffers=False),
+            mock.call("end-of-epoch-0")])
+        self.assertEqual([record["mid_epoch"]["losses"] for record in records[:2]], [[[]], [[history[0]["mean_loss"]]]])
+        self.assertEqual([record["mid_epoch"]["n_anomalies"] for record in records[:2]], [1, 1])
+        self.assertEqual(sorted(records[1]["mid_epoch"]["rank_buffers"]),
+                         ["bn.num_batches_tracked", "bn.running_mean", "bn.running_var"])
+        # twice per mid-epoch save (epoch start, now), once at the end
+        self.assertEqual(compared.count(("loader generator names", ["train"])), 5)
+        listed = [names for what, names in compared if what == "model buffer names, dtypes or shapes"]
+        self.assertEqual(len(listed), 3)  # once per mid-epoch save, once when the validation syncs the buffers
+        self.assertIn("bn.running_mean|torch.float64|(8,)", listed[0])
+
+    def test_a_rank_gets_its_own_streams_and_history_back(self) -> None:
+        # Operator mutants 2026-12-24: rank 0's streams are in the checkpoint a second time, so that a run of one
+        # rank could not tell whether the record per rank is read at all.
+        def draws(gen: torch.Generator) -> List[float]:
+            return [torch.rand(()).item(), random.random(), np.random.random(), torch.rand((), generator=gen).item()]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = torch.Generator().manual_seed(3)
+            runner = self._runner(Path(tmp), distributed=True, spike_window_size=5,
+                                  train=DataLoader(_Data(8, seed=1), batch_size=4, shuffle=True, generator=gen))
+            for history in ([], [1.5], [1.5, 2.5, 3.5, 4.5, 5.5]):  # none, one, a full window
+                runner.anomaly_detector.loss_history.clear()
+                runner.anomaly_detector.loss_history.extend(history)
+                states = runner._gather_rank_rng_states()
+                want = draws(gen)
+                self.assertNotEqual(draws(gen), want)
+                runner.anomaly_detector.loss_history.append(9.0)
+                report = {"extra": {"rank_rng_states": states}}
+                runner._restore_rank_rng(report)
+                self.assertIs(report["rank_rng_restored"], True)
+                self.assertEqual(draws(gen), want)
+                self.assertEqual(list(runner.anomaly_detector.loss_history), history)
+            for extra, reason in (({}, "absent"), (None, "absent"),
+                                  ({"rank_rng_states": {**states, "world_size": 2}}, "world_size 2 != 1")):
+                report, before = {"extra": extra}, torch.get_rng_state()
+                with self.subTest(reason=reason), self.assertLogs("runner_hex_v3", level="WARNING") as logs:
+                    runner._restore_rank_rng(report)
+                self.assertIs(report["rank_rng_restored"], False)
+                self.assertIn(f"not restored ({reason})", logs.output[0])
+                self.assertTrue(torch.equal(torch.get_rng_state(), before))
+            del states["loader_generators"], states["anomaly_history"]  # as an older checkpoint
+            runner._restore_rank_rng({"extra": {"rank_rng_states": states}})
+            self.assertEqual(list(runner.anomaly_detector.loss_history), history)
+
+    def test_a_resume_is_compared_with_rank_0(self) -> None:
+        # Operator mutants 2026-12-24: world 1 always agrees with itself, so rank 0's answer is changed here.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self._runner(out, distributed=True, num_epochs=1).run()
+            path = str(out / "checkpoints" / "resume_last.pt")
+
+            def resumed() -> HexTrainingRunner:
+                return self._runner(out, distributed=True, num_epochs=2, resume_from=path, resume_trusted=True)
+
+            runner = resumed()
+            with mock.patch.object(runner, "_shared_state_digests", wraps=runner._shared_state_digests) as digests:
+                runner._agree_shared_state("probe")
+                runner._agree_shared_state("probe", buffers=False)
+            self.assertEqual(digests.call_args_list, [mock.call(buffers=True), mock.call(buffers=False)])
+            with mock.patch.object(runner.dist, "require_rank0_agreement",
+                                   wraps=runner.dist.require_rank0_agreement) as agreed:
+                self.assertIs(runner.maybe_resume()["rank_rng_restored"], True)
+            self.assertEqual(agreed.call_args.args[0], [1, 2, runner.ckpt_mgr.best_metric_value, -1])
+            for length, message in ((32, "resumed run_id differs from rank 0"),
+                                    (160, "resumed state differs from rank 0 on at least one rank: .*optimizer")):
+                runner = resumed()
+                broadcast = runner.dist.broadcast_bytes
+
+                def other(data: Any, n: int) -> bytes:
+                    return b"\0" * n if n == length else broadcast(data, n)
+
+                with self.subTest(length=length), mock.patch.object(runner.dist, "broadcast_bytes", other):
+                    with self.assertRaisesRegex(DistributedContractError, message):
+                        runner.maybe_resume()
+
+    def test_ranks_that_differ_are_stopped_at_every_agreement(self) -> None:
+        # The 2-rank jobs show the same with real peers; here the peer's part of each sum is given.
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            batch = next(iter(runner.train_loader))
+            save = (0, 0, [], [], 0)
+
+            def told(answer: List[int], call: Callable[[], Any], error: type, message: str) -> None:
+                with mock.patch.object(runner.dist, "world_size", 2), \
+                        mock.patch.object(runner.dist, "sum_ints", return_value=answer), \
+                        self.subTest(message=message), self.assertRaisesRegex(error, message):
+                    call()
+
+            # [preparing failed, no batch left, last step failed, last update skipped]
+            told([0, 0, 0, 1], lambda: runner._agreed_next(iter([batch])), DistributedContractError,
+                 "1 of 2 ranks skipped training step -1 .*stopped before step 0")
+            told([0, 1, 0, 0], lambda: runner._agreed_next(iter([batch])), DistributedContractError,
+                 "1 of 2 ranks ran out of training batches at step 0")
+            told([0, 1], lambda: runner._save_mid_epoch(*save), DistributedContractError,
+                 "1 of 2 ranks skipped training step -1 .*stopped before the mid-epoch save")
+            told([0, 1], lambda: runner._agree_before_step(None, True), DistributedContractError,
+                 "1 of 2 ranks would skip training step 0")
+            # an own failure while preparing is named beside the peer's older one, and only then
+            for own, answer in ((True, [1, 0, 1, 0]), (False, [0, 0, 1, 0])):
+                with self.subTest(own=own), self.assertLogs("runner_hex_v3", level="ERROR") as logs:
+                    logging.getLogger("runner_hex_v3").error("start")
+                    told(answer, lambda: runner._agreed_next(iter([{} if own else batch])), PeerRankError, "step -1")
+                self.assertEqual(any("preparing training step 0 failed too" in line for line in logs.output), own)
+
+    def test_a_skipped_update_is_told_to_the_next_agreement_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            batch = next(iter(runner.train_loader))
+            hooks = [p.register_hook(lambda grad: grad * math.nan) for p in runner.raw_model.parameters()]
+            runner._epoch_start_state = {"torch_rng": torch.get_rng_state(), "loader_generators": {}}
+            for agree in (lambda: runner._agreed_next(iter([batch])), lambda: runner._save_mid_epoch(0, 0, [], [], 0)):
+                self.assertFalse(runner._train_one_step(batch)[1])
+                self.assertIs(runner._grad_skip_pending, True)
+                agree()
+                self.assertIs(runner._grad_skip_pending, False)
+            for hook in hooks:
+                hook.remove()
+            self.assertTrue(runner._train_one_step(batch)[1])
+            self.assertIs(runner._grad_skip_pending, False)
+
+    def test_another_config_on_a_rank_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            broadcast = DistributedRunContext.broadcast_bytes
+            sizes: List[int] = []
+
+            def other(ctx: Any, data: Any, n: int) -> bytes:
+                sizes.append(n)
+                return b"\0" * n if len(sizes) == which else broadcast(ctx, data, n)
+
+            which = 0
+            with mock.patch.object(DistributedRunContext, "broadcast_bytes", other):
+                self._runner(Path(tmp), distributed=True)
+                which = sizes.index(32) + 1
+                sizes.clear()
+                with self.assertRaisesRegex(DistributedContractError, "RunnerConfig or the effective AMP mode differs"):
+                    self._runner(Path(tmp), distributed=True)
+
     def test_a_partition_of_one_sample_is_checked(self) -> None:
         self.ctx.check_exact_partition([], 0, what="probe")
         self.ctx.check_exact_partition([0], 1, what="probe")
@@ -1807,6 +2051,19 @@ class TestWorldSizeOne(unittest.TestCase):
             buffers = payload["extra"]["mid_epoch"]["rank_buffers"]
             self.assertEqual(sorted(buffers), ["scale"])
             self.assertEqual(len(buffers["scale"]), 1)
+            # the rank's own buffer goes in, not the one of the loaded model (rank 0's)
+            own = payload["model_state_dict"]["scale"] + 1.0
+            buffers["scale"] = [own]
+            torch.save(payload, out / "own.pt")
+            resumed, seen = _mid_runner(0, 1, out, resume_from=str(out / "own.pt"), resume_trusted=True, **kw), []
+
+            def stop(batch: Any, prepared: Any = None) -> Any:
+                seen.append(resumed.raw_model.scale.detach().clone())
+                raise _Preempted("seen enough")
+
+            with mock.patch.object(resumed, "_train_one_step", stop), self.assertRaises(_Preempted):
+                resumed.run()
+            self.assertTrue(torch.equal(seen[0], own))
             buffers["other"] = buffers.pop("scale")
             torch.save(payload, path)
             resumed = _mid_runner(0, 1, out, resume_from=str(path), resume_trusted=True, **kw)

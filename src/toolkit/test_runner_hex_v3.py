@@ -15,6 +15,7 @@ import collections
 import dataclasses
 import json
 import math
+import re
 import tempfile
 import unittest
 import warnings
@@ -518,6 +519,52 @@ class TestTrainOneStep(unittest.TestCase):
             self.assertFalse(torch.equal(model.a.weight, a))
             self.assertTrue(torch.equal(model.b.weight, b))
 
+    def test_an_error_that_is_no_oom_leaves_the_step_as_it_is(self) -> None:
+        # Operator mutants 2026-12-24: swallowed, a failed clipping would count as a skipped update.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir))
+            before = [p.detach().clone() for p in runner.raw_model.parameters()]
+            with mock.patch.object(torch.nn.utils, "clip_grad_norm_", side_effect=RuntimeError("no clipping")):
+                with self.assertRaisesRegex(RuntimeError, "^no clipping$"):
+                    runner._train_one_step(self._batch())
+            runner.loss_fn = mock.Mock(side_effect=RuntimeError("no loss"))
+            with self.assertRaisesRegex(RuntimeError, "^no loss$"):
+                runner._train_one_step(self._batch())
+            self.assertTrue(all(map(torch.equal, before, runner.raw_model.parameters())))
+            self.assertEqual(list(runner.failure_dir.glob("*")), [])  # neither an OOM nor an anomaly
+
+    def test_a_skipped_update_leaves_no_gradient(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for scaled in (False, True):
+                runner = _make_runner(Path(tmpdir))
+                if scaled:
+                    runner.grad_scaler = torch.amp.GradScaler("cpu", init_scale=1.0)
+                for p in runner.raw_model.parameters():
+                    p.register_hook(lambda grad: grad * math.nan)
+                with self.subTest(scaled=scaled):
+                    self.assertFalse(runner._train_one_step(self._batch())[1])
+                    self.assertEqual([p.grad for p in runner.raw_model.parameters()], [None, None])
+                    # a backoff to a scale that is still positive (here 0.5) is AMP's routine and does not count
+                    self.assertEqual(runner._consecutive_skips, 0 if scaled else 1)
+
+    def test_the_oom_rescue_frees_memory_first_and_keeps_the_batch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir))
+            batch = self._batch()
+            for cuda in (False, True):
+                calls = mock.Mock()
+                calls.dump.side_effect = runner_hex_v3.dump_replay_capsule_safe
+                with self.subTest(cuda=cuda), mock.patch.object(runner_hex_v3.gc, "collect", calls.collect), \
+                        mock.patch.object(torch.cuda, "is_available", return_value=cuda), \
+                        mock.patch.object(torch.cuda, "empty_cache", calls.empty_cache), \
+                        mock.patch.object(runner_hex_v3, "dump_replay_capsule_safe", calls.dump):
+                    runner._rescue_oom(batch)
+                    self.assertEqual([call[0] for call in calls.mock_calls],
+                                     ["collect", *(["empty_cache"] if cuda else []), "dump"])
+                    self.assertIs(calls.dump.call_args.args[0], batch)
+                    runner._rescue_oom(None)  # the batch itself did not fit
+                    self.assertEqual(calls.dump.call_args.args[0], {})
+
     def test_autocast_only_with_amp_on_a_gpu(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             for use_amp in (False, True):
@@ -539,6 +586,13 @@ class TestTrainOneStep(unittest.TestCase):
             self.assertTrue(runner._train_one_step({**batch, "context": context})[1])
             self.assertIs(model.last_sdf, context.extra["sdf"])
             self.assertTrue(runner._train_one_step(batch)[1])  # none: the model itself
+            self.assertIsNone(model.last_sdf)
+            runner.val_loader = [batch]
+            self.assertEqual(runner._validate(0)["n_batches"], 1)
+            runner.adapter = None  # and without an adapter a context is not looked at
+            runner.val_loader = [{**batch, "context": context}]
+            self.assertEqual(runner._validate(0)["n_batches"], 1)
+            self.assertTrue(runner._train_one_step({**batch, "context": context})[1])
             self.assertIsNone(model.last_sdf)
 
     def test_nan_loss_skips_update_and_dumps_capsule(self) -> None:
@@ -741,6 +795,62 @@ class TestEpochAndValidation(unittest.TestCase):
 
 
 class TestFullRun(unittest.TestCase):
+    def test_the_epoch_report_holds_the_means_over_the_healthy_steps(self) -> None:
+        # Operator mutants 2026-12-24: a product instead of the quotient went through every test of the runner.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, log_every_n_steps=0))
+            runner.train_loader = _make_loaders(n=10, batch_size=2)[0]
+            step, healthy = runner._train_one_step, []
+
+            def recording(batch, prepared=None):
+                if runner.global_step == 3:
+                    batch = {**batch, "target": batch["target"] * math.nan}
+                loss, ok, norm = step(batch, prepared)
+                if ok:
+                    healthy.append((loss, norm))
+                return loss, ok, norm
+
+            with mock.patch.object(runner, "_train_one_step", recording):
+                report = runner._train_one_epoch(4)
+            self.assertEqual(len(healthy), 4)
+            losses, norms = zip(*healthy)
+            self.assertEqual(report, {"epoch": 4, "mean_loss": sum(losses) / 4, "mean_grad_norm": sum(norms) / 4,
+                                      "n_batches": 4, "n_anomalies": 1, "lr": 0.1})
+
+    def test_small_targets_have_a_relative_error_too(self) -> None:
+        x = torch.randn(4, 4)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, use_ema=False))
+            with torch.no_grad():
+                pred = runner.raw_model(x)
+            target = torch.full_like(pred, 1e-3)  # the sum of its squares is 8e-6
+            runner.val_loader = [{"input": x, "target": target}]
+            want = (torch.linalg.vector_norm(pred.double() - target) / torch.linalg.vector_norm(target.double())).item()
+            self.assertAlmostEqual(runner._validate(0)["val_nrmse"] / want, 1.0, places=12)
+
+    def test_a_run_keeps_its_losses_and_leaves_the_model_in_training_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, use_ema=False, num_epochs=3))
+            with self.assertLogs("runner_hex_v3", level="INFO") as logs:
+                history = runner.run()["history"]
+            better = [f"epoch {n}" for n, reports in enumerate(history["checkpoints"]) if reports["best"]["saved"]]
+            self.assertEqual(better[0], "epoch 0")
+            self.assertEqual([re.search("epoch [0-9]+$", line).group() for line in logs.output if "New best" in line],
+                             better)
+            self.assertEqual(runner.train_losses, [report["mean_loss"] for report in history["train"]])
+            self.assertEqual(len(runner.train_losses), 3)
+            self.assertTrue(runner.raw_model.training)  # the last thing it did was a validation
+
+    def test_a_step_is_logged_every_n_steps(self) -> None:
+        for every, want in ((0, []), (1, [1, 2, 3, 4]), (2, [2, 4]), (3, [3])):
+            with self.subTest(every=every), tempfile.TemporaryDirectory() as tmpdir:
+                runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, num_epochs=2,
+                                                                        log_every_n_steps=every))
+                with self.assertLogs("runner_hex_v3", level="INFO") as logs:
+                    runner.run()
+                found = [re.search(r"epoch=\d+ step=(\d+) loss=", line) for line in logs.output]
+                self.assertEqual([int(match.group(1)) for match in found if match], want)
+
     def test_run_end_to_end_writes_checkpoints_and_history(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             out = Path(tmpdir)
@@ -916,7 +1026,7 @@ class TestNonFiniteValidationMetric(unittest.TestCase):
             out = Path(tmpdir)
             cfg = RunnerConfig(output_dir=str(out), best_metric_name="missing_metric")
             runner = _make_runner(out, config=cfg)
-            with self.assertRaisesRegex(KeyError, "missing_metric"):
+            with self.assertRaisesRegex(KeyError, "configured best metric 'missing_metric' is absent"):
                 runner._save_checkpoints(
                     epoch=0,
                     val_report={
@@ -2539,13 +2649,14 @@ class TestReplayCapsuleBudget(unittest.TestCase):
         # Red on 942e790: str(context), i.e. printed tensors with "..." in them. The context of
         # an adapter run is the next test; this is what a caller's own batch may hold.
         context = {"pos": torch.arange(3000.0).reshape(1000, 3), "dt": 0.5, "names": ["a", ("b", 2)], "flag": None,
-                   "nested": {"mask": torch.ones(4, dtype=torch.bool)}, "other": Path("x")}
+                   "nested": {"mask": torch.ones(4, dtype=torch.bool), 7: 1, (1, 2): 3}, "other": Path("x")}
         with tempfile.TemporaryDirectory() as tmpdir:
             path = dump_replay_capsule_safe({"input": torch.ones(2), "context": context, 3: 4}, _TinyModel(),
                                             Path(tmpdir), step=1)
             saved = torch.load(path, weights_only=True)["batch_data"]
         self.assertTrue(torch.equal(saved["context"]["pos"], context["pos"]))
         self.assertTrue(torch.equal(saved["context"]["nested"]["mask"], context["nested"]["mask"]))
+        self.assertEqual(list(saved["context"]["nested"]), ["mask", 7, "(1, 2)"])
         self.assertEqual({k: v for k, v in saved["context"].items() if k not in ("pos", "nested")},
                          {"dt": 0.5, "names": ["a", ("b", 2)], "flag": None, "other": "x"})
         self.assertEqual(saved[3], 4)
