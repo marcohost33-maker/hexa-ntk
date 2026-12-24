@@ -1,0 +1,90 @@
+Systematic operator mutants, hardened mutation probe, ABSTAIN gate fixes, local gate, 2026-12-24
+environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
+  ruff 0.17.7, neuraloperator 2.0.0, torchdata 0.11.0+cpu; OMP_NUM_THREADS=1
+base: main db482c5. Commits: 80583db, 23f1314 (tests, tools), a6c58e0 (review findings), b3b51fa (ROADMAP wording),
+  008d14c (cleanup inside one test), then the commit with this log.
+Production code changed in abstain_gate_hex_v3.py only. Engine, preregistration, registered values, thresholds and
+pins are unchanged. No physics result is claimed. CUDA and Windows were not run.
+
+A. Operator mutants (scripts/operator_mutants.py), 19 toolkit modules, 5010 mutants
+ A1 survivors with the test files of db482c5 -> with the test files of this change: 933 -> 189. Per module, with the git
+    blobs of module and tests and every survivor: results/2026-12-24_operator-mutants.json.
+ A2 the 12 augmented assignments (x += y) entered the script last: 12/12 killed, measured with the new tests only.
+ A3 abstain_gate measured again after its change (806 mutants, 27 survive); stress and preapproval_budget measured again
+    because their first run was close to the last edit of the tests: the same status for every mutant.
+ A4 The 189 were read; most are equivalent, redundant layers or tuning constants. They are NOT proven equivalent one by one.
+ A5 Not measured: phase1_protocol, runner, reference_case, gino_adapter, gino_training, ddp, failure_signature, engine.
+
+B. Defects reproduced on the old code, then fixed (each new test is red on the state before)
+ B1 abstain gate: alpha "1e999999999" built an integer of 10^9 digits before the refusal; 10**400 as epsilon raised a raw
+    OverflowError; an int or Fraction of more than 4300 digits raised ValueError from inside the refusal message.
+ B2 mutation probe: CRLF turned into LF on restore; SIGTERM left the mutant in the tree; no time limit; overlapping
+    sites counted once; a baseline without one passed test was green; an unloadable test class counted as a kill.
+ B3 independent review (second agent, given the code without the author's conclusions): no blocker, no wrong kill.
+    Confirmed and fixed in a6c58e0: Ctrl+C left an endless mutant of operator_mutants.py running; --fresh left the
+    children of a timed-out run; a signal during the restore could leave the source file empty; SIGTERM left the copies.
+    Fixed from reading only, not run on Windows: a test whose child would have kept its temporary folder open.
+ B4 found while this log was made: a red subtest of the new process test left endless processes; fixed in 008d14c
+    (with the script of 23f1314 the test is still red, 5 subtests, and nothing is left behind).
+
+C. Full mutation probe at a6c58e0 (577 mutants, four parallel parts on clean clones)
+ C1 every baseline class green; 145/145 + 144/144 + 144/144 + 144/144 = 577/577 KILLED, exit 0 four times;
+    2006 s, 2101 s, 2065 s, 2210 s. No SURVIVED, KILLED_ELSEWHERE, TIMEOUT, INVALID or STALE.
+ C2 at 008d14c the 7 mutants of operator_mutants.py again (the only test file changed after a6c58e0): 7/7 KILLED.
+ C3 44 kills by ERROR only, each read: the exception is itself the violated behaviour (a refusal that must not come, a
+    raw exception where a typed one is required, an injected fault that must be handled). None is incidental. The list:
+    M18 runner_hex_v3.py -> TestDetectorContract ERROR (statistics.StatisticsError)
+    M58 phase1_protocol_hex_v3.py -> TestBreakEvenRange ERROR (OverflowError)
+    M92 ddp_hex_v3.py -> TestWorldSizeOne ERROR (RuntimeError)
+    M93 ddp_hex_v3.py -> TestWorldSizeOne ERROR (RuntimeError)
+    M123 runner_hex_v3.py -> TestWorldSizeOne ERROR (MemoryError)
+    M138 runner_hex_v3.py -> TestWorldSizeOne ERROR (KeyError)
+    M163 runner_hex_v3.py -> TestWorldSizeOne ERROR (OSError)
+    M164 runner_hex_v3.py -> TestNonFiniteGradient ERROR (RuntimeError)
+    M165 runner_hex_v3.py -> TestNonFiniteGradient ERROR (runner_hex_v3.NonFiniteParameterError)
+    M166 runner_hex_v3.py -> TestNonFiniteGradient ERROR (runner_hex_v3.NonFiniteParameterError)
+    M170 runner_hex_v3.py -> TestOptimizerStateFinite ERROR (RuntimeError)
+    M173 runner_hex_v3.py -> TestOptimizerStateFinite ERROR (AttributeError)
+    M178 runner_hex_v3.py -> TestResumeStateFinite ERROR (runner_hex_v3.NonFiniteOptimizerStateError)
+    M180 runner_hex_v3.py -> TestResumeStateFinite ERROR (RuntimeError)
+    M185 runner_hex_v3.py -> TestWorldSizeOne ERROR (runner_hex_v3.NonFiniteParameterError)
+    M187 runner_hex_v3.py -> TestWorldSizeOne ERROR (runner_hex_v3.NonFiniteParameterError)
+    M205 runner_hex_v3.py -> TestConsecutiveSkips ERROR (runner_hex_v3.ConsecutiveSkipsError)
+    M207 runner_hex_v3.py -> TestConsecutiveSkips ERROR (runner_hex_v3.ConsecutiveSkipsError)
+    M211 runner_hex_v3.py -> TestConsecutiveSkips ERROR (FileNotFoundError)
+    M212 runner_hex_v3.py -> TestConsecutiveSkips ERROR (runner_hex_v3.ConsecutiveSkipsError)
+    M214 runner_hex_v3.py -> TestConsecutiveSkips ERROR (KeyError)
+    M215 runner_hex_v3.py -> TestConsecutiveSkips ERROR (KeyError)
+    M224 phase1_protocol_hex_v3.py -> TestIssue82Residuals ERROR (TypeError)
+    M227 hex_fv_solver_hex_v3.py -> TestNestedNodeIndex ERROR (ValueError)
+    M244 phase1_protocol_hex_v3.py -> TestRefinementSensitivity ERROR (ValueError)
+    M280 scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestDecisionMap ERROR (TypeError)
+    M297 scripts/oracles/e1d_refinement_sensitivity_pilot.py -> TestRun ERROR (ZeroDivisionError)
+    M336 phase1_protocol_hex_v3.py -> TestComparatorSplitProbe ERROR (ZeroDivisionError)
+    M340 phase1_protocol_hex_v3.py -> TestComparatorSplitProbe ERROR (ValueError)
+    M361 runner_hex_v3.py -> TestResumeStateDigest ERROR (RuntimeError)
+    M370 gino_adapter_hex_v3.py -> TestGinoPhase1Adapter ERROR (ValueError)
+    M371 gino_adapter_hex_v3.py -> TestGinoPhase1Adapter ERROR (TypeError)
+    M431 gino_training_hex_v3.py -> TestGinoRunnerModule ERROR (KeyError)
+    M437 gino_training_hex_v3.py -> TestGinoRunnerModule ERROR (RuntimeError)
+    M473 scripts/mutation_probe.py -> TestMutationProbeBaseline ERROR (KeyError)
+    M477 scripts/operator_mutants.py -> TestSites ERROR (IndentationError,SyntaxError,UnicodeDecodeError)
+    M481 src/hexantk_v3.py -> TestEngineNanGates ERROR (OverflowError)
+    M485 src/hexantk_v3.py -> TestEngineNanGates ERROR (OverflowError)
+    M504 abstain_gate_hex_v3.py -> TestExactExchangeability ERROR (abstain_gate_hex_v3.GateContractError)
+    M505 abstain_gate_hex_v3.py -> TestExactExchangeability ERROR (abstain_gate_hex_v3.GateContractError)
+    M538 abstain_gate_hex_v3.py -> TestIndependentAudit ERROR (TypeError)
+    M562 abstain_gate_hex_v3.py -> TestOperatorMutantGaps ERROR (OverflowError)
+    M574 scripts/operator_mutants.py -> TestRun ERROR (subprocess.TimeoutExpired)
+    M577 abstain_gate_hex_v3.py -> TestOperatorMutantGaps ERROR (ValueError)
+
+D. Local chain at a6c58e0 (python scripts/ci_local.py --group all): 21/21 steps green, exit 0
+ D1 toolkit suite: Ran 1997 tests, OK (skipped=3) -- 1999 discovered, two DETAIL-only classes skip in setUpClass; the 3
+    skips are 2x DETAIL and 1x CUDA. Branch coverage 98 % (95 % on 2026-12-23).
+ D2 FV under each of 5 OpenBLAS kernels 138 OK; multi-rank 91 OK; both StatefulDataLoader oracles rc 0. In an earlier run
+    of this change four StatefulDataLoader steps were red only because torchdata was missing in this container.
+
+E. GitHub CI on PR #140
+ E1 a6c58e0, b3b51fa and 008d14c: gate, tests (cpu), stacked gate, stacked tests (cpu), GINO smoke all success.
+ E2 job logs read at a6c58e0 (runs 51537570701, 51537570685): Ran 1997 tests, OK (skipped=20) in both test jobs; skips:
+    16 GINO backend, 2 DETAIL, 1 CUDA, 1 PyYAML. Coverage 98 %.
