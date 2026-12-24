@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+from dataclasses import FrozenInstanceError
+import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
+import phase1_envelope_hex_v3 as envelope
 from phase1_envelope_hex_v3 import (
     Scenario,
+    _finite,
+    _integer,
+    _measured_stat,
     _passes,
+    _source_scheduler_label,
     evaluate_envelope,
     parse_json_scenario,
     EvidenceError,
@@ -189,6 +199,143 @@ class EnvelopeTests(unittest.TestCase):
         r = self.check(budget_hours=100000)
         self.assertEqual(r["nominal_median_scenario"]["budget_fit_class"], "ESTIMATE_WITHIN_CAP_NOT_CERTIFIED")
         self.assertEqual(r["owner_verdict"], "HOLD_PREREGISTRATION_DRAFT")
+
+
+class ClosedFormTests(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 45 of 153 mutants survived here.
+
+    All timings are set to 100 s per epoch and 36 s per validation pass, so every output
+    is an exact number: 13 fits give 65000 s of training and 468 s per validation round.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = json.loads(SOURCE.read_text(encoding="utf-8"))
+        for row in cls.data["configs"]:
+            row["epoch_seconds"], row["epoch_seconds_median"] = [100.0] * 3, 100.0
+            row["val_pass_seconds"], row["val_pass_seconds_median"] = [36.0] * 3, 36.0
+
+    def nominal(self, **config):
+        result = evaluate_envelope(self.data, Scenario.from_mapping(config), evidence_tier="TRANSCRIBED_TEST_FIXTURE")
+        self.assertIs(result["scientific_cost_comparison"], False)
+        return result["nominal_median_scenario"]
+
+    def test_hours_and_caps(self):
+        got = self.nominal(validation_multiplier=2.0, training_multiplier=1.5, contingency_seconds=864.0,
+                           budget_hours=20.0)
+        self.assertAlmostEqual(got["train_hours"], 97500 / 3600, places=12)
+        self.assertAlmostEqual(got["validation_hours"], 936 / 3600, places=12)
+        self.assertAlmostEqual(got["assumed_overhead_hours"], 864 / 3600, places=12)
+        self.assertAlmostEqual(got["total_hours"], 99300 / 3600, places=12)
+        self.assertAlmostEqual(got["headroom_hours"], -27300 / 3600, places=12)
+        self.assertAlmostEqual(got["maximum_training_multiplier_for_this_assumed_scenario"], 70200 / 65000, places=12)
+        self.assertAlmostEqual(got["minimum_speedup_from_assumed_training_time_to_fit"], 97500 / 70200, places=12)
+
+    def test_exactly_on_the_cap_is_within(self):
+        got = self.nominal(budget_hours=20.0, contingency_seconds=72000.0 - 65468.0)
+        self.assertEqual(got["headroom_hours"], 0.0)
+        self.assertEqual(got["budget_fit_class"], "ESTIMATE_WITHIN_CAP_NOT_CERTIFIED")
+        over = self.nominal(budget_hours=20.0, contingency_seconds=72000.0 - 65468.0 + 0.5)
+        self.assertEqual(over["budget_fit_class"], "ESTIMATE_EXCEEDS_CAP")
+
+    def test_no_time_left_for_training_gives_no_cap(self):
+        # Exactly zero, and one second below: no speedup of the training can make it fit.
+        for extra in (0.0, 1.0):
+            with self.subTest(extra=extra):
+                got = self.nominal(budget_hours=1.0, contingency_seconds=3600.0 - 468.0 + extra)
+                self.assertIsNone(got["maximum_training_multiplier_for_this_assumed_scenario"])
+                self.assertIsNone(got["minimum_speedup_from_assumed_training_time_to_fit"])
+        some = self.nominal(budget_hours=1.0, contingency_seconds=3600.0 - 468.0 - 0.5)
+        self.assertAlmostEqual(some["minimum_speedup_from_assumed_training_time_to_fit"], 130000.0)
+        self.assertAlmostEqual(some["maximum_training_multiplier_for_this_assumed_scenario"], 0.5 / 65000)
+
+    def test_scheduler_label_needs_the_exact_integer(self):
+        for value, faithful in ((50, True), (50.0, False), (3, False), (51, False), (None, False)):
+            with self.subTest(value=value):
+                label = _source_scheduler_label({"protocol": {"scheduler_t_max": value}})
+                self.assertEqual(label, "CLAIMED_SCHEDULE_50_NOT_INDEPENDENTLY_BENCHMARKED" if faithful
+                                 else "PR91_THREE_EPOCH_SCHEDULER_NOT_PHASE1_FIDELITY")
+
+    def test_observations_must_be_nonempty_lists(self):
+        for bad in ([], (), (1.0,), None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(EvidenceError, "observations at index 0"):
+                _measured_stat({"configs": [{"epoch_seconds": bad}]}, "epoch_seconds", maximum=True)
+
+
+class ScenarioLimitTests(unittest.TestCase):
+    def test_limits_are_inclusive(self):
+        limits = {"validation_interval_epochs": (1, 50), "checkpoint_interval_epochs": (1, 50),
+                  "checkpoint_seconds_each": (0.0, 1e8), "contingency_seconds": (0.0, 1e8),
+                  "training_multiplier": (1.0, 100.0), "validation_multiplier": (1.0, 100.0),
+                  "budget_hours": (1.0, 1e6)}
+        for name, (low, high) in limits.items():
+            for value in (low, high):
+                with self.subTest(name=name, value=value):
+                    self.assertEqual(getattr(Scenario.from_mapping({name: value}), name), value)
+            for value in (low - 1, high + 1):
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(EvidenceError, name):
+                    Scenario.from_mapping({name: value})
+
+    def test_helpers_return_the_value(self):
+        self.assertEqual(_integer(3, "n", lo=1, hi=3), 3)
+        self.assertEqual(_finite(2, "x", lo=0.0, hi=2.0), 2.0)
+        self.assertIs(type(_finite(2, "x", lo=0.0, hi=2.0)), float)
+
+    def test_unrepresentable_and_non_object_are_refused_by_name(self):
+        with self.assertRaisesRegex(EvidenceError, "budget_hours cannot be represented"):
+            Scenario.from_mapping({"budget_hours": 10**400})
+        for bad in ([], None, "x"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(EvidenceError, "must be a JSON object"):
+                Scenario.from_mapping(bad)
+        with self.assertRaisesRegex(EvidenceError, "must be a Scenario"):
+            evaluate_envelope({}, {}, evidence_tier="TRANSCRIBED_TEST_FIXTURE")
+        with self.assertRaises(FrozenInstanceError):
+            Scenario().budget_hours = 1.0
+
+    def test_evaluate_rechecks_a_directly_built_scenario(self):
+        data = json.loads(SOURCE.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(EvidenceError, "training_multiplier"):
+            evaluate_envelope(data, Scenario(training_multiplier=0.5), evidence_tier="TRANSCRIBED_TEST_FIXTURE")
+
+    def test_scenario_file_size_limit_is_inclusive(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "scenario.json"
+            text = b'{"budget_hours":49}'
+            p.write_bytes(text + b" " * (65536 - len(text)))
+            self.assertEqual(parse_json_scenario(p).budget_hours, 49)
+            p.write_bytes(text + b" " * (65537 - len(text)))
+            with self.assertRaisesRegex(EvidenceError, "exceeds 64 KiB"):
+                parse_json_scenario(p)
+
+
+class MainTests(unittest.TestCase):
+    """The strict path of the CLI, in process; the two-source verifier itself is tested in its own module."""
+
+    def run_main(self, *argv, strict=None):
+        out = io.StringIO()
+        with mock.patch.object(envelope, "preflight_pr91", return_value=strict) as verifier, \
+                contextlib.redirect_stdout(out):
+            code = envelope.main([str(SOURCE), *argv])
+        return code, json.loads(out.getvalue()), verifier
+
+    def test_strict_mode_needs_the_second_source(self):
+        code, got, verifier = self.run_main()
+        self.assertEqual((code, got["error"]), (2, "two-source strict verification requires --radius-survey"))
+        verifier.assert_not_called()
+
+    def test_strict_mode_refuses_a_file_that_changed_after_verification(self):
+        code, got, _ = self.run_main("--radius-survey", "survey.json", strict={"source_pin": {"sha256": "0" * 64}})
+        self.assertEqual((code, got["error"]), (2, "source changed since verification"))
+
+    def test_strict_mode_reports_the_pinned_tier(self):
+        digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
+        code, got, verifier = self.run_main("--radius-survey", "survey.json",
+                                            strict={"source_pin": {"sha256": digest}})
+        self.assertIs(type(code), int)
+        self.assertEqual((code, got["evidence_tier"], got["source_file_sha256"]),
+                         (0, "PINNED_TWO_SOURCE_CANDIDATE", digest))
+        self.assertEqual(got["owner_verdict"], "HOLD_PREREGISTRATION_DRAFT")
+        verifier.assert_called_once_with(SOURCE, Path("survey.json"))
 
 
 if __name__ == "__main__":

@@ -20,11 +20,15 @@ import json
 import os
 import random
 import re
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -419,8 +423,8 @@ class TestDocsContract(unittest.TestCase):
         for i, m in enumerate(probe.MUTANTS, 1):
             path = (_ROOT if "/" in m.module else _ROOT / "src" / "toolkit") / m.module
             text = path.read_text(encoding="utf-8")
-            if text.count(m.original) != 1:
-                problems.append(f"M{i:02d} {m.module}: site found {text.count(m.original)} times")
+            if probe.occurrences(text, m.original) != 1:
+                problems.append(f"M{i:02d} {m.module}: site found {probe.occurrences(text, m.original)} times")
                 continue
             reason = probe.static_invalid(text, m)
             if reason is not None:
@@ -705,7 +709,7 @@ class TestMutationProbeKilledBy(unittest.TestCase):
             base = _ROOT if "/" in mutant.module else _ROOT / "src" / "toolkit"
             text = (base / mutant.module).read_text(encoding="utf-8")
             with self.subTest(mutant=f"M{index:02d}", site=mutant.original[:60]):
-                self.assertEqual(text.count(mutant.original), 1)
+                self.assertEqual(probe.occurrences(text, mutant.original), 1)
 
     def test_every_expected_test_exists_in_its_target_class(self) -> None:
         # a misspelt name would only ever show up as KILLED_ELSEWHERE
@@ -761,14 +765,163 @@ class TestMutationProbeBytecode(unittest.TestCase):
             self.assertEqual(list((folder / "__pycache__").glob("probe_target.*.pyc")), [])
 
 
+class TestMutationProbeEvidence(unittest.TestCase):
+    """Six ways the probe could damage the tree or report a kill nobody saw (2026-12-23)."""
+
+    _TEST = ("import unittest\n\nimport probe_target\n\n\n"
+             "class C(unittest.TestCase):\n"
+             "    def test_f(self):\n        self.assertEqual(probe_target.f(), 1)\n")
+
+    def _probe_on(self, source: bytes, test: str = _TEST):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / "probe_target.py").write_bytes(source)
+        (folder / "test_probe_target.py").write_text(test, encoding="utf-8")
+        probe = _load_mutation_probe()
+        probe.TOOLKIT = folder
+        return probe, folder / "probe_target.py"
+
+    @staticmethod
+    def _mutant(probe, original: str, mutated: str):
+        return probe.Mutant("probe_target.py", original, mutated, "test_probe_target.C")
+
+    def test_the_file_is_restored_byte_for_byte(self) -> None:
+        source = b"def f():\r\n    # \xc3\xa4\r\n    return 1\n"  # mixed line ends, as an editor may leave them
+        probe, target = self._probe_on(source)
+        # the site spans a line end: sites are written with LF and must match a CRLF checkout
+        mutant = self._mutant(probe, "\u00e4\n    return 1", "\u00e4\n    return 2")
+        self.assertEqual(probe.run_mutant(mutant), "KILLED")
+        self.assertEqual(target.read_bytes(), source)
+
+    def test_overlapping_sites_are_counted(self) -> None:
+        probe, target = self._probe_on(b"aaa = 0\n\n\ndef f():\n    return 1\n")
+        self.assertEqual([probe.occurrences("aaa", s) for s in ("aa", "aaa", "b", "a")], [2, 1, 0, 3])
+        self.assertEqual(probe.occurrences("f(x) f.x) f(x)", "f(x)"), 2)  # plain text, no pattern
+        with self.assertRaisesRegex(LookupError, "not found exactly once"):
+            probe.run_mutant(self._mutant(probe, "aa", "ab"))
+
+    def test_an_endless_mutant_is_stopped_with_its_children_and_is_no_kill(self) -> None:
+        # Without process groups (Windows) the probe can stop only the test process itself, and a
+        # surviving child would keep the temporary folder open: there the mutant hangs alone.
+        body = ("    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+                "    open('child.pid', 'w').write(str(child.pid))\n    child.wait()\n"
+                if hasattr(os, "killpg") else "    while True:\n        pass\n")
+        endless = "import subprocess\nimport sys\n\n\ndef f():\n    return 1\n\n\ndef hang():\n" + body
+        probe, target = self._probe_on(endless.encode())
+        probe._TIME_LIMITS["test_probe_target.C"] = 6.0
+        started = time.monotonic()
+        verdict = probe.run_mutant_detail(self._mutant(probe, "    return 1\n", "    hang()\n"))
+        self.assertEqual(verdict, ("TIMEOUT", []))
+        self.assertLess(time.monotonic() - started, 60.0)
+        self.assertEqual(target.read_text(encoding="utf-8"), endless)
+        if hasattr(os, "killpg"):
+            pid = int((target.parent / "child.pid").read_text())
+            alive = self._alive(pid)
+            if alive:
+                os.kill(pid, signal.SIGKILL)
+            self.assertFalse(alive, "the mutant's child process outlived the run")
+
+    @staticmethod
+    def _alive(pid: int) -> bool:
+        for _ in range(100):  # an orphan is reaped by init, which may take a moment
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            stat = Path(f"/proc/{pid}/stat")
+            if stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                return False
+            time.sleep(0.05)
+        return True
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "POSIX signals")
+    def test_sigterm_restores_the_file(self) -> None:
+        source = "def f():\n    return 1\n"
+        probe, target = self._probe_on(source.encode())
+        script = _ROOT / "scripts" / "mutation_probe.py"
+        # endless while its parent lives: without the handler under test nobody would stop it
+        endless = ("import os\n    parent = os.getppid()\n    open('up', 'w').close()\n"
+                   "    while os.getppid() == parent: pass")
+        driver = ("import importlib.util, pathlib, sys\n"
+                  f"spec = importlib.util.spec_from_file_location('p', {str(script)!r})\n"
+                  "p = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(p)\n"
+                  f"p.TOOLKIT = pathlib.Path({str(target.parent)!r})\n"
+                  "p.check_baseline = lambda: []\n"
+                  f"p.MUTANTS = (p.Mutant('probe_target.py', 'return 1', {endless!r}, 'test_probe_target.C'),)\n"
+                  "sys.exit(p.main())\n")
+        with subprocess.Popen([sys.executable, "-c", driver], stdout=subprocess.DEVNULL) as process:
+            try:
+                end = time.monotonic() + 60
+                while not (target.parent / "up").exists() and process.poll() is None and time.monotonic() < end:
+                    time.sleep(0.05)
+                # the mutant is in place and running
+                self.assertIn("while os.getppid()", target.read_text(encoding="utf-8"))
+                process.terminate()
+                self.assertEqual(process.wait(30), 128 + 15)
+            finally:
+                process.kill()
+        self.assertEqual(target.read_text(encoding="utf-8"), source)
+
+    def test_a_signal_during_the_restore_waits_for_its_end(self) -> None:
+        # Defect (2026-12-24): SIGTERM between truncating and writing left the file empty.
+        source = b"def f():\n    return 1\n"
+        probe, target = self._probe_on(source)
+        real_write = Path.write_bytes
+
+        def interrupted(path: Path, data: bytes) -> int:
+            with open(path, "wb"):
+                probe._stop(15, None)
+            return real_write(path, data)
+
+        mutant = self._mutant(probe, "return 1", "return 2")
+        with mock.patch.object(Path, "write_bytes", interrupted), self.assertRaises(SystemExit) as caught:
+            probe.run_mutant(mutant)
+        self.assertEqual(caught.exception.code, 128 + 15)
+        self.assertEqual(target.read_bytes(), source)
+        # At any other moment it ends the run at once, and a second one does not raise again.
+        probe._SIGNAL.update(defer=False, pending=0)
+        with self.assertRaises(SystemExit):
+            probe._stop(2, None)
+        probe._stop(2, None)
+
+    def test_a_class_that_cannot_be_loaded_is_no_kill(self) -> None:
+        # unittest reports its placeholder as "Ran 1 test ... FAILED (errors=1)"
+        probe, _ = self._probe_on(b"from math import pi\n\n\ndef f():\n    return 1 if pi else 0\n")
+        self.assertEqual(probe.run_mutant(self._mutant(probe, "import pi", "import pj as pi")), "INVALID")
+        probe, _ = self._probe_on(b"NAME = 'C'\n\n\ndef f():\n    return 1\n",
+                                  self._TEST.replace("class C(", "class _C(")
+                                  + "\n\nglobals()[probe_target.NAME] = _C\n")
+        self.assertEqual(probe.run_mutant(self._mutant(probe, "'C'", "'D'")), "INVALID")
+        # a test that merely prints such a line in the middle of its message is judged as usual
+        out = ("FAIL: test_a (m.C.test_a)\nx ERROR: C (unittest.loader._FailedTest.C)\n"
+               "Ran 1 test\n\nFAILED (failures=1)\n")
+        self.assertEqual(probe.judge(1, out), ("KILLED", ["test_a"]))
+
+    def test_kills_by_a_crash_alone_are_marked(self) -> None:
+        probe, _ = self._probe_on(b"def f():\n    return 1\n")
+        for mutated, crash in (("return 2", False), ("return 1 // 0", True)):
+            status, killed_by, output = probe.run_mutant_output(self._mutant(probe, "return 1", mutated))
+            self.assertEqual((status, killed_by, probe.error_only(output)), ("KILLED", ["test_f"], crash))
+        self.assertFalse(probe.error_only(TestMutationProbeKilledBy._OUT))  # a FAIL and an ERROR
+        self.assertFalse(probe.error_only("Ran 1 test\n\nOK\n"))
+
+    def test_a_crash_is_named_by_the_exception_that_ended_the_test(self) -> None:
+        source = ("def f():\n    return 1\n\n\ndef chained():\n    try:\n        {}['a']\n"
+                  "    except KeyError as exc:\n        raise OSError('first line\\nNot: a type') from exc\n")
+        probe, _ = self._probe_on(source.encode())
+        for mutated, types in (("return 1 // 0", ["ZeroDivisionError"]), ("return chained()", ["OSError"]),
+                               ("return 2", [])):  # a FAIL is no crash
+            output = probe.run_mutant_output(self._mutant(probe, "return 1", mutated))[2]
+            self.assertEqual(probe.error_types(output), types, mutated)
+
+
 class TestMutationProbeBaseline(unittest.TestCase):
     """Baseline of scripts/mutation_probe.py (2026-12-10): a skipped test passes, so a mutant
     whose expected test is skipped ended SURVIVED only after the whole probe (M418 without the
     optional neuraloperator backend). The baseline names such skips before the first mutant."""
 
     @staticmethod
-    def _report(ran: int, ok: bool = True, skipped: tuple = ()) -> str:
-        body = json.dumps({"ran": ran, "ok": ok, "skipped": [list(s) for s in skipped]})
+    def _report(ran: int, ok: bool = True, skipped: tuple = (), xfail: tuple = ()) -> str:
+        body = json.dumps({"ran": ran, "ok": ok, "skipped": [list(s) for s in skipped], "xfail": list(xfail)})
         return "output of a test without a newline\n" + body + "\n"
 
     def test_baseline_verdicts(self) -> None:
@@ -782,6 +935,12 @@ class TestMutationProbeBaseline(unittest.TestCase):
         self.assertEqual(red(0, self._report(0)), "no test ran")
         self.assertEqual(red(0, self._report(3, ok=False)), "a test failed or errored")
         self.assertEqual(red(1, self._report(3)), "a test failed or errored")
+        # an expected failure is no success, and it cannot kill a mutant either
+        self.assertIsNone(red(0, self._report(3, xfail=("test_c",)), frozenset({"test_a"})))
+        self.assertEqual(red(0, self._report(3, xfail=("test_c",)), frozenset({"test_a", "test_c"})),
+                         "expected tests are marked expectedFailure, they cannot fail: test_c")
+        self.assertEqual(red(0, self._report(2, skipped=(("test_a", "x"),), xfail=("test_b",))),
+                         "none of 2 tests really passed (skipped or expected failures)")
         for crashed in ("Traceback (most recent call last):\nImportError: boom\n", ""):
             self.assertEqual(red(1, crashed), "no report: the run ended before its result")
 
@@ -806,12 +965,20 @@ class TestMutationProbeBaseline(unittest.TestCase):
         "    def test_x(self):\n"
         "        pass\n\n"
         "    def test_y(self):\n"
-        "        pass\n"
+        "        pass\n\n\n"
+        "class F(unittest.TestCase):\n"
+        "    @unittest.expectedFailure\n"
+        "    def test_known_bug(self):\n"
+        "        self.fail('known')\n\n"
+        "    @unittest.expectedFailure\n"
+        "    def test_known_bug_in_subtests(self):\n"
+        "        for k in range(3):\n"
+        "            with self.subTest(k=k):\n"
+        "                self.fail('known')\n"
     )
 
     def test_the_baseline_run_names_whole_skips(self) -> None:
         # the real unittest run of the probe's baseline, on a fixture module
-        import tempfile
         probe = _load_mutation_probe()
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "hx_probe_baseline_fixture.py").write_text(self._FIXTURE, encoding="utf-8")
@@ -828,10 +995,13 @@ class TestMutationProbeBaseline(unittest.TestCase):
                              "test_needs_backend (optional backend not installed)")
             self.assertEqual(run("D"), "a test failed or errored")
             self.assertEqual(run("E"), "all 2 tests skipped (class skipped)")
+            self.assertEqual(run("F"), "none of 2 tests really passed (skipped or expected failures)")
+            self.assertEqual(run("F", frozenset({"test_known_bug", "test_known_bug_in_subtests"})),
+                             "expected tests are marked expectedFailure, they cannot fail: "
+                             "test_known_bug, test_known_bug_in_subtests")
             self.assertEqual(run("NoSuchClass"), "a test failed or errored")
 
     def test_check_baseline_reads_the_expected_tests_of_every_mutant_of_a_class(self) -> None:
-        import subprocess
         probe = _load_mutation_probe()
         report = self._report(3, skipped=(("test_c", "no backend"),))
         probe.MUTANTS = (probe.Mutant("m.py", "a\n", "b\n", "hx.C", expect=("test_a",)),
@@ -847,6 +1017,9 @@ class TestMutationProbeBaseline(unittest.TestCase):
         self.assertEqual(probe.check_baseline(),
                          ["hx.C: expected tests skipped, their mutants could not be killed here: test_c (no backend)"])
         self.assertEqual(runs, ["hx.C", "hx.D"])
+        for test in runs:  # ten baselines plus a minute; the fake runs take next to no time
+            self.assertGreaterEqual(probe._TIME_LIMITS[test], 60.0)
+            self.assertLess(probe._TIME_LIMITS[test], 70.0)
 
 
 if __name__ == "__main__":

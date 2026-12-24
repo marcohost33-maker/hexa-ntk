@@ -75,7 +75,7 @@ import numbers
 import re
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -115,6 +115,14 @@ class GroupLeakageError(GateContractError):
 # --------------------------------------------------------------------------- alpha
 
 
+def _shown(value: Any, form: Callable[[Any], str] = repr) -> str:
+    """``value`` for a refusal message; Python refuses to print an int of more than 4300 digits."""
+    try:
+        return form(value)
+    except ValueError:
+        return f"a {type(value).__name__} with too many digits to print"
+
+
 def _is_bool(value: Any) -> bool:
     return isinstance(value, (bool, np.bool_))
 
@@ -132,31 +140,36 @@ def alpha_fraction(alpha: Any) -> Fraction:
     """
     if isinstance(alpha, str):
         try:
+            # Fraction("1e999999999") would build that integer first: minutes and gigabytes for a refusal.
+            if "e" in alpha.lower() and not 0.0 < float(alpha) < 1.0:
+                raise GateContractError(f"alpha must lie in (0, 1) also as a float, got {_shown(alpha)}")
             value = Fraction(alpha.strip())
+        except GateContractError:
+            raise
         except (ValueError, ZeroDivisionError):
             raise GateContractError(f"alpha {alpha!r} is not a number") from None
     elif _is_bool(alpha) or not isinstance(alpha, numbers.Real):
-        raise GateContractError(f"alpha must be a real number or a str, got {alpha!r}")
+        raise GateContractError(f"alpha must be a real number or a str, got {_shown(alpha)}")
     elif isinstance(alpha, (Fraction, numbers.Integral)):
         value = Fraction(alpha)
     else:
         as_float = float(alpha)
         if not math.isfinite(as_float):
-            raise GateContractError(f"alpha must be finite, got {alpha!r}")
+            raise GateContractError(f"alpha must be finite, got {_shown(alpha)}")
         value = Fraction(repr(as_float))
     if not (0 < value < 1):
-        raise GateContractError(f"alpha must lie in (0, 1), got {alpha!r}")
+        raise GateContractError(f"alpha must lie in (0, 1), got {_shown(alpha)}")
     if not 0.0 < float(value) < 1.0:  # p-values are floats: p > float(alpha) must be able to decide
-        raise GateContractError(f"alpha must lie in (0, 1) also as a float, got {alpha!r}")
+        raise GateContractError(f"alpha must lie in (0, 1) also as a float, got {_shown(alpha)}")
     return value
 
 
 def _count(n: Any, name: str) -> int:
     if _is_bool(n) or not isinstance(n, numbers.Integral):
-        raise GateContractError(f"{name} must be an int, got {n!r}")
+        raise GateContractError(f"{name} must be an int, got {_shown(n)}")
     value = int(n)
     if value < 1:
-        raise GateContractError(f"{name} must be >= 1, got {value}")
+        raise GateContractError(f"{name} must be >= 1, got {_shown(value)}")
     return value
 
 
@@ -167,7 +180,7 @@ def conformal_rank(n: Any, alpha: Any) -> int:
     k = math.ceil((n + 1) * (1 - a))
     if k > n:
         raise InsufficientCalibrationError(
-            f"alpha={a} needs at least {min_calibration_groups(a)} calibration groups, got {n}; "
+            f"alpha={_shown(a, str)} needs at least {min_calibration_groups(a)} calibration groups, got {n}; "
             "with fewer no finite threshold has the guarantee")
     return k
 
@@ -192,10 +205,13 @@ def _binomial_tail_ge(n: int, p: float, k: int, log_fact: np.ndarray) -> float:
 
 def _real_scalar(value: Any, name: str) -> float:
     if _is_bool(value) or not isinstance(value, numbers.Real):
-        raise GateContractError(f"{name} must be a real number, got {value!r}")
-    result = float(value)
+        raise GateContractError(f"{name} must be a real number, got {_shown(value)}")
+    try:
+        result = float(value)
+    except OverflowError:  # an int or Fraction beyond binary64, e.g. 10**400
+        result = math.inf
     if not math.isfinite(result):
-        raise GateContractError(f"{name} must be finite, got {value!r}")
+        raise GateContractError(f"{name} must be finite, got {_shown(value)}")
     return result
 
 
@@ -203,7 +219,7 @@ def _acceptance_quantile_point(alpha: Fraction, epsilon: Any) -> float:
     eps = _real_scalar(epsilon, "epsilon")
     x = float(1 - alpha) - eps
     if not (eps >= 0.0 and x > 0.0):
-        raise GateContractError(f"epsilon must satisfy 0 <= epsilon < 1 - alpha, got {epsilon!r}")
+        raise GateContractError(f"epsilon must satisfy 0 <= epsilon < 1 - alpha, got {_shown(epsilon)}")
     return x
 
 
@@ -235,7 +251,7 @@ def calibration_groups_for_conditional_validity(alpha: Any, epsilon: Any, delta:
     x = _acceptance_quantile_point(a, epsilon)
     d = _real_scalar(delta, "delta")
     if not (0.0 < d < 1.0):
-        raise GateContractError(f"delta must lie in (0, 1), got {delta!r}")
+        raise GateContractError(f"delta must lie in (0, 1), got {_shown(delta)}")
     n_max = _count(n_max, "n_max")
     n_min = min_calibration_groups(a)
     if n_max < n_min:
@@ -246,7 +262,8 @@ def calibration_groups_for_conditional_validity(alpha: Any, epsilon: Any, delta:
         if _binomial_tail_ge(n, x, math.ceil((n + 1) * (1 - a)), log_fact) > d:
             last_failure = n
     if last_failure == n_max:
-        raise GateContractError(f"n_max={n_max} does not reach delta={d} for alpha={a}, epsilon={epsilon!r}")
+        raise GateContractError(f"n_max={n_max} does not reach delta={d} for alpha={_shown(a, str)}, "
+                                f"epsilon={_shown(epsilon)}")
     return n_min if last_failure is None else last_failure + 1
 
 
@@ -394,7 +411,7 @@ def knn_novelty_scores(reference: Any, query: Any = None, k: int = 10, *, normal
 
 def _check_knn_options(k: Any, normalize: Any, leave_one_out: Any) -> None:
     if _is_bool(k) or not isinstance(k, numbers.Integral) or int(k) < 1:
-        raise GateContractError(f"k must be a positive int, got {k!r}")
+        raise GateContractError(f"k must be a positive int, got {_shown(k)}")
     if not isinstance(normalize, bool) or not isinstance(leave_one_out, bool):
         raise GateContractError("normalize and leave_one_out must be bool")
 
@@ -563,7 +580,7 @@ def one_sample_per_group(groups: Any, seed: Any) -> np.ndarray:
     simultaneous one for every sample of the group. Spec section 4.
     """
     if _is_bool(seed) or not isinstance(seed, numbers.Integral) or int(seed) < 0:
-        raise GateContractError(f"seed must be a non-negative int, got {seed!r}")
+        raise GateContractError(f"seed must be a non-negative int, got {_shown(seed)}")
     labels = _group_labels(groups, None, "groups")
     members: Dict[str, List[int]] = {}
     for i, label in enumerate(labels):

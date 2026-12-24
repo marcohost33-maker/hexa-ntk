@@ -24,6 +24,7 @@ import hashlib
 import io
 import json
 import os
+import pickle
 import shutil
 import stat
 import tempfile
@@ -43,10 +44,18 @@ from checkpoint_integration_hex_v3 import (
     BestCheckpointPolicy,
     CheckpointDurabilityError,
     CheckpointIntegrationManager,
+    DEFAULT_MAX_PINNED_CHECKPOINT_BYTES,
     GENERATION_MANIFEST_NAME,
+    _parse_generation_manifest,
+    _PinnedReadError,
     _read_regular_file_once,
 )
-from resume_utils_hex_v3 import EMADecayError, save_resume_checkpoint
+from resume_utils_hex_v3 import (
+    EMADecayError,
+    build_resume_payload,
+    load_resume_checkpoint,
+    save_resume_checkpoint,
+)
 
 
 # ------------------------------------------------------------------
@@ -1643,6 +1652,520 @@ class TestBestGenerationPin(_TmpRootCase):
         self.assertIsNone(doc["files"]["resume_last.pt"])
         fresh = self._make_manager()
         self._assert_rejected(self._resume(fresh), fresh, "run_id_mismatch")
+
+
+class TestOperatorMutantGaps(_TmpRootCase):
+    """Gaps shown by scripts/operator_mutants.py on 2026-12-24 (99 survivors)."""
+
+    def _saved_run(self, mgr: CheckpointIntegrationManager, metric: float = 0.4) -> nn.Module:
+        model = build_test_model()
+        mgr.save_best_model_checkpoint(model=model, metric_value=metric, metric_name="v", epoch=0)
+        mgr.save_resume(model=model, optimizer=build_test_optimizer(model), epoch=0,
+                        include_python_rng=False, include_numpy_rng=False)
+        return model
+
+    def _state(self, mgr: CheckpointIntegrationManager) -> dict:
+        return torch.load(mgr.resume_path, weights_only=True)["checkpoint_manager_state"]
+
+    def _manifest(self) -> dict:
+        return json.loads((self.root / GENERATION_MANIFEST_NAME).read_text(encoding="utf-8"))
+
+    # -- policy --------------------------------------------------------------
+
+    def test_an_improvement_of_exactly_min_delta_does_not_count(self) -> None:
+        for mode, current, better in (("min", 0.5, 0.25), ("max", 1.5, 1.75)):
+            with self.subTest(mode=mode):
+                policy = BestCheckpointPolicy(mode=mode, min_delta=0.5)
+                self.assertFalse(policy.is_improved(current, 1.0))
+                self.assertTrue(policy.is_improved(better, 1.0))
+
+    # -- pinned read: every refusal and the closed descriptor -------------------
+
+    def _refusal(self, path: Path, max_bytes: int = 1 << 20) -> str:
+        with self.assertRaises(_PinnedReadError) as ctx:
+            _read_regular_file_once(path, max_bytes=max_bytes)
+        return ctx.exception.reason
+
+    def test_pinned_read_returns_the_bytes_up_to_exactly_the_limit(self) -> None:
+        self.root.mkdir(parents=True)
+        path = self.root / "f"
+        data = bytes(range(256)) * 5000  # more than one 1 MiB chunk
+        path.write_bytes(data)
+        self.assertEqual(_read_regular_file_once(path, max_bytes=len(data)), data)
+        self.assertEqual(self._refusal(path, len(data) - 1), "too_large")
+        path.write_bytes(b"")
+        self.assertEqual(_read_regular_file_once(path, max_bytes=0), b"")
+
+    def test_pinned_read_refusals_have_controlled_reasons(self) -> None:
+        self.root.mkdir(parents=True)
+        path = self.root / "f"
+        path.write_bytes(b"abc")
+        other = self.root / "other"
+        other.write_bytes(b"abc")
+        real_open, real_lstat = os.open, os.lstat
+        self.assertEqual(self._refusal(self.root / "absent"), "missing")
+        self.assertEqual(self._refusal(self.root), "not_regular")
+        module = "checkpoint_integration_hex_v3.os"
+        with mock.patch(f"{module}.lstat", side_effect=OSError(errno.EIO, "injected")):
+            self.assertEqual(self._refusal(path), "unreadable")
+        with mock.patch(f"{module}.open", side_effect=FileNotFoundError(errno.ENOENT, "vanished")):
+            self.assertEqual(self._refusal(path), "missing")
+        with mock.patch(f"{module}.open", side_effect=OSError(errno.ELOOP, "symlink")):
+            self.assertEqual(self._refusal(path), "not_regular")
+        # Another regular file swapped in between lstat and open.
+        with mock.patch(f"{module}.open", side_effect=lambda _p, flags: real_open(other, flags)):
+            self.assertEqual(self._refusal(path), "not_regular")
+        # A file that grew after the lstat is bounded by the read itself.
+        small = real_lstat(path)
+
+        def lstat_before_growth(_path: Any) -> os.stat_result:
+            path.write_bytes(b"x" * 100)
+            return small
+
+        with mock.patch(f"{module}.lstat", side_effect=lstat_before_growth):
+            self.assertEqual(self._refusal(path, 10), "too_large")
+
+    def test_unsuitable_entries_are_refused_before_they_are_opened(self) -> None:
+        # Opening a FIFO or a device can already have an effect.
+        self.root.mkdir(parents=True)
+        path = self.root / "f"
+        path.write_bytes(b"abc")
+        with mock.patch("checkpoint_integration_hex_v3.os.open") as opened:
+            self.assertEqual(self._refusal(self.root), "not_regular")
+            self.assertEqual(self._refusal(path, 2), "too_large")
+            try:
+                os.symlink(path, self.root / "link")
+            except (OSError, NotImplementedError):
+                pass  # no symlinks here; the other two cases still hold
+            else:
+                self.assertEqual(self._refusal(self.root / "link"), "not_regular")
+        opened.assert_not_called()
+
+    def test_limits_and_messages(self) -> None:
+        self.assertEqual(DEFAULT_MAX_PINNED_CHECKPOINT_BYTES, 4_294_967_296)
+        self.assertEqual((str(_PinnedReadError("reason")), str(_PinnedReadError("reason", "detail"))),
+                         ("reason", "detail"))
+        self.assertEqual(str(CheckpointDurabilityError("message", path="p")), "message")
+
+    def test_unusable_manifest_file_is_a_controlled_refusal(self) -> None:
+        mgr = self._make_manager()
+        model = self._saved_run(mgr)
+        state, path = self._state(mgr), self.root / GENERATION_MANIFEST_NAME
+        good = path.read_bytes()
+        path.write_bytes(good + b" " * (65_536 - len(good)))  # exactly the limit
+        self.assertEqual(self._make_manager()._restore_best_metric(state), (True, "restored"))
+        path.write_bytes(good + b" " * (65_537 - len(good)))
+        self.assertEqual(self._make_manager()._restore_best_metric(state),
+                         (False, "generation_manifest_invalid"))
+        # The next save replaces the unusable manifest and pins only its own file.
+        mgr.save_best_model_checkpoint(model=model, metric_value=0.1, metric_name="v", epoch=1)
+        self.assertIsNone(self._manifest()["files"]["resume_last.pt"])
+        path.unlink()
+        path.mkdir()
+        self.assertEqual(self._make_manager()._restore_best_metric(state),
+                         (False, "generation_manifest_invalid"))
+
+    def test_pinned_read_closes_its_descriptor(self) -> None:
+        self.root.mkdir(parents=True)
+        path = self.root / "f"
+        path.write_bytes(b"abc")
+        opened: list[int] = []
+        real_open = os.open
+
+        def spy(target: Any, flags: int) -> int:
+            opened.append(real_open(target, flags))
+            return opened[-1]
+
+        with mock.patch("checkpoint_integration_hex_v3.os.open", side_effect=spy):
+            _read_regular_file_once(path, max_bytes=3)
+            with mock.patch("checkpoint_integration_hex_v3.os.read", side_effect=OSError(errno.EIO, "x")):
+                self.assertEqual(self._refusal(path), "unreadable")
+        self.assertEqual(len(opened), 2)
+        for fd in opened:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    # -- manifest: each field on its own ------------------------------------------
+
+    def test_every_manifest_field_is_checked_on_its_own(self) -> None:
+        self._saved_run(self._make_manager())
+        good = self._manifest()
+        parse = _parse_generation_manifest
+        self.assertEqual(parse(json.dumps(good).encode()), good)
+        digest = good["files"]["best.pt"]["sha256"]
+
+        def best(entry: Any) -> dict:
+            return dict(good, files=dict(good["files"], **{"best.pt": entry}))
+
+        def without(key: str) -> dict:
+            return {k: v for k, v in good.items() if k != key}
+
+        cases: list[tuple[str, Any, str]] = [
+            ("not an object", [good], "top-level keys"),
+            ("missing key", without("run_id"), "top-level keys"),
+            ("format", dict(good, format="x"), "format/version"),
+            ("version", dict(good, version=2), "format/version"),
+            ("version true", dict(good, version=True), "format/version"),
+            ("id not text", dict(good, generation_id=5), "generation_id"),
+            ("id short", dict(good, generation_id="a" * 31), "generation_id"),
+            ("id long", dict(good, generation_id="a" * 33), "generation_id"),
+            ("id not hex", dict(good, generation_id="g" * 32), "generation_id"),
+            ("run id not text", dict(good, run_id=5), "run_id"),
+            ("run id empty", dict(good, run_id=""), "run_id"),
+            ("files not an object", dict(good, files=["best.pt", "resume_last.pt"]), "files keys"),
+            ("files incomplete", dict(good, files={"best.pt": None}), "files keys"),
+            ("entry not an object", best("x"), "best.pt"),
+            ("entry without digest", best({"size": 1}), "best.pt"),
+            ("digest short", best({"sha256": digest[:-1], "size": 1}), "best.pt"),
+            ("digest upper case", best({"sha256": "A" * 64, "size": 1}), "best.pt"),
+            ("size text", best({"sha256": digest, "size": "1"}), "best.pt"),
+            ("size true", best({"sha256": digest, "size": True}), "best.pt"),
+            ("size negative", best({"sha256": digest, "size": -1}), "best.pt"),
+        ]
+        for name, doc, detail in cases:
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(_PinnedReadError, detail) as ctx:
+                    parse(json.dumps(doc).encode())
+                self.assertEqual(ctx.exception.reason, "generation_manifest_invalid")
+        for name, raw in (("not JSON", b"{"), ("not UTF-8", b"\xff\xfe")):
+            with self.subTest(case=name):
+                with self.assertRaises(_PinnedReadError) as ctx:
+                    parse(raw)
+                self.assertEqual(ctx.exception.reason, "generation_manifest_invalid")
+        self.assertIsNone(parse(json.dumps(best(None)).encode())["files"]["best.pt"])
+        empty = {"sha256": digest, "size": 0}
+        self.assertEqual(parse(json.dumps(best(empty)).encode())["files"]["best.pt"], empty)
+
+    # -- writer ----------------------------------------------------------------
+
+    def test_failed_write_removes_its_temp_file_and_reraises(self) -> None:
+        target = self.root / "x.pt"
+        AtomicCheckpointWriter.save_torch_payload_atomic(target, {"a": 1})
+        before = target.read_bytes()
+        with mock.patch("checkpoint_integration_hex_v3.os.replace", side_effect=OSError(errno.EIO, "x")):
+            with self.assertRaises(OSError) as ctx:
+                AtomicCheckpointWriter.save_torch_payload_atomic(target, {"a": 2})
+        self.assertNotIsInstance(ctx.exception, CheckpointDurabilityError)
+        self.assertEqual([p.name for p in self.root.iterdir()], ["x.pt"])
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_pin_describes_the_written_file_and_nothing_else(self) -> None:
+        pin: dict[str, Any] = {"stale": 1}
+        path = AtomicCheckpointWriter.save_torch_payload_atomic(
+            self.root / "x.pt", {"a": torch.zeros(400_000)}, pin=pin)  # > 1 MiB
+        data = Path(path).read_bytes()
+        self.assertGreater(len(data), 1 << 20)
+        self.assertEqual(pin, {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync is POSIX-only")
+    def test_replaced_file_is_pinned_although_its_durability_error_is_raised(self) -> None:
+        # Without the republished pin the manifest still names the OLD bytes,
+        # and a resume refuses the valid new best.pt.
+        mgr = self._make_manager()
+        model = self._saved_run(mgr, 0.4)
+        real = AtomicCheckpointWriter.save_torch_payload_atomic
+
+        def replaced_but_not_durable(path: Any, payload: Any, *, pin: Any = None) -> str:
+            written = real(path, payload, pin=pin)
+            raise CheckpointDurabilityError("injected", path=written)
+
+        optimizer = build_test_optimizer(model)
+        for name, save in (
+            ("best.pt", lambda: mgr.save_best_model_checkpoint(
+                model=model, metric_value=0.3, metric_name="v", epoch=1)),
+            ("resume_last.pt", lambda: mgr.save_resume(
+                model=model, optimizer=optimizer, epoch=1, include_python_rng=False,
+                include_numpy_rng=False)),
+        ):
+            with self.subTest(file=name):
+                old = self._manifest()["files"][name]
+                with mock.patch.object(AtomicCheckpointWriter, "save_torch_payload_atomic",
+                                       side_effect=replaced_but_not_durable):
+                    with self.assertRaises(CheckpointDurabilityError):
+                        save()
+                data = (self.root / name).read_bytes()
+                pin = self._manifest()["files"][name]
+                self.assertEqual(pin, {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+                self.assertNotEqual(pin, old)
+        self.assertEqual(mgr.best_metric_name, "v")
+        fresh = self._make_manager()
+        self.assertEqual(fresh._restore_best_metric(self._state(mgr)), (True, "restored"))
+
+    @unittest.skipUnless(os.name == "posix", "directory fsync is POSIX-only")
+    def test_content_is_synced_before_the_rename_and_the_directory_after_it(self) -> None:
+        events: list[str] = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd: int) -> None:
+            mode = os.fstat(fd)
+            events.append("sync directory" if stat.S_ISDIR(mode.st_mode) else f"sync {mode.st_size} bytes")
+            real_fsync(fd)
+
+        def replace(source: Any, target: Any) -> None:
+            events.append("rename")
+            real_replace(source, target)
+
+        with mock.patch("os.fsync", fsync), mock.patch("os.replace", replace):
+            AtomicCheckpointWriter.write_bytes_atomic(self.root / "f.json", b"12345", suffix=".json")
+        self.assertEqual(events, ["sync 5 bytes", "rename", "sync directory"])
+
+    def test_writer_leaves_no_descriptor_open(self) -> None:
+        opened: list[int] = []
+        real_open, real_mkstemp = os.open, tempfile.mkstemp
+
+        def spy_open(*args: Any, **kwargs: Any) -> int:
+            opened.append(real_open(*args, **kwargs))
+            return opened[-1]
+
+        def spy_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+            fd, name = real_mkstemp(*args, **kwargs)
+            opened.append(fd)
+            return fd, name
+
+        with mock.patch("checkpoint_integration_hex_v3.os.open", spy_open), \
+                mock.patch("checkpoint_integration_hex_v3.tempfile.mkstemp", spy_mkstemp):
+            AtomicCheckpointWriter.save_torch_payload_atomic(self.root / "x.pt", {"a": 1})
+        self.assertTrue(opened)
+        for fd in opened:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    # -- payloads and reports --------------------------------------------------------
+
+    def test_user_extra_and_ema_flag_are_recorded(self) -> None:
+        mgr = self._make_manager()
+        model = build_test_model()
+        ema = {k: v + 1 for k, v in model.state_dict().items()}
+        for metric, extra, ema_state in ((1.0, None, None), (0.5, {"note": "x"}, ema)):
+            with self.subTest(extra=extra):
+                report = mgr.save_best_model_checkpoint(
+                    model=model, metric_value=metric, metric_name="v", epoch=0,
+                    extra=extra, ema_model_state=ema_state)
+                self.assertIs(report["has_ema"], ema_state is not None)
+                mgr.save_last_model_checkpoint(model=model, epoch=0, extra=extra)
+                for path in (mgr.best_model_path, mgr.last_model_path):
+                    stored = torch.load(path, weights_only=True)["extra"]
+                    self.assertEqual(stored.get("user_extra"), extra)
+                    self.assertEqual("user_extra" in stored, extra is not None)
+
+    def test_resume_records_all_rng_states_by_default_and_says_so(self) -> None:
+        mgr = self._make_manager()
+        model = build_test_model()
+        optimizer = build_test_optimizer(model)
+        with mock.patch("checkpoint_integration_hex_v3.build_resume_payload",
+                        wraps=build_resume_payload) as build:
+            report = mgr.save_resume(model=model, optimizer=optimizer, epoch=0)
+        for name in ("include_python_rng", "include_numpy_rng", "include_torch_rng"):
+            self.assertIs(build.call_args.kwargs[name], True, name)
+        self.assertIs(report["requires_trusted_load"], True)
+        for python_rng, numpy_rng in ((True, False), (False, True), (False, False)):
+            with self.subTest(python=python_rng, numpy=numpy_rng):
+                report = mgr.save_resume(model=model, optimizer=optimizer, epoch=0,
+                                         include_python_rng=python_rng, include_numpy_rng=numpy_rng)
+                self.assertIs(report["requires_trusted_load"], python_rng or numpy_rng)
+
+    # -- load_best_model_checkpoint -------------------------------------------------------
+
+    def test_best_weights_are_loaded_unless_ema_is_asked_for(self) -> None:
+        mgr = self._make_manager()
+        model = build_test_model()
+        ema = {k: v + 1 for k, v in model.state_dict().items()}
+        mgr.save_best_model_checkpoint(model=model, metric_value=1.0, metric_name="v", epoch=0,
+                                       ema_model_state=ema)
+        for kwargs, expected, used in (({}, model.state_dict(), False),
+                                       ({"use_ema_if_available": True}, ema, True)):
+            with self.subTest(kwargs=kwargs):
+                target = build_test_model()
+                with self.assertNoLogs("checkpoint_integration_hex_v3", "WARNING"):
+                    report = mgr.load_best_model_checkpoint(model=target, **kwargs)
+                self.assertIs(report["used_ema"], used)
+                self.assertIs(report["strict"], True)
+                self.assertIs(report["has_extra"], True)
+                for key, value in target.state_dict().items():
+                    self.assertTrue(torch.equal(value, expected[key]), key)
+
+    def test_best_load_is_strict_by_default_and_reports_the_difference(self) -> None:
+        mgr = self._make_manager()
+        AtomicCheckpointWriter.save_torch_payload_atomic(
+            mgr.best_model_path, {"checkpoint_type": "best_model",
+                                  "model_state_dict": {"linear.weight": torch.ones(2, 4), "x": torch.ones(1)}})
+        with self.assertRaisesRegex(RuntimeError, "linear.bias"):
+            mgr.load_best_model_checkpoint(model=build_test_model())
+        report = mgr.load_best_model_checkpoint(model=build_test_model(), strict=False,
+                                                use_ema_if_available=True)
+        self.assertEqual(report["model_load_result"],
+                         {"missing_keys": ["linear.bias"], "unexpected_keys": ["x"]})
+        # Asked for, but the file has no EMA weights: the report must not claim them.
+        self.assertIs(report["used_ema"], False)
+        self.assertIs(report["has_extra"], False)
+
+    def test_best_load_never_unpickles_objects(self) -> None:
+        # test_best_model_loads_with_weights_only_true reads the file itself;
+        # with weights_only=False in the manager it stayed green.
+        mgr = self._make_manager()
+        model = build_test_model()
+        torch.save({"checkpoint_type": "best_model", "model_state_dict": model.state_dict(),
+                    "extra": {"note": Fraction(1, 3)}}, mgr.best_model_path)
+        with self.assertRaisesRegex(pickle.UnpicklingError, "(?i)weights.only"):
+            mgr.load_best_model_checkpoint(model=model)
+
+    def test_best_load_handles_foreign_files_as_documented(self) -> None:
+        mgr = self._make_manager()
+        model = build_test_model()
+        with self.assertRaisesRegex(FileNotFoundError, "Best-model checkpoint not found"):
+            mgr.load_best_model_checkpoint(model=model)
+        torch.save([1, 2], mgr.best_model_path)
+        with self.assertRaisesRegex(TypeError, "must be a dict"):
+            mgr.load_best_model_checkpoint(model=model)
+        torch.save({"checkpoint_type": "last_model_only", "model_state_dict": model.state_dict()},
+                   mgr.best_model_path)
+        with self.assertLogs("checkpoint_integration_hex_v3", "WARNING") as logs:
+            mgr.load_best_model_checkpoint(model=build_test_model())
+        self.assertIn("last_model_only", logs.output[0])
+        torch.save(model.state_dict(), mgr.best_model_path)  # flat state dict
+        target = build_test_model()
+        with self.assertNoLogs("checkpoint_integration_hex_v3", "WARNING"):
+            mgr.load_best_model_checkpoint(model=target)
+        self.assertTrue(torch.equal(target.linear.weight, model.linear.weight))
+
+    # -- resume: defaults, warning, restore verdicts ------------------------------------------
+
+    def test_load_resume_defaults_reach_the_loader(self) -> None:
+        mgr = self._make_manager()
+        self._saved_run(mgr)
+        model = build_test_model()
+        with mock.patch("checkpoint_integration_hex_v3.load_resume_checkpoint",
+                        wraps=load_resume_checkpoint) as load:
+            mgr.load_resume(model=model, optimizer=build_test_optimizer(model))
+        kwargs = load.call_args.kwargs
+        self.assertEqual({k: kwargs[k] for k in ("restore_rng", "strict", "trusted")},
+                         {"restore_rng": True, "strict": True, "trusted": False})
+
+    def test_only_a_refused_best_metric_is_warned_about(self) -> None:
+        def resume(root: Path) -> dict:
+            model = build_test_model()
+            return self._make_manager(root).load_resume(
+                model=model, optimizer=build_test_optimizer(model),
+                path=self.root / "resume_last.pt")
+
+        logger_name = "checkpoint_integration_hex_v3"
+        mgr = self._make_manager()
+        model = build_test_model()
+        mgr.save_resume(model=model, optimizer=build_test_optimizer(model), epoch=0,
+                        include_python_rng=False, include_numpy_rng=False)
+        with self.assertNoLogs(logger_name, "WARNING"):
+            self.assertEqual(resume(self.root)["best_metric_restore_reason"], "no_best_recorded")
+        self._saved_run(mgr)
+        with self.assertNoLogs(logger_name, "WARNING"):
+            self.assertIs(resume(self.root)["best_metric_restored"], True)
+        with self.assertLogs(logger_name, "WARNING") as logs:
+            report = resume(Path(self.tmpdir.name) / "empty")
+        self.assertIs(report["best_metric_restored"], False)
+        self.assertIn("best_checkpoint_missing", logs.output[0])
+
+    def test_every_refused_restore_says_false_and_adopts_nothing(self) -> None:
+        # The older cases compared the reason; in ten branches the verdict next
+        # to it could be True without a failing test.
+        mgr = self._make_manager()
+        self._saved_run(mgr, 0.4)
+        state = self._state(mgr)
+        manifest = self._manifest()
+
+        def pinned(payload: Any, **manifest_changes: Any) -> None:
+            torch.save(payload, mgr.best_model_path)
+            data = Path(mgr.best_model_path).read_bytes()
+            pin = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+            doc = dict(manifest, files=dict(manifest["files"], **{"best.pt": pin}), **manifest_changes)
+            (self.root / GENERATION_MANIFEST_NAME).write_text(json.dumps(doc), encoding="utf-8")
+
+        good = torch.load(mgr.best_model_path, weights_only=True)
+
+        def extra(**changes: Any) -> dict:
+            return dict(good, extra=dict(good["extra"], **changes))
+
+        def without(key: str) -> dict:
+            return dict(good, extra={k: v for k, v in good["extra"].items() if k != key})
+
+        def verdict(record: Any, **kwargs: Any) -> tuple[bool, str]:
+            fresh = self._make_manager(**kwargs)
+            result = fresh._restore_best_metric(record)
+            if not result[0]:
+                self.assertIsNone(fresh.best_metric_value)
+                self.assertIsNone(fresh.best_metric_name)
+            return result
+
+        for name, record, reason in (
+            ("no record", None, "absent"),
+            ("no best", dict(state, best_metric_value=None), "no_best_recorded"),
+            ("mode", dict(state, best_policy_mode="max"), "policy_mode_mismatch"),
+            ("nan", dict(state, best_metric_value=float("nan")), "invalid_record"),
+            ("text", dict(state, best_metric_value="x"), "invalid_record"),
+            ("other run", dict(state, run_id="other"), "run_id_mismatch"),
+            ("other metric", dict(state, best_metric_name="w"), "metric_name_mismatch"),
+            ("record better than file", dict(state, best_metric_value=0.3), "best_checkpoint_mismatch"),
+        ):
+            with self.subTest(record=name):
+                self.assertEqual(verdict(record), (False, reason))
+        self.assertEqual(self._make_manager()._restore_best_metric(state, metric_name="w"),
+                         (False, "metric_name_mismatch"))
+        for name, payload, reason in (
+            ("other type", dict(good, checkpoint_type="last_model_only"), "best_checkpoint_mismatch"),
+            ("no extra", {"checkpoint_type": "best_model"}, "best_checkpoint_unreadable"),
+            ("nan metric", extra(metric_value=float("nan")), "best_checkpoint_unreadable"),
+            ("no run id", without("run_id"), "run_id_mismatch"),
+            ("other run id", extra(run_id="other"), "run_id_mismatch"),
+            ("other metric name", extra(metric_name="w"), "metric_name_mismatch"),
+            ("other mode", extra(best_policy={"mode": "max"}), "policy_mode_mismatch"),
+            ("worse", extra(metric_value=0.5), "best_checkpoint_mismatch"),
+        ):
+            with self.subTest(payload=name):
+                pinned(payload)
+                self.assertEqual(verdict(state), (False, reason))
+        # A record without a run id matches no file, not even one without an id.
+        pinned(without("run_id"))
+        self.assertEqual(verdict(dict(state, run_id=None)), (False, "run_id_mismatch"))
+        # Control: the same path accepts the good payload, also without the
+        # policy field that older files lack, up to exactly the size limit.
+        pinned(without("best_policy"))
+        size = os.path.getsize(mgr.best_model_path)
+        self.assertEqual(verdict(state), (True, "restored"))
+        self.assertEqual(verdict(state, max_pinned_checkpoint_bytes=size), (True, "restored"))
+        self.assertEqual(verdict(state, max_pinned_checkpoint_bytes=size - 1),
+                         (False, "best_checkpoint_too_large"))
+        # Longer or shorter than pinned is a digest mismatch, not "too large".
+        data = Path(mgr.best_model_path).read_bytes()
+        for changed in (data + b"x", data[:-1]):
+            Path(mgr.best_model_path).write_bytes(changed)
+            self.assertEqual(verdict(state, max_pinned_checkpoint_bytes=size),
+                             (False, "best_checkpoint_digest_mismatch"))
+
+    def test_equal_best_is_restored_in_max_mode_too(self) -> None:
+        policy = BestCheckpointPolicy(mode="max")
+        mgr = self._make_manager(best_policy=policy)
+        self._saved_run(mgr, 0.4)
+        self.assertEqual(self._make_manager(best_policy=policy)._restore_best_metric(self._state(mgr)),
+                         (True, "restored"))
+
+    def test_correctly_pinned_best_is_still_loaded_weights_only(self) -> None:
+        # The pin proves who wrote the bytes, not that unpickling them is safe.
+        mgr = self._make_manager()
+        self._saved_run(mgr)
+        with mock.patch("checkpoint_integration_hex_v3.torch.load", wraps=torch.load) as load:
+            self.assertEqual(self._make_manager()._restore_best_metric(self._state(mgr)),
+                             (True, "restored"))
+        modes = [c.kwargs["weights_only"] for c in load.call_args_list]
+        self.assertEqual(set(modes), {True})
+
+    def test_warmstart_defaults_reach_the_loader(self) -> None:
+        mgr = self._make_manager()
+        with mock.patch("checkpoint_integration_hex_v3.load_partial_checkpoint",
+                        return_value={"ok": 1}) as load:
+            self.assertEqual(mgr.load_warmstart(model=build_test_model(), checkpoint_path="p"), {"ok": 1})
+        kwargs = load.call_args.kwargs
+        self.assertEqual(
+            {k: kwargs[k] for k in ("allow_dtype_mismatch", "strict", "skip_shape_mismatch")},
+            {"allow_dtype_mismatch": True, "strict": False, "skip_shape_mismatch": False})
+
 
 if __name__ == "__main__":
     unittest.main()

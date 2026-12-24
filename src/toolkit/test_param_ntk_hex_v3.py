@@ -3,6 +3,7 @@ coordinates, PSD, float32 cross-check and the two fail-closed guards."""
 from __future__ import annotations
 
 import unittest
+from dataclasses import FrozenInstanceError
 
 import numpy as np
 import torch
@@ -195,6 +196,87 @@ class TestCodexFollowup76(unittest.TestCase):
         self.assertEqual(pn._relative_deviation(np.zeros((2, 2)), np.zeros((2, 2))), 0.0)
         self.assertEqual(pn._relative_deviation(np.zeros((2, 2)), ref), float("inf"))
         self.assertAlmostEqual(pn._relative_deviation(1e-200 * ref, 1.1e-200 * ref), 0.1, places=12)
+
+
+class Tanh(Linear):
+    """y = tanh(A theta) with J = diag(1 - y^2) A: the finite differences have a curvature to get wrong."""
+
+    def forward(self) -> torch.Tensor:
+        return torch.tanh(self.a @ self.theta)
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23. Every older model was linear in its
+    parameters, where a one-sided or misplaced difference step is as exact as a central one."""
+
+    def setUp(self) -> None:
+        self.model = Tanh(np.random.default_rng(3).standard_normal((M, 4)))
+
+    def test_nonlinear_model_matches_the_analytic_kernel(self) -> None:
+        result = _run(self.model)
+        y = self.model().detach().numpy()
+        jac = PROJ @ ((1 - y**2)[:, None] * self.model.a.numpy())
+        np.testing.assert_allclose(result.kernel, jac @ jac.T, rtol=1e-12, atol=1e-14)
+        # central differences: error ~ step^2, far below the 1e-6 of a one-sided step
+        self.assertLess(result.fd_relative_error, 1e-8)
+        self.assertGreater(result.fd_relative_error, 0.0)
+
+    def test_fd_check_probes_around_the_measured_point_and_returns_there(self) -> None:
+        seen = []
+
+        def forward(m: torch.nn.Module) -> torch.Tensor:
+            seen.append(m.theta.detach().clone())
+            return m()
+
+        twin = pn._cast_copy(self.model, torch.float64, torch.complex128)
+        rows, _ = pn._gram_rows(twin, forward, PROJ)
+        error = pn._fd_check(twin, forward, PROJ, rows, 0, 1e-6)
+        start, plus, minus = seen
+        torch.testing.assert_close((plus + minus) / 2, start, rtol=0, atol=1e-15)
+        torch.testing.assert_close(twin.theta.detach(), start, rtol=0, atol=1e-15)
+        # the step is relative: |shift| = step * |theta|, whatever the length of the random direction
+        self.assertAlmostEqual(float((plus - start).norm() / (1e-6 * start.norm())), 1.0, places=6)
+        # and so is the error: halving the claimed rows is a deviation of one half
+        self.assertLess(error, 1e-8)
+        self.assertAlmostEqual(pn._fd_check(twin, forward, PROJ, rows / 2, 0, 1e-6), 0.5, places=6)
+        self.assertAlmostEqual(pn._fd_check(twin, lambda m: 1e3 * m(), PROJ, 5e2 * rows, 0, 1e-6), 0.5, places=6)
+
+    def test_zero_parameters_still_get_a_step(self) -> None:
+        with torch.no_grad():
+            self.model.theta.zero_()
+        jac = PROJ @ self.model.a.numpy()
+        np.testing.assert_allclose(_run(self.model).kernel, jac @ jac.T, rtol=1e-12, atol=1e-14)
+
+    def test_registered_tolerances(self) -> None:
+        # spec/PARAM_NTK_v1.md: 1e-6 / 1e-3 for the difference check, 1e-8 for the mode basis.
+        self.assertEqual((pn.FD_REL_TOL, pn.FD_REL_TOL_FLOAT32, pn.MODE_ORTHONORMAL_TOL), (1e-6, 1e-3, 1e-8))
+        self.assertEqual(pn._FD_STEP, {torch.float64: 1e-6, torch.float32: 4e-3})
+
+    def test_refusals_name_the_broken_rule(self) -> None:
+        no_parameters = torch.nn.Identity().eval()
+        nan_weights, negative = WEIGHTS.copy(), WEIGHTS.copy()
+        nan_weights[0], negative[0] = np.nan, 0.0
+        for call, exc, text in (
+            (lambda: pn.param_ntk(no_parameters, lambda m: None, MODES, WEIGHTS), pn.ParamNTKError, "no trainable"),
+            (lambda: pn.param_ntk("model", lambda m: None, MODES, WEIGHTS), TypeError, "must be a torch.nn.Module"),
+            (lambda: pn._projector(MODES[:, 0], WEIGHTS), ValueError, r"modes must be \(M, K\)"),
+            (lambda: pn._projector(MODES, WEIGHTS[:-1]), ValueError, r"weights \(M,\)"),
+            (lambda: pn._projector(MODES * np.nan, WEIGHTS), ValueError, "must be finite and weights"),
+            (lambda: pn._projector(MODES, nan_weights), ValueError, "must be finite and weights"),
+            (lambda: pn._projector(MODES, negative), ValueError, "must be finite and weights"),
+            (lambda: pn.param_ntk(self.model, lambda m: m() * np.inf, MODES, WEIGHTS), pn.ParamNTKError,
+             "forward output must be finite"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(exc, text):
+                call()
+
+    def test_the_exact_parameter_list_is_accepted_and_the_result_frozen(self) -> None:
+        result = _run(self.model, params=list(self.model.parameters()))
+        np.testing.assert_array_equal(result.kernel, _run(self.model).kernel)
+        self.assertEqual(len(pn._check_parameters(self.model, None)), 1)
+        self.assertEqual(len(pn._check_parameters(self.model, self.model.parameters())), 1)
+        with self.assertRaises(FrozenInstanceError):
+            result.policy = "other"
 
 
 if __name__ == "__main__":

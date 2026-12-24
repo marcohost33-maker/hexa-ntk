@@ -16,6 +16,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -217,6 +218,32 @@ class TestLegacyAndDiagnosis(WarmstartCase):
         report = diagnose_checkpoint_safety(path)
         self.assertIsNone(report["safe"])
         self.assertIsNotNone(report["error"])
+
+
+class TestOperatorMutantGaps(WarmstartCase):
+    """Found by scripts/operator_mutants.py (2026-12-24)."""
+
+    def test_a_missing_file_is_named(self) -> None:
+        with self.assertRaisesRegex(FileNotFoundError, "Warmstart checkpoint not found"):
+            load_partial_checkpoint(_Net(), self.dir / "missing.pt")
+
+    def test_only_a_refused_global_starts_the_whitelist_attempt(self) -> None:
+        path = self._save(_Net().state_dict())
+        with mock.patch.object(torch, "load", side_effect=RuntimeError("disk error")) as load, \
+                self.assertRaisesRegex(RuntimeError, "disk error"):
+            load_partial_checkpoint(_Net(), path)
+        self.assertEqual(load.call_count, 1)
+
+    def test_without_the_torch_helpers_nothing_is_loaded_and_nothing_is_called_safe(self) -> None:
+        path = self._save({"model_state_dict": _Net().state_dict(), "best": np.float64(0.25)})
+        with mock.patch.object(torch.serialization, "safe_globals"), \
+                mock.patch.object(torch.serialization, "get_unsafe_globals_in_checkpoint"):
+            del torch.serialization.safe_globals, torch.serialization.get_unsafe_globals_in_checkpoint
+            with self.assertRaisesRegex(Exception, "Weights only load failed"):
+                load_partial_checkpoint(_Net(), path)
+            report = diagnose_checkpoint_safety(path)
+        self.assertIsNone(report["safe"])  # unknown, not "safe"
+        self.assertIn("not available", report["error"])
 
 
 if __name__ == "__main__":

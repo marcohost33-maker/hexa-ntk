@@ -1,0 +1,1524 @@
+{
+ "script": "scripts/operator_mutants.py",
+ "script_blob": "c674053d7b1aa0d7e234b4b64e6a6dbdf071b02d",
+ "date": "2026-12-24",
+ "python": "3.12.3",
+ "torch": "2.6.0+cu124 (CPU)",
+ "numpy": "2.5.3",
+ "before": "test files of main db482c5",
+ "after": "test files with the git blobs named per module",
+ "note": "Augmented assignments (x += y; 12 mutants) were added to the script last: they are in after only, all killed. survivors_after lists every mutant no test failed on; read as questions (gap or equivalent). tests names the test modules that were run; others may cover a survivor.",
+ "modules": {
+  "abstain_gate_hex_v3": {
+   "module_blob": "327794f37cf761b556d067d8bc7b108ae3fe4e23",
+   "tests": {
+    "test_abstain_gate_hex_v3": "19be31e4562d82aa458ddb60a782e1b16a8f0228"
+   },
+   "before": {
+    "KILLED": 722,
+    "TIMEOUT": 0,
+    "SURVIVED": 68
+   },
+   "after": {
+    "KILLED": 779,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 27
+   },
+   "survivors_after": [
+    {
+     "line": 91,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 91,
+     "kind": "const",
+     "original": "16",
+     "mutated": "17"
+    },
+    {
+     "line": 144,
+     "kind": "compare",
+     "original": "0.0 < float(alpha) < 1.0",
+     "mutated": "(0.0 < (float(alpha)) <= 1.0)"
+    },
+    {
+     "line": 144,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 195,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 203,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 240,
+     "kind": "const",
+     "original": "5000",
+     "mutated": "5001"
+    },
+    {
+     "line": 276,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 291,
+     "kind": "arith",
+     "original": "depth - 1",
+     "mutated": "(depth + 1)"
+    },
+    {
+     "line": 302,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 312,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 350,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 351,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 368,
+     "kind": "compare",
+     "original": "lo < hi",
+     "mutated": "(lo <= hi)"
+    },
+    {
+     "line": 373,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 441,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 461,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 595,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 684,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 1197,
+     "kind": "compare",
+     "original": "peak <= np.finfo(float).max / (2 * values.size)",
+     "mutated": "(peak < (np.finfo(float).max / (2 * values.size)))"
+    },
+    {
+     "line": 1197,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 1199,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 1212,
+     "kind": "compare",
+     "original": "sorted_loss.max() > np.finfo(float).max / (2 * sorted_loss.size)",
+     "mutated": "((sorted_loss.max()) >= (np.finfo(float).max / (2 * sorted_loss.size)))"
+    },
+    {
+     "line": 1212,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 1236,
+     "kind": "compare",
+     "original": "peak > np.finfo(float).max / (2 * n)",
+     "mutated": "(peak >= (np.finfo(float).max / (2 * n)))"
+    },
+    {
+     "line": 1236,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 1238,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    }
+   ]
+  },
+  "benchmark_hex_v3": {
+   "module_blob": "ebebb045d3d759d44ac7491c0e32cbd8111794e3",
+   "tests": {
+    "test_benchmark_hex_v3": "b93b0027c7cb6d4f456952cb805376b149e8f015"
+   },
+   "before": {
+    "KILLED": 287,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 92
+   },
+   "after": {
+    "KILLED": 371,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 8
+   },
+   "survivors_after": [
+    {
+     "line": 146,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 432,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 450,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 569,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 579,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 585,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 631,
+     "kind": "call",
+     "original": "_validate_nonnegative_metric_vector(values, name=\"values\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 735,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    }
+   ]
+  },
+  "checkpoint_integration_hex_v3": {
+   "module_blob": "463d0c63f3616a2276e9a5a14104c74a4e3d4372",
+   "tests": {
+    "test_checkpoint_integration_hex_v3": "06a9d16ecb0c60a8cd23e31dbea985ae55c11736"
+   },
+   "before": {
+    "KILLED": 225,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 99
+   },
+   "after": {
+    "KILLED": 314,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 12
+   },
+   "survivors_after": [
+    {
+     "line": 109,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 110,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 124,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 124,
+     "kind": "const",
+     "original": "20",
+     "mutated": "21"
+    },
+    {
+     "line": 124,
+     "kind": "arith",
+     "original": "max_bytes + 1 - total",
+     "mutated": "((max_bytes + 1) + total)"
+    },
+    {
+     "line": 124,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 337,
+     "kind": "call",
+     "original": "f.flush()",
+     "mutated": "pass"
+    },
+    {
+     "line": 340,
+     "kind": "call",
+     "original": "f.seek(0)",
+     "mutated": "pass"
+    },
+    {
+     "line": 343,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 343,
+     "kind": "const",
+     "original": "20",
+     "mutated": "21"
+    },
+    {
+     "line": 516,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 516,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    }
+   ]
+  },
+  "dataloader_utils_hex_v3": {
+   "module_blob": "0b878613f3d3a63d17fb3101e096c41027f8499b",
+   "tests": {
+    "test_dataloader_utils_hex_v3": "426dbcd7c691a15331e5ed2bc8b05cacff26f849"
+   },
+   "before": {
+    "KILLED": 8,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 8
+   },
+   "after": {
+    "KILLED": 16,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 0
+   },
+   "survivors_after": []
+  },
+  "dataset_split_hex_v3": {
+   "module_blob": "37166e9d144f982cc47e9c971693e79d9b65dc5d",
+   "tests": {
+    "test_dataset_split_hex_v3": "5c15fbb1bb04909db41d1b38529167b2c2e6e2fc"
+   },
+   "before": {
+    "KILLED": 141,
+    "TIMEOUT": 0,
+    "SURVIVED": 23
+   },
+   "after": {
+    "KILLED": 161,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 3
+   },
+   "survivors_after": [
+    {
+     "line": 503,
+     "kind": "raise",
+     "original": "raise ValueError(\"Training split would be empty\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 518,
+     "kind": "raise",
+     "original": "raise ValueError(\"Training subset has zero samples\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 520,
+     "kind": "raise",
+     "original": "raise ValueError(\"Validation subset has zero samples\")",
+     "mutated": "pass"
+    }
+   ]
+  },
+  "ema_hex_v3": {
+   "module_blob": "50b41e2e8208c73b6cb5492a05c8e071e73f53ff",
+   "tests": {
+    "test_ema_hex_v3": "c16bcb091211465e2ec0846d86ccb298fe165a35"
+   },
+   "before": {
+    "KILLED": 43,
+    "TIMEOUT": 0,
+    "SURVIVED": 4
+   },
+   "after": {
+    "KILLED": 47,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 0
+   },
+   "survivors_after": []
+  },
+  "heat_operator_task_hex_v3": {
+   "module_blob": "da8fb798410bd519517a1f528ca266dcc560a696",
+   "tests": {
+    "test_heat_operator_task_hex_v3": "bbe761cc3707d7c952ffcf11bacee035f3f19155"
+   },
+   "before": {
+    "KILLED": 197,
+    "UNLOADED": 20,
+    "TIMEOUT": 0,
+    "SURVIVED": 73
+   },
+   "after": {
+    "KILLED": 249,
+    "UNLOADED": 20,
+    "TIMEOUT": 1,
+    "SURVIVED": 22
+   },
+   "survivors_after": [
+    {
+     "line": 76,
+     "kind": "return",
+     "original": "return result",
+     "mutated": "return None"
+    },
+    {
+     "line": 122,
+     "kind": "const",
+     "original": "32",
+     "mutated": "33"
+    },
+    {
+     "line": 129,
+     "kind": "const",
+     "original": "9.0",
+     "mutated": "18.0"
+    },
+    {
+     "line": 129,
+     "kind": "arith",
+     "original": "16.0 * math.pi**2",
+     "mutated": "(16.0 / (math.pi**2))"
+    },
+    {
+     "line": 129,
+     "kind": "arith",
+     "original": "math.pi**2",
+     "mutated": "(math.pi * 2)"
+    },
+    {
+     "line": 129,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 130,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 131,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 138,
+     "kind": "arith",
+     "original": "math.sqrt(cutoff) / (2.0 * math.pi)",
+     "mutated": "((math.sqrt(cutoff)) * (2.0 * math.pi))"
+    },
+    {
+     "line": 138,
+     "kind": "arith",
+     "original": "2.0 * math.pi",
+     "mutated": "(2.0 / math.pi)"
+    },
+    {
+     "line": 138,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 139,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 140,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 140,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 140,
+     "kind": "arith",
+     "original": "2 * bound + 1",
+     "mutated": "((2 * bound) - 1)"
+    },
+    {
+     "line": 140,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 304,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 305,
+     "kind": "compare",
+     "original": "neighbors >= lattice.num_nodes",
+     "mutated": "(neighbors > lattice.num_nodes)"
+    },
+    {
+     "line": 404,
+     "kind": "compare",
+     "original": "worst <= _REPRODUCIBILITY_RTOL",
+     "mutated": "(worst < _REPRODUCIBILITY_RTOL)"
+    },
+    {
+     "line": 509,
+     "kind": "arith",
+     "original": "64.0 * np.finfo(np.float64).eps * np.maximum(1.0, np.abs(values))",
+     "mutated": "((64.0 * np.finfo(np.float64).eps) / (np.maximum(1.0, np.abs(values))))"
+    },
+    {
+     "line": 510,
+     "kind": "compare",
+     "original": "values < -tolerance",
+     "mutated": "(values <= (-tolerance))"
+    },
+    {
+     "line": 543,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12"
+    }
+   ]
+  },
+  "hex_fv_solver_hex_v3": {
+   "module_blob": "9ee1435f737b56f23d1cd58511f1f1c2165cff5b",
+   "tests": {
+    "test_hex_fv_solver_hex_v3": "aa6078b3efc5b682791f4c354ebea334cf196229"
+   },
+   "before": {
+    "KILLED": 486,
+    "UNLOADED": 1,
+    "TIMEOUT": 4,
+    "SURVIVED": 83
+   },
+   "after": {
+    "KILLED": 526,
+    "UNLOADED": 1,
+    "TIMEOUT": 4,
+    "SURVIVED": 45
+   },
+   "survivors_after": [
+    {
+     "line": 65,
+     "kind": "const",
+     "original": "6",
+     "mutated": "7"
+    },
+    {
+     "line": 111,
+     "kind": "call",
+     "original": "super().__init__(message)",
+     "mutated": "pass"
+    },
+    {
+     "line": 117,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 121,
+     "kind": "boolean",
+     "original": "spec is None or spec.loader is None",
+     "mutated": "((spec is None) and (spec.loader is None))"
+    },
+    {
+     "line": 122,
+     "kind": "raise",
+     "original": "raise ImportError(f\"cannot load engine from {_ENGINE_PATH}\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 187,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 187,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 187,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 189,
+     "kind": "arith",
+     "original": "n - 1",
+     "mutated": "(n + 1)"
+    },
+    {
+     "line": 201,
+     "kind": "arith",
+     "original": "ni + nj",
+     "mutated": "(ni - nj)"
+    },
+    {
+     "line": 201,
+     "kind": "arith",
+     "original": "n - 1",
+     "mutated": "(n + 1)"
+    },
+    {
+     "line": 202,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 202,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 221,
+     "kind": "arith",
+     "original": "ni + n // 2",
+     "mutated": "(ni - (n // 2))"
+    },
+    {
+     "line": 221,
+     "kind": "arith",
+     "original": "n // 2",
+     "mutated": "(n / 2)"
+    },
+    {
+     "line": 222,
+     "kind": "arith",
+     "original": "ni - n // 2",
+     "mutated": "(ni + (n // 2))"
+    },
+    {
+     "line": 222,
+     "kind": "arith",
+     "original": "n // 2",
+     "mutated": "(n / 2)"
+    },
+    {
+     "line": 229,
+     "kind": "const",
+     "original": "8",
+     "mutated": "9"
+    },
+    {
+     "line": 281,
+     "kind": "arith",
+     "original": "n - 1",
+     "mutated": "(n + 1)"
+    },
+    {
+     "line": 290,
+     "kind": "const",
+     "original": "16",
+     "mutated": "17"
+    },
+    {
+     "line": 297,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 297,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 297,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 302,
+     "kind": "boolean",
+     "original": "np.any(index < 0) or not np.array_equal(fine.coords[index], coarse.coords)",
+     "mutated": "((np.any(index < 0)) and (not np.array_equal(fine.coords[index], coarse.coords)))"
+    },
+    {
+     "line": 303,
+     "kind": "raise",
+     "original": "raise ValueError(  # pragma: no cover - would mean a platform that breaks IEEE scaling\n            f\"nested_node_index: the {domain} nodes of n={coarse_n} are not bitwise nodes of n={fine_n}\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 411,
+     "kind": "arith",
+     "original": "slot + 3",
+     "mutated": "(slot - 3)"
+    },
+    {
+     "line": 430,
+     "kind": "arith",
+     "original": "slot + 3",
+     "mutated": "(slot - 3)"
+    },
+    {
+     "line": 511,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 511,
+     "kind": "arith",
+     "original": "1.0 - dt * largest",
+     "mutated": "(1.0 + (dt * largest))"
+    },
+    {
+     "line": 511,
+     "kind": "arith",
+     "original": "dt * largest",
+     "mutated": "(dt / largest)"
+    },
+    {
+     "line": 512,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 579,
+     "kind": "const",
+     "original": "900",
+     "mutated": "901"
+    },
+    {
+     "line": 587,
+     "kind": "compare",
+     "original": "squared >= _CG_SAFE_SQUARED_NORM",
+     "mutated": "(squared > _CG_SAFE_SQUARED_NORM)"
+    },
+    {
+     "line": 590,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 739,
+     "kind": "compare",
+     "original": "best_relative <= terms[\"tol_eff\"]",
+     "mutated": "(best_relative < (terms[\"tol_eff\"]))"
+    },
+    {
+     "line": 754,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 769,
+     "kind": "compare",
+     "original": "_norm2(r, rr_new) > rtol * b_norm",
+     "mutated": "((_norm2(r, rr_new)) >= (rtol * b_norm))"
+    },
+    {
+     "line": 769,
+     "kind": "arith",
+     "original": "rtol * b_norm",
+     "mutated": "(rtol / b_norm)"
+    },
+    {
+     "line": 782,
+     "kind": "compare",
+     "original": "relative <= rtol",
+     "mutated": "(relative < rtol)"
+    },
+    {
+     "line": 785,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 794,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 795,
+     "kind": "return",
+     "original": "return give_up(_cg_underflow(best, exponent, best_relative, iteration), \"underflow\")",
+     "mutated": "return None"
+    },
+    {
+     "line": 803,
+     "kind": "boolean",
+     "original": "v2 and math.isfinite(rr_end)",
+     "mutated": "(v2 or (math.isfinite(rr_end)))"
+    },
+    {
+     "line": 805,
+     "kind": "compare",
+     "original": "relative_end <= rtol",
+     "mutated": "(relative_end < rtol)"
+    },
+    {
+     "line": 807,
+     "kind": "compare",
+     "original": "relative_end < best_relative",
+     "mutated": "(relative_end <= best_relative)"
+    }
+   ]
+  },
+  "linear_baseline_hex_v3": {
+   "module_blob": "3d8dec7ff78f9d67b23c5d40c756ef1d819735d9",
+   "tests": {
+    "test_linear_baseline_hex_v3": "a8fe544cc74f9fd20d5d26c6a096c394dcd1a979"
+   },
+   "before": {
+    "KILLED": 165,
+    "TIMEOUT": 0,
+    "SURVIVED": 20
+   },
+   "after": {
+    "KILLED": 184,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "survivors_after": [
+    {
+     "line": 129,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    }
+   ]
+  },
+  "ntk_trajectory_hex_v3": {
+   "module_blob": "385136bcd88f3dadc7ea5aef409c395e4e5c7c2a",
+   "tests": {
+    "test_ntk_trajectory_hex_v3": "302decab56c270ccf2f0b777f93a48a1a1296d03"
+   },
+   "before": {
+    "KILLED": 323,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 64
+   },
+   "after": {
+    "KILLED": 381,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 8
+   },
+   "survivors_after": [
+    {
+     "line": 250,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None"
+    },
+    {
+     "line": 282,
+     "kind": "compare",
+     "original": "budget[1] > _METADATA_MAX_BYTES",
+     "mutated": "((budget[1]) >= _METADATA_MAX_BYTES)"
+    },
+    {
+     "line": 300,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 301,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 451,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 536,
+     "kind": "arith",
+     "original": "c / scale",
+     "mutated": "(c * scale)"
+    },
+    {
+     "line": 711,
+     "kind": "call",
+     "original": "_check_state(snapshot, reference, step)",
+     "mutated": "pass"
+    },
+    {
+     "line": 713,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    }
+   ]
+  },
+  "operator_adapter_hex_v3": {
+   "module_blob": "01a18fba116ddcbc569c4b1a8dc6dd8eea2f596d",
+   "tests": {
+    "test_operator_adapter_hex_v3": "f3926be36eab1fff299321d8712f9d5c5269fd70"
+   },
+   "before": {
+    "KILLED": 105,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 16
+   },
+   "after": {
+    "KILLED": 119,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 2
+   },
+   "survivors_after": [
+    {
+     "line": 107,
+     "kind": "raise",
+     "original": "raise RuntimeError(f\"Unreachable model_type branch: {self.model_type}\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 133,
+     "kind": "raise",
+     "original": "raise RuntimeError(f\"Unreachable model_type branch: {self.model_type}\")",
+     "mutated": "pass"
+    }
+   ]
+  },
+  "param_ntk_hex_v3": {
+   "module_blob": "286411bb62366d4b78905a85f82246543d23a8b4",
+   "tests": {
+    "test_param_ntk_hex_v3": "c99e2f2a78c423b7fa18a762c73025ea86704740"
+   },
+   "before": {
+    "KILLED": 90,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 29
+   },
+   "after": {
+    "KILLED": 113,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 6
+   },
+   "survivors_after": [
+    {
+     "line": 108,
+     "kind": "compare",
+     "original": "np.max(np.abs(gram - np.eye(phi.shape[1]))) <= MODE_ORTHONORMAL_TOL",
+     "mutated": "((np.max(np.abs(gram - np.eye(phi.shape[1])))) < MODE_ORTHONORMAL_TOL)"
+    },
+    {
+     "line": 126,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 169,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 181,
+     "kind": "const",
+     "original": "1e-300",
+     "mutated": "2e-300"
+    },
+    {
+     "line": 194,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 223,
+     "kind": "compare",
+     "original": "fd_error <= tol",
+     "mutated": "(fd_error < tol)"
+    }
+   ]
+  },
+  "phase1_envelope_hex_v3": {
+   "module_blob": "4ede157824432c6fa7b82b362ad72372ced890d7",
+   "tests": {
+    "test_phase1_envelope_hex_v3": "dbff67ce7037a7d2a1c583f2258d46a1f304a057"
+   },
+   "before": {
+    "KILLED": 108,
+    "TIMEOUT": 0,
+    "SURVIVED": 45
+   },
+   "after": {
+    "KILLED": 148,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 5
+   },
+   "survivors_after": [
+    {
+     "line": 154,
+     "kind": "boolean",
+     "original": "not math.isfinite(total) or total <= 0",
+     "mutated": "((not math.isfinite(total)) and (total <= 0))"
+    },
+    {
+     "line": 154,
+     "kind": "compare",
+     "original": "total <= 0",
+     "mutated": "(total < 0)"
+    },
+    {
+     "line": 154,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 155,
+     "kind": "raise",
+     "original": "raise EvidenceError(\"invalid projected time\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 209,
+     "kind": "const",
+     "original": "65537",
+     "mutated": "65538"
+    }
+   ]
+  },
+  "preapproval_budget_hex_v3": {
+   "module_blob": "2cd4b75d7c1e550033d0ea8ff87288f9726293e5",
+   "tests": {
+    "test_preapproval_budget_hex_v3": "9f6a7096831759018a5bbe61fa9f2eb9c0dc6f27",
+    "test_preapproval_pr91_contract_v2": "369d8072c903d09648c0a759388bdd976f849030"
+   },
+   "before": {
+    "KILLED": 280,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 107
+   },
+   "after": {
+    "KILLED": 369,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 18
+   },
+   "survivors_after": [
+    {
+     "line": 78,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 103,
+     "kind": "const",
+     "original": "3600.0",
+     "mutated": "7200.0"
+    },
+    {
+     "line": 148,
+     "kind": "const",
+     "original": "1e-11",
+     "mutated": "2e-11"
+    },
+    {
+     "line": 148,
+     "kind": "const",
+     "original": "1e-8",
+     "mutated": "2e-08"
+    },
+    {
+     "line": 156,
+     "kind": "const",
+     "original": "1e-11",
+     "mutated": "2e-11"
+    },
+    {
+     "line": 156,
+     "kind": "const",
+     "original": "1e-8",
+     "mutated": "2e-08"
+    },
+    {
+     "line": 336,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 357,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12"
+    },
+    {
+     "line": 357,
+     "kind": "const",
+     "original": "1e-9",
+     "mutated": "2e-09"
+    },
+    {
+     "line": 379,
+     "kind": "compare",
+     "original": "len(raw) > MAX_SOURCE_BYTES",
+     "mutated": "((len(raw)) >= MAX_SOURCE_BYTES)"
+    },
+    {
+     "line": 407,
+     "kind": "const",
+     "original": "1000000",
+     "mutated": "1000001"
+    },
+    {
+     "line": 408,
+     "kind": "raise",
+     "original": "raise EvidenceError(\"positive control invalid\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 420,
+     "kind": "const",
+     "original": "1e-10",
+     "mutated": "2e-10"
+    },
+    {
+     "line": 420,
+     "kind": "const",
+     "original": "1e-10",
+     "mutated": "2e-10"
+    },
+    {
+     "line": 460,
+     "kind": "arith",
+     "original": "MAX_SOURCE_BYTES + 1",
+     "mutated": "(MAX_SOURCE_BYTES - 1)"
+    },
+    {
+     "line": 460,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 464,
+     "kind": "arith",
+     "original": "MAX_SOURCE_BYTES + 1",
+     "mutated": "(MAX_SOURCE_BYTES - 1)"
+    },
+    {
+     "line": 464,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    }
+   ]
+  },
+  "reference_spec_hex_v3": {
+   "module_blob": "4178889f182d4a235a4e648be446e93898ed9c43",
+   "tests": {
+    "test_reference_spec_hex_v3": "098a24cd9e6e90f196746dbffa2db6c2d8785b98"
+   },
+   "before": {
+    "KILLED": 136,
+    "TIMEOUT": 0,
+    "SURVIVED": 70
+   },
+   "after": {
+    "KILLED": 201,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 5
+   },
+   "survivors_after": [
+    {
+     "line": 158,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12"
+    },
+    {
+     "line": 165,
+     "kind": "compare",
+     "original": "d21 > 0.0",
+     "mutated": "(d21 >= 0.0)"
+    },
+    {
+     "line": 165,
+     "kind": "compare",
+     "original": "d32 > 0.0",
+     "mutated": "(d32 >= 0.0)"
+    },
+    {
+     "line": 233,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12"
+    },
+    {
+     "line": 394,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None"
+    }
+   ]
+  },
+  "resume_utils_hex_v3": {
+   "module_blob": "997a8975d1408daca9c18349ca7299ca7a1e70dc",
+   "tests": {
+    "test_resume_utils_hex_v3": "e8f72d0d4f19979fda77b72201267be46a64e24f",
+    "test_resume_utils_cov_hex_v3": "71feff6a1998ffbb89c7a84031eebbf2f1c559a6"
+   },
+   "before": {
+    "KILLED": 132,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 17
+   },
+   "after": {
+    "KILLED": 148,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "survivors_after": [
+    {
+     "line": 64,
+     "kind": "boolean",
+     "original": "callable(item) and getattr(value, \"shape\", None) is not None",
+     "mutated": "((callable(item)) or (getattr(value, \"shape\", None) is not None))"
+    }
+   ]
+  },
+  "spectral_audit_hex_v3": {
+   "module_blob": "32d9ee2a5969b90ad30870b500badc222894e095",
+   "tests": {
+    "test_spectral_audit_hex_v3": "fa72afeed0b3b28b7cf416d52253e93f0ef489e0",
+    "test_spectral_audit_oracles_hex_v3": "2312f4ebc190d2789bc5176846b8f130cf750e8b",
+    "test_linear_baseline_hex_v3": "a8fe544cc74f9fd20d5d26c6a096c394dcd1a979"
+   },
+   "before": {
+    "KILLED": 339,
+    "UNLOADED": 62,
+    "TIMEOUT": 0,
+    "SURVIVED": 61
+   },
+   "after": {
+    "KILLED": 380,
+    "UNLOADED": 62,
+    "TIMEOUT": 0,
+    "SURVIVED": 21
+   },
+   "survivors_after": [
+    {
+     "line": 242,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 247,
+     "kind": "compare",
+     "original": "defect <= tol",
+     "mutated": "(defect < tol)"
+    },
+    {
+     "line": 377,
+     "kind": "call",
+     "original": "budget.require(2 * k + 1)",
+     "mutated": "pass"
+    },
+    {
+     "line": 377,
+     "kind": "arith",
+     "original": "2 * k",
+     "mutated": "(2 / k)"
+    },
+    {
+     "line": 377,
+     "kind": "arith",
+     "original": "2 * k + 1",
+     "mutated": "((2 * k) - 1)"
+    },
+    {
+     "line": 377,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 438,
+     "kind": "call",
+     "original": "budget.require(k)",
+     "mutated": "pass"
+    },
+    {
+     "line": 448,
+     "kind": "call",
+     "original": "budget.require(k + 1)",
+     "mutated": "pass"
+    },
+    {
+     "line": 448,
+     "kind": "arith",
+     "original": "k + 1",
+     "mutated": "(k - 1)"
+    },
+    {
+     "line": 448,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 471,
+     "kind": "compare",
+     "original": "denom > 0.0",
+     "mutated": "(denom >= 0.0)"
+    },
+    {
+     "line": 471,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 479,
+     "kind": "compare",
+     "original": "scale > 0.0",
+     "mutated": "(scale >= 0.0)"
+    },
+    {
+     "line": 479,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 480,
+     "kind": "compare",
+     "original": "scale > 0.0",
+     "mutated": "(scale >= 0.0)"
+    },
+    {
+     "line": 549,
+     "kind": "compare",
+     "original": "defect <= tol",
+     "mutated": "(defect < tol)"
+    },
+    {
+     "line": 586,
+     "kind": "compare",
+     "original": "den > 0.0",
+     "mutated": "(den >= 0.0)"
+    },
+    {
+     "line": 586,
+     "kind": "compare",
+     "original": "den > 0.0",
+     "mutated": "(den >= 0.0)"
+    },
+    {
+     "line": 586,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 594,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 595,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    }
+   ]
+  },
+  "stress_hex_v3": {
+   "module_blob": "0d1a68fa316aa59086347816872995c533985d60",
+   "tests": {
+    "test_stress_hex_v3": "335b019c04ff97d757b71aebf7e6fd54dfbd0ce7"
+   },
+   "before": {
+    "KILLED": 120,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 49
+   },
+   "after": {
+    "KILLED": 165,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 4
+   },
+   "survivors_after": [
+    {
+     "line": 123,
+     "kind": "raise",
+     "original": "raise TypeError(\"metadata must be a mapping\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 126,
+     "kind": "raise",
+     "original": "raise TypeError(\"metadata must be a mapping\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 412,
+     "kind": "raise",
+     "original": "raise ValueError(\"error_metric_name must be a non-empty string\")",
+     "mutated": "pass"
+    },
+    {
+     "line": 414,
+     "kind": "raise",
+     "original": "raise ValueError(\"baseline_case_id must be a non-empty string\")",
+     "mutated": "pass"
+    }
+   ]
+  },
+  "warmstart_utils_hex_v3": {
+   "module_blob": "370603f815c0cd9efb9787e9bcd4bdd021ed23d7",
+   "tests": {
+    "test_warmstart_utils_hex_v3": "4347034726731a40aa40f61a76a17b38fc1d28e2",
+    "test_warmstart_utils_cov_hex_v3": "4f5f4692a2b43379e7c4f0ed285c1d69b6fcee19"
+   },
+   "before": {
+    "KILLED": 57,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 5
+   },
+   "after": {
+    "KILLED": 62,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "survivors_after": [
+    {
+     "line": 174,
+     "kind": "call",
+     "original": "origins.clear()",
+     "mutated": "pass"
+    }
+   ]
+  }
+ }
+}

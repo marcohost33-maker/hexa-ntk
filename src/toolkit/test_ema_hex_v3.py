@@ -378,5 +378,32 @@ class TestLoadEmaStatePaths(unittest.TestCase):
             load_ema_state(create_ema_model(DummyModel()), {"weights": {}})
 
 
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: each test kills a survivor."""
+
+    def test_decay_just_above_one_or_infinite_rejected(self) -> None:
+        for bad in (1.0 + 1e-12, 1.5, 2.0, -1e-12):
+            with self.subTest(decay=bad), self.assertRaisesRegex(ValueError, "decay must be"):
+                create_ema_model(DummyModel(), decay=bad)
+
+    def test_default_decay_is_the_documented_one(self) -> None:
+        model = DummyModel()
+        ema = create_ema_model(model)
+        ema.update_parameters(model)                       # the first update copies
+        before = ema.module.linear.weight.detach().clone()
+        with torch.no_grad():
+            model.linear.weight.add_(1.0)
+        ema.update_parameters(model)
+        expected = 0.9999 * before + (1.0 - 0.9999) * model.linear.weight.detach()
+        torch.testing.assert_close(ema.module.linear.weight.detach(), expected, rtol=0, atol=1e-6)
+        self.assertGreater(float((ema.module.linear.weight - before).abs().max()), 5e-5)
+
+    def test_scalar_fallback_formula_with_a_nonzero_average(self) -> None:
+        with mock.patch.object(torch.optim.swa_utils, "get_ema_multi_avg_fn", side_effect=AttributeError):
+            ema = create_ema_model(DummyModel(), decay=0.75)
+        got = ema.avg_fn(torch.tensor([4.0, -2.0]), torch.tensor([8.0, 6.0]), 3)
+        torch.testing.assert_close(got, torch.tensor([5.0, 0.0]), rtol=0, atol=0)
+
+
 if __name__ == "__main__":
     unittest.main()

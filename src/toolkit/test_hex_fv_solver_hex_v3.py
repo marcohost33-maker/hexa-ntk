@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import unittest
+from dataclasses import FrozenInstanceError
 from unittest import mock
 
 import numpy as np
@@ -1113,6 +1114,142 @@ class TestConjugateGradientV2(unittest.TestCase):
         self.assertEqual(i2["status"], "converged")
         with self.assertRaises(ValueError):
             solve_steady_diffusion(lat, c, f, stopping="v3")
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 83 of 574 mutants survived here.
+
+    Not every survivor is a gap. ``positivity_max_dt`` ends in a loop that shrinks dt while
+    1 - dt * |a_ii| < 0: for round-to-nearest x * (1 / x) is 1 or 1 - 2^-53, never above 1, so
+    the loop body is unreachable and its mutants are equivalent. The same holds for index
+    shifts by n / 2 with either sign on the torus (they agree modulo n).
+    """
+
+    def test_symmetry_holds_on_the_edges_into_node_zero(self) -> None:
+        # On the triangle no slot 0-2 edge ends in node 0, on the torus three do.
+        lattice = torus_hex_lattice(6)
+        calls = iter(range(6))
+        conductance = edge_conductances(lattice, lambda xy: np.full(len(xy), 1.0 + next(calls)))
+        for slot in range(3):
+            node = int(np.flatnonzero(lattice.neighbors[:, slot] == 0)[0])
+            self.assertEqual(conductance[node, slot], conductance[0, slot + 3])
+            with self.subTest(slot=slot):
+                asymmetric = np.ones(lattice.neighbors.shape)
+                asymmetric[0, slot + 3] = 2.0
+                with self.assertRaisesRegex(ValueError, "must be symmetric"):
+                    assemble_hex_operator(lattice, asymmetric)
+
+    def test_lattices_are_read_only_records(self) -> None:
+        for lattice in (torus_hex_lattice(4), triangle_hex_lattice(4)):
+            with self.subTest(domain=lattice.domain):
+                self.assertFalse(lattice.coords.flags.writeable or lattice.neighbors.flags.writeable)
+                with self.assertRaises(FrozenInstanceError):
+                    lattice.n = 5
+                self.assertEqual(len({lattice, lattice}), 1)  # identity semantics: arrays have no truth value
+
+    def test_the_bound_is_exact_where_binary64_is(self) -> None:
+        self.assertEqual(positivity_max_dt([-4.0, -2.0], np.ones((2, 6))), 0.25)
+        for x in np.random.default_rng(5).uniform(1.0, 2.0, 2000):  # the fact quoted in the class docstring
+            self.assertLessEqual((1.0 / float(x)) * float(x), 1.0)
+
+    def test_refusals_name_the_broken_rule(self) -> None:
+        lattice = triangle_hex_lattice(4)
+        b, identity = np.ones(3), (lambda v: v)
+        for call, exc, text in (
+            (lambda: edge_conductances(lattice, 1.0), TypeError, "kappa must be callable"),
+            (lambda: edge_conductances(lattice, lambda xy: 1.0), ValueError, "kappa must return shape"),
+            (lambda: assemble_hex_operator(lattice, 10**400), ValueError, "kappa must fit in a finite float"),
+            (lambda: positivity_max_dt(np.ones((2, 2)), np.ones((2, 6))), ValueError, "non-empty 1-D"),
+            (lambda: positivity_max_dt([], np.ones((0, 6))), ValueError, "non-empty 1-D"),
+            (lambda: conjugate_gradient(1.0, b, rtol=1e-6, maxiter=5), TypeError, "apply_a must be callable"),
+            (lambda: conjugate_gradient(identity, b, rtol=1e-6, maxiter=5, stopping="v2", floor_factor=8), TypeError,
+             "needs a callable apply_abs_a"),
+            (lambda: conjugate_gradient(identity, [], rtol=1e-6, maxiter=5), ValueError, "b must be a non-empty"),
+            (lambda: conjugate_gradient(identity, b, rtol=1e-6, maxiter=5, x0=np.ones(1)), ValueError, "x0 must be"),
+            (lambda: conjugate_gradient(identity, b, rtol=1e-6, maxiter=5, x0=b * np.nan), ValueError, "x0 must be"),
+            (lambda: conjugate_gradient(np.zeros_like, b, rtol=1e-6, maxiter=5), ValueError, "non-positive curvature"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(exc, text):
+                call()
+
+    def test_floor_factor_one_is_allowed(self) -> None:
+        for factor in (1.0, 1.5):
+            _, info = conjugate_gradient(lambda v: v, np.ones(3), rtol=1e-6, maxiter=5, stopping="v2",
+                                         apply_abs_a=lambda v: v, floor_factor=factor)
+            self.assertEqual(info["status"], "converged")
+
+    def test_a_non_finite_residual_is_reported_wherever_it_appears(self) -> None:
+        def answers(*values: np.ndarray):
+            queue = iter(values)
+            return lambda v: next(queue)
+
+        b = np.array([1.0, 0.0])  # scaled by CG to [0.5, 0]
+        inf = np.full(2, np.inf)
+        for name, apply_a, x0, iterations in (
+            ("start", answers(inf), np.ones(2), None),
+            ("recursion", answers(np.array([1.0, 1e200])), None, 1),  # curvature 0.5, but (alpha 1e200)^2 = inf
+            ("true residual", answers(np.array([0.5, 0.0]), inf), None, 1),
+        ):
+            with self.subTest(at=name), np.errstate(all="ignore"):
+                with self.assertRaisesRegex(ConvergenceError, "non-finite residual") as caught:
+                    conjugate_gradient(apply_a, b, rtol=1e-6, maxiter=5, x0=x0)
+                self.assertEqual(caught.exception.iterations, iterations)
+                if iterations:
+                    np.testing.assert_array_equal(caught.exception.best, [0.0, 0.0])
+                    self.assertEqual(caught.exception.best_relative_residual, 1.0)
+
+    def test_a_start_exactly_at_the_tolerance_is_converged(self) -> None:
+        x, info = conjugate_gradient(lambda v: v, np.ones(1), rtol=2.0**-10, maxiter=5, x0=np.array([1 - 2.0**-10]))
+        self.assertEqual((x[0], info["iterations"], info["relative_residual"]), (1 - 2.0**-10, 0, 2.0**-10))
+
+    def test_stagnation_is_declared_after_fifty_checks_without_progress(self) -> None:
+        # The recursion believes in the identity; the true residual never moves from its start.
+        calls = iter(range(10**6))
+
+        def apply_a(v: np.ndarray) -> np.ndarray:
+            return v if next(calls) % 2 == 0 else np.zeros_like(v)  # even: search direction, odd: true residual
+
+        with self.assertRaisesRegex(ConvergenceError, "no new minimum in 50 checks, 50 iterations"):
+            conjugate_gradient(apply_a, np.array([1.0, 0.5]), rtol=1e-6, maxiter=1000)
+        self.assertEqual(next(calls), 100)
+
+    def test_v2_reports_the_true_residual_of_the_last_iterate(self) -> None:
+        a = np.diag([1.0, 2.0, 5.0, 11.0])
+        b = np.array([3.0, 1.0, 4.0, 1.0])
+        with self.assertRaisesRegex(ConvergenceError, "in 2 iterations") as caught:
+            conjugate_gradient(lambda v: a @ v, b, rtol=1e-12, maxiter=2, stopping="v2",
+                               apply_abs_a=lambda v: a @ v, floor_factor=1.0)
+        best = caught.exception.best
+        self.assertAlmostEqual(caught.exception.best_relative_residual,
+                               float(np.linalg.norm(b - a @ best) / np.linalg.norm(b)), places=14)
+
+    def test_v2_accepts_a_last_iterate_whose_true_residual_has_converged(self) -> None:
+        # The recursion ends at residual (0, -1/2), the true residual of the same iterate is 0.
+        answers = iter([np.array([0.5, 0.5]), np.array([0.5, 0.0])])
+        x, info = conjugate_gradient(lambda v: next(answers), np.array([1.0, 0.0]), rtol=1e-6, maxiter=1, stopping="v2",
+                                     apply_abs_a=np.abs, floor_factor=1.0)
+        np.testing.assert_array_equal(x, [1.0, 0.0])
+        self.assertEqual((info["status"], info["iterations"], info["relative_residual"]), ("converged", 1, 0.0))
+
+    def test_default_iteration_limit(self) -> None:
+        lattice = triangle_hex_lattice(5)
+        limits = []
+
+        def record(apply_a, b, *, maxiter, **kwargs):
+            limits.append(maxiter)
+            return np.zeros_like(b), {"iterations": 0, "relative_residual": 0.0}
+
+        with mock.patch.object(fv, "conjugate_gradient", record):
+            crank_nicolson_heat(np.ones(lattice.num_nodes), lattice, kappa=1.0, dt=0.1, steps=1)
+            solve_steady_diffusion(lattice, 1.0, np.ones(lattice.num_nodes))
+        self.assertEqual(limits, [10 * lattice.num_nodes + 100] * 2)
+
+    def test_zero_euler_steps_return_a_copy(self) -> None:
+        lattice = triangle_hex_lattice(4)
+        u0 = np.ones(lattice.num_nodes)
+        u = explicit_euler_heat(u0, lattice, kappa=1.0, dt=1e-6, steps=0)
+        np.testing.assert_array_equal(u, u0)
+        self.assertFalse(np.shares_memory(u, u0))
 
 
 if __name__ == "__main__":

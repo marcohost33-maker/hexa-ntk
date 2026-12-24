@@ -8,8 +8,13 @@ digests, split compatibility, the three metrics and the mechanistic baseline.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import struct
+import time
 import unittest
+from unittest import mock
 
 import numpy as np
 import torch
@@ -418,6 +423,183 @@ class TestMechanisticBaseline(unittest.TestCase):
         for steps, exc in ((0, ValueError), (-1, ValueError), (2.0, TypeError)):
             with self.subTest(steps=steps), self.assertRaises(exc):
                 mechanistic_baseline(TRI, tri["u0"][0], tri["lattice"], steps=steps)
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 73 of 290 mutants survived here."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.data = generate_dataset(TRI, n=8, sample_ids=[4, 2], dataset_seed=5)
+
+    def test_defaults_are_the_registered_task(self) -> None:
+        self.assertEqual(TRI.canonical(), {"domain": "triangle_dirichlet", "kappa": 1.0, "t_final": 0.01,
+                                           "lambda_cutoff": 600.0, "spectral_decay": 1.0})
+
+    def test_basis_is_complete_for_every_cutoff(self) -> None:
+        def brute(domain: str, cutoff: float) -> list:
+            if domain == "triangle_dirichlet":
+                modes = [LameMode(m, n, p) for m in range(1, 16) for n in range(m, 16)
+                         for p in (("sin",) if m == n else ("sin", "cos"))]
+            else:
+                modes = [TorusMode(p, q, s) for p in range(9) for q in range(-16, 17) if p > 0 or q > 0
+                         for s in ("cos", "sin")]
+            return sorted(mode.key for mode in modes if mode.eigenvalue <= cutoff)
+
+        for domain, exact in (("triangle_dirichlet", LameMode(1, 4, "sin").eigenvalue),
+                              ("torus_periodic", TorusMode(0, 3, "sin").eigenvalue),
+                              ("torus_periodic", TorusMode(3, 0, "sin").eigenvalue)):
+            # an eigenvalue itself (<= is inclusive), just below it, and a sweep over the shells
+            for cutoff in (exact, math.nextafter(exact, 0.0), *np.linspace(60.0, 1500.0, 25)):
+                with self.subTest(domain=domain, cutoff=cutoff):
+                    config = HeatOperatorTaskConfig(domain=domain, lambda_cutoff=float(cutoff))
+                    self.assertEqual(sorted(mode.key for mode in mode_basis(config)), brute(domain, cutoff))
+
+    def test_spectral_decay_is_an_exponent(self) -> None:
+        # Only decay = 1 was tested, where a factor and an exponent agree.
+        lam = np.array([mode.eigenvalue for mode in mode_basis(TRI)])
+        flat = sample_coefficients(TRI, 3, 1) * lam / lam.min()
+        steep = sample_coefficients(HeatOperatorTaskConfig(spectral_decay=2.5), 3, 1)
+        np.testing.assert_allclose(steep, flat * (lam.min() / lam) ** 2.5, rtol=1e-13)
+
+    def test_digests_cover_what_the_spec_lists(self) -> None:
+        # spec/HEAT_OPERATOR_TASK_v1.md section 4, recomputed here field by field.
+        lattice, m = self.data["lattice"], self.data["manifest"]
+        payload = (lattice.domain.encode() + b"\0" + struct.pack("<qd", lattice.n, lattice.h)
+                   + lattice.coords.astype("<f8").tobytes() + lattice.neighbors.astype("<i8").tobytes())
+        self.assertEqual(m["lattice_sha256"], hashlib.sha256(payload).hexdigest())
+        samples = [hashlib.sha256(b"".join(self.data[key][i].astype("<f8").tobytes()
+                                           for key in ("coefficients", "u0", "uT"))).hexdigest() for i in range(2)]
+        self.assertEqual(m["sample_sha256"], samples)
+
+        def canonical(value: object) -> str:
+            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+        self.assertEqual(m["config_sha256"], canonical(TRI.canonical()))
+        self.assertEqual(m["dataset_sha256"], canonical({
+            "config_sha256": m["config_sha256"], "dataset_seed": 5, "sample_ids": [4, 2],
+            "lattice_sha256": m["lattice_sha256"], "samples": samples}))
+        with self.assertRaises(ValueError):
+            task._sha256_json({"x": math.nan})
+
+    def test_malformed_content_is_reported_not_raised(self) -> None:
+        lattice = self.data["lattice"]
+
+        def forged(**changes: object) -> HexLattice:
+            fields = {name: getattr(lattice, name) for name in ("n", "h", "domain", "coords", "neighbors")}
+            return HexLattice(**{**fields, **changes})
+
+        beyond, below = lattice.neighbors.copy(), lattice.neighbors.copy()
+        beyond[0, 0], below[0, 0] = lattice.num_nodes, -2
+        nan_coords = lattice.coords.copy()
+        nan_coords[0, 0] = math.nan
+        refused = {"integrity": False, "reproducible": False, "max_relative_deviation": math.inf,
+                   "bitwise_identical": False}
+        cases = {
+            "3-D coordinates": {"lattice": forged(coords=np.zeros((lattice.num_nodes, 3)))},
+            "coordinates of rank 1": {"lattice": forged(coords=np.zeros(lattice.num_nodes))},
+            "coordinates of rank 3": {"lattice": forged(coords=np.zeros((lattice.num_nodes, 2, 1)))},
+            "nan coordinate": {"lattice": forged(coords=nan_coords)},
+            "five neighbours": {"lattice": forged(neighbors=lattice.neighbors[:, :5])},
+            "float neighbours": {"lattice": forged(neighbors=lattice.neighbors.astype(float))},
+            "neighbour out of range": {"lattice": forged(neighbors=beyond)},
+            "neighbour below -1": {"lattice": forged(neighbors=below)},
+            "repeated sample id": {"sample_ids": [4, 4]},
+            "u0 of one sample": {"u0": self.data["u0"][:1]},
+            "uT of one sample": {"uT": self.data["uT"][:1]},
+            "one coefficient less": {"coefficients": self.data["coefficients"][:, 1:]},
+            "nan in u0": {"u0": np.full_like(self.data["u0"], math.nan)},
+            "inf in uT": {"uT": np.full_like(self.data["uT"], math.inf)},
+        }
+        for name, changes in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(verify_dataset(self.data["manifest"], {**self.data, **changes}), refused)
+        # A valid index at the wrong place: same outcome, but found by comparison with the fresh lattice.
+        swapped = lattice.neighbors[:, ::-1].copy()
+        self.assertEqual(verify_dataset(self.data["manifest"], {**self.data, "lattice": forged(neighbors=swapped)}),
+                         refused)
+        for manifest, data, text in ((None, self.data, "manifest must be"), ([], self.data, "manifest must be"),
+                                     (self.data["manifest"], {**self.data, "lattice": None}, "must contain a HexLat")):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, text):
+                verify_dataset(manifest, data)
+
+    def test_a_lost_sample_is_no_reproduction(self) -> None:
+        # Consistent among themselves, but one sample short of the manifest.
+        short = {**self.data, "sample_ids": [4], **{k: self.data[k][:1] for k in ("coefficients", "u0", "uT")}}
+        self.assertEqual(verify_dataset(self.data["manifest"], short),
+                         {"integrity": False, "reproducible": False, "max_relative_deviation": math.inf,
+                          "bitwise_identical": False})
+
+    def test_deviation_is_relative_to_the_sample_peak(self) -> None:
+        manifest = self.data["manifest"]
+        clean = verify_dataset(manifest, self.data)
+        self.assertEqual(clean, {"integrity": True, "reproducible": True, "max_relative_deviation": 0.0,
+                                 "bitwise_identical": True})  # same process, same machine
+        for key in ("u0", "uT", "coefficients"):
+            for size, same in ((0.9e-12, True), (1.5e-12, False), (1e-6, False)):
+                with self.subTest(key=key, size=size):
+                    changed = self.data[key].copy()
+                    peak = np.max(np.abs(changed[1]))
+                    at = int(np.argmin(np.abs(changed[1])))
+                    changed[1, at] += size * peak
+                    got = verify_dataset(manifest, {**self.data, key: changed})
+                    self.assertAlmostEqual(got["max_relative_deviation"] / size, 1.0, places=2)
+                    self.assertEqual((got["integrity"], got["reproducible"]), (False, same))
+        lattice = self.data["lattice"]
+        moved = lattice.coords.copy()
+        moved[0, 0] += 1e-3 * np.max(np.abs(moved))
+        got = verify_dataset(manifest, {**self.data, "lattice": HexLattice(
+            n=lattice.n, h=lattice.h, domain=lattice.domain, coords=moved, neighbors=lattice.neighbors)})
+        self.assertAlmostEqual(got["max_relative_deviation"], 1e-3, places=12)
+
+    def test_a_manifest_with_another_digest_is_not_bitwise_identical(self) -> None:
+        got = verify_dataset({**self.data["manifest"], "dataset_sha256": "0" * 64}, self.data)
+        self.assertEqual((got["integrity"], got["reproducible"], got["bitwise_identical"]), (False, True, False))
+
+    def test_refusals_name_the_broken_rule(self) -> None:
+        lat = self.data["lattice"]
+        ones = np.ones((1, lat.num_nodes))
+        for call, text in (
+            (lambda: HeatOperatorTaskConfig(lambda_cutoff=math.nan), "lambda_cutoff must be finite"),
+            (lambda: HeatOperatorTaskConfig(lambda_cutoff=-1.0), "lambda_cutoff must be finite and > 0"),
+            (lambda: sample_coefficients(TRI, -1, 0), "dataset_seed must be >= 0"),
+            (lambda: generate_dataset(TRI, n=8, sample_ids=[], dataset_seed=0), "must not be empty"),
+            (lambda: relative_l2(ones * math.nan, ones, lat), "pred and truth must be finite"),
+            (lambda: relative_l2(ones, ones * math.inf, lat), "pred and truth must be finite"),
+            (lambda: relative_l2(ones, 0.0 * ones, lat), "L2 norm of the truth is zero"),
+            (lambda: relative_h1_seminorm(ones, 0.0 * ones, lat), "H1 seminorm of the truth is zero"),
+            (lambda: relative_h1_seminorm(ones, 1e200 * ones, lat), "energy must be finite"),
+        ):
+            with self.subTest(text=text), np.errstate(all="ignore"), self.assertRaisesRegex(ValueError, text):
+                call()
+
+    def test_small_and_constant_truths_are_scored(self) -> None:
+        # H1 seminorm far below 1, and a field that is 1.0 everywhere: neither is a zero truth.
+        lat = self.data["lattice"]
+        truth = np.ones((1, lat.num_nodes))
+        for scale in (1.0, 1e-6):
+            for metric in (relative_l2, relative_h1_seminorm, relative_max):
+                with self.subTest(scale=scale, metric=metric.__name__):
+                    np.testing.assert_allclose(metric(1.5 * scale * truth, scale * truth, lat), [0.5], rtol=1e-12)
+
+    def test_negative_energy_band_is_64_eps(self) -> None:
+        lat = self.data["lattice"]
+        row = np.zeros(lat.num_nodes)
+        row[0] = 1.0
+        eps = float(np.finfo(np.float64).eps)
+        for energy, refused in ((-60 * eps, False), (-100 * eps, True), (-0.5, True)):
+            factor = -energy / lat.cell_area
+            with self.subTest(energy=energy), mock.patch.object(task, "apply_hex_laplacian", lambda v, _: factor * v):
+                if refused:
+                    with self.assertRaisesRegex(ValueError, "non-negative"):
+                        task._energy_seminorm(row[None], lat)
+                else:
+                    self.assertEqual(task._energy_seminorm(row[None], lat).tolist(), [0.0])
+
+    def test_baseline_reports_an_elapsed_time(self) -> None:
+        started = time.perf_counter()
+        _, info = mechanistic_baseline(TRI, self.data["u0"][0], self.data["lattice"], steps=2)
+        self.assertTrue(0.0 <= info["wall_time_s"] <= time.perf_counter() - started)
 
 
 if __name__ == "__main__":

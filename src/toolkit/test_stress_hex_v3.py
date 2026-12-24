@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import sys
 import unittest
+from dataclasses import FrozenInstanceError
 from fractions import Fraction
 
 from stress_hex_v3 import (
@@ -18,6 +19,7 @@ from stress_hex_v3 import (
     StressCase,
     StressCaseResult,
     StressReport,
+    _compute_degradation_details,
     compute_degradation_factor,
     evaluate_stress_cases,
 )
@@ -598,6 +600,86 @@ class TestBinary64OverflowContract(unittest.TestCase):
             {"scale": Fraction(sys.float_info.max)},
         )
         self.assertEqual(case.metadata["scale"], sys.float_info.max)
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps found by scripts/operator_mutants.py on 2026-12-23: 49 of 169 mutants survived here."""
+
+    @classmethod
+    def setUpClass(cls) -> None:  # not at import: a mutant that breaks construction must meet a test
+        cls.CASE = {"case_id": "a", "axis": ShiftAxis.GEOMETRY, "regime": ShiftRegime.OOD, "error_value": 2.0}
+        cls.RESULT = {**cls.CASE, "degradation_factor": 2.0}
+        cls.REPORT = {"error_metric_name": "rel_l2", "baseline_case_id": "id", "baseline_error": 1.0,
+                      "cases": (StressCaseResult(**cls.RESULT),), "degradation_floor": 1e-12}
+        cls.CALL = {"error_metric_name": "rel_l2", "baseline_case_id": "id", "baseline_error": 1.0,
+                    "cases": (StressCase(**cls.CASE),)}
+
+    def test_every_field_is_refused_by_name(self) -> None:
+        twice = StressCaseResult(**{**self.RESULT, "case_id": "id"})
+        for build, valid, field_name, bad, exc, text in (
+            *((cls, valid, name, bad, exc, text) for cls, valid in ((StressCase, self.CASE),
+                                                                    (StressCaseResult, self.RESULT))
+              for name, bad, exc, text in (
+                  ("case_id", " ", ValueError, "case_id must be"), ("case_id", 7, ValueError, "case_id must be"),
+                  ("axis", "geometry", TypeError, "axis must be"), ("regime", "ood", TypeError, "regime must be"),
+                  ("error_value", True, TypeError, "error_value must be a real"),
+                  ("error_value", "2", TypeError, "error_value must be a real"),
+                  ("error_value", -1.0, ValueError, "error_value must be finite"),
+                  ("metadata", [("k", 1)], TypeError, "metadata must be a mapping"),
+                  ("metadata", {1: 2}, TypeError, "metadata keys must be strings"),
+                  ("metadata", {"k": {"x": math.nan}}, ValueError, "metadata.k.x contains a non-finite"),
+                  ("metadata", {"k": [0, {1}]}, TypeError, r"metadata.k\[1\] must contain only"))),
+            (StressCaseResult, self.RESULT, "degradation_factor", True, TypeError, "degradation_factor must be a real"),
+            (StressCaseResult, self.RESULT, "degradation_saturated", 1, TypeError, "saturated must be bool"),
+            (StressCaseResult, self.RESULT, "degradation_underflowed", 0, TypeError, "underflowed must be bool"),
+            *((cls, valid, name, bad, ValueError, f"{name} must be") for cls, valid in (
+                (StressReport, self.REPORT), (evaluate_stress_cases, self.CALL))
+              for name in ("error_metric_name", "baseline_case_id") for bad in ("", " ", 3)),
+            (StressReport, self.REPORT, "cases", list(self.REPORT["cases"]), TypeError, "cases must be a tuple"),
+            (StressReport, self.REPORT, "cases", (StressCase(**self.CASE),), TypeError, "contain only"),
+            (StressReport, self.REPORT, "cases", self.REPORT["cases"] * 2, ValueError, "duplicate case_id"),
+            (StressReport, self.REPORT, "cases", (twice,), ValueError, "must not be repeated"),
+            (evaluate_stress_cases, self.CALL, "cases", 5, TypeError, "must be an iterable"),
+            (evaluate_stress_cases, self.CALL, "cases", self.CALL["cases"] * 2, ValueError, "duplicate stress case_id"),
+            (evaluate_stress_cases, self.CALL, "baseline_case_id", "a", ValueError, "must not be reused"),
+        ):
+            with self.subTest(build=build.__name__, field=field_name, bad=repr(bad)), \
+                    self.assertRaisesRegex(exc, text):
+                build(**{**valid, field_name: bad})
+        with self.assertRaisesRegex(ValueError, "cannot both be true"):
+            StressCaseResult(**self.RESULT, degradation_saturated=True, degradation_underflowed=True)
+
+    def test_records_are_normalised_and_frozen(self) -> None:
+        report = StressReport(**{**self.REPORT, "baseline_error": 1, "degradation_floor": Fraction(1, 8),
+                                 "cases": (StressCaseResult(**{**self.RESULT, "error_value": 2,
+                                                               "degradation_factor": 2, "metadata": {"k": [1]}}),)})
+        case = report.cases[0]
+        for value in (report.baseline_error, report.degradation_floor, case.error_value, case.degradation_factor):
+            self.assertIs(type(value), float)
+        self.assertEqual(case.metadata["k"], (1,))
+        details = _compute_degradation_details(1.0, 1.0, floor=1e-12)
+        for obj, name in ((report, "cases"), (case, "axis"), (StressCase(**self.CASE), "axis"), (details, "factor")):
+            with self.subTest(type=type(obj).__name__), self.assertRaises(FrozenInstanceError):
+                setattr(obj, name, None)
+
+    def test_default_floor_and_its_strict_boundary(self) -> None:
+        # An error equal to the floor is not floored: max(E, eps) is E itself.
+        self.assertEqual(compute_degradation_factor(1.0, 0.0), 1e12)
+        report = evaluate_stress_cases(**self.CALL)
+        self.assertEqual(report.degradation_floor, 1e-12)
+        for shifted, baseline, floored in ((0.5, 1.0, False), (1.0, 0.5, False), (0.49, 1.0, True), (1.0, 0.49, True)):
+            with self.subTest(shifted=shifted, baseline=baseline):
+                self.assertIs(_compute_degradation_details(shifted, baseline, floor=0.5).floored, floored)
+
+    def test_manual_factor_tolerance_is_relative_and_tight(self) -> None:
+        def report(error: float, factor: float) -> StressReport:
+            case = StressCaseResult(**{**self.RESULT, "error_value": error, "degradation_factor": factor})
+            return StressReport(**{**self.REPORT, "cases": (case,)})
+
+        report(2.0, 2.0 * (1 + 0.9e-12))
+        for error, factor in ((2.0, 2.0 * (1 + 1.5e-12)), (1e-6, 2e-6)):  # the second is absolutely close only
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, "inconsistent degradation_factor"):
+                report(error, factor)
 
 
 if __name__ == "__main__":

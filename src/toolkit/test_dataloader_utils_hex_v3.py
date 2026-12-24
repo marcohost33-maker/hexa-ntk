@@ -5,8 +5,10 @@ Tests for reproducible DataLoader utilities.
 """
 from __future__ import annotations
 
+import random
 import unittest
 
+import numpy as np
 import torch
 
 from dataloader_utils_hex_v3 import (
@@ -55,6 +57,17 @@ class TestWorkerInitFn(unittest.TestCase):
         val_w1 = random.random()
         self.assertNotEqual(val_w0, val_w1)
 
+    def test_every_generator_gets_base_seed_plus_worker_id(self) -> None:
+        # numpy takes 32-bit seeds only, so it gets the seed modulo 2**32
+        for base, worker in ((42, 0), (1000, 3), (2 ** 32 + 7, 2), (2 ** 32 - 1, 1)):
+            with self.subTest(base=base, worker=worker):
+                make_worker_init_fn(base)(worker)
+                drawn = (random.random(), np.random.random(), torch.rand(1).item())
+                expected = (random.Random(base + worker).random(),
+                            np.random.RandomState((base + worker) % 4294967296).random(),
+                            torch.rand(1, generator=torch.Generator().manual_seed(base + worker)).item())
+                self.assertEqual(drawn, expected)
+
 
 class TestMakeReproducibleKwargs(unittest.TestCase):
     def test_contains_generator(self) -> None:
@@ -65,6 +78,10 @@ class TestMakeReproducibleKwargs(unittest.TestCase):
     def test_no_worker_init_fn_for_zero_workers(self) -> None:
         kwargs = make_reproducible_dataloader_kwargs(seed=42, num_workers=0)
         self.assertNotIn("worker_init_fn", kwargs)
+        self.assertEqual(make_reproducible_dataloader_kwargs(seed=42)["num_workers"], 0)
+
+    def test_one_worker_is_seeded_too(self) -> None:
+        self.assertIn("worker_init_fn", make_reproducible_dataloader_kwargs(seed=42, num_workers=1))
 
     def test_has_worker_init_fn_for_multiworker(self) -> None:
         kwargs = make_reproducible_dataloader_kwargs(seed=42, num_workers=4)

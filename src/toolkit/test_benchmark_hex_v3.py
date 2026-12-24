@@ -5,6 +5,8 @@ Tests for canonical benchmark metrics.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import sys
 import tempfile
@@ -851,6 +853,280 @@ class TestMetricSpecV4(unittest.TestCase):
         self.assertEqual(migrated["legacy_divergence_step"], 7)
         self.assertIsNone(migrated["corrected_aggregated_mean_nrmse"])
         self.assertIsNone(migrated["threshold_crossing_step"])
+
+
+def _pure_rms(rows) -> float:
+    values = [float(x) for x in rows]
+    return math.sqrt(math.fsum(x * x for x in values) / len(values))
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Gaps shown by scripts/operator_mutants.py on 2026-12-24 (92 survivors).
+
+    The largest one: with ``numerator * denominator`` instead of ``/`` in the
+    nRMSE kernel, and the same in the H1 variant of evaluate_rollout, every
+    test passed. Expected values here come from a second path (plain Python
+    sums), not from the module under test.
+    """
+
+    def setUp(self) -> None:
+        generator = torch.Generator().manual_seed(7)
+        self.target = 3.0 + torch.randn(4, 7, 2, generator=generator, dtype=torch.float64)
+        self.pred = self.target + 0.2 * torch.randn(4, 7, 2, generator=generator, dtype=torch.float64)
+
+    def _expected_nrmse(self, eps: float) -> list[float]:
+        out = []
+        for p, y in zip(self.pred, self.target):
+            p_flat, y_flat = p.flatten().tolist(), y.flatten().tolist()
+            out.append(_pure_rms(a - b for a, b in zip(p_flat, y_flat)) / (_pure_rms(y_flat) + eps))
+        return out
+
+    def _assert_close(self, got, expected) -> None:
+        self.assertEqual(len(got), len(expected))
+        for a, b in zip(got, expected):
+            self.assertLessEqual(abs(a - b), 1e-12 * max(1.0, abs(b)), (a, b))
+
+    # -- values --------------------------------------------------------------
+
+    def test_nrmse_equals_an_independent_calculation(self) -> None:
+        for eps in (1e-8, 0.5):
+            with self.subTest(eps=eps):
+                expected = self._expected_nrmse(eps)
+                self._assert_close(compute_nrmse_per_step(self.pred, self.target, eps=eps).tolist(), expected)
+                self._assert_close(evaluate_rollout(self.pred, self.target, eps=eps)["nrmse_per_step"], expected)
+                # Without a topology the normalised H1 error is the nRMSE.
+                self._assert_close(compute_h1_nrmse_per_step(self.pred, self.target, eps=eps).tolist(), expected)
+
+    def test_default_eps_is_the_documented_one(self) -> None:
+        # A zero target leaves eps alone in the denominator.
+        target = torch.zeros(1, 7, 2, dtype=torch.float64)
+        pred = torch.ones_like(target)
+        neighbors = make_hex_neighbors()
+        for name, value in (
+            ("nrmse", compute_nrmse_per_step(pred, target)[0].item()),
+            ("h1_nrmse", compute_h1_nrmse_per_step(pred, target, neighbors)[0].item()),
+            ("rollout", evaluate_rollout(pred, target)["nrmse_per_step"][0]),
+            ("rollout_h1", evaluate_rollout(pred, target, hex_neighbors=neighbors)["h1_nrmse_per_step"][0]),
+        ):
+            with self.subTest(metric=name):
+                self.assertAlmostEqual(value * 1e-8, 1.0, places=9)
+
+    def test_rollout_h1_agrees_with_the_single_metric_functions(self) -> None:
+        neighbors = make_hex_neighbors()
+        for h, eps in ((1.0, 1e-8), (0.5, 0.25)):
+            with self.subTest(h=h, eps=eps):
+                out = evaluate_rollout(self.pred, self.target, hex_neighbors=neighbors, h=h, eps=eps)
+                h1 = compute_h1_rmse_per_step(self.pred, self.target, neighbors, h=h).tolist()
+                norm = compute_h1_rmse_per_step(torch.zeros_like(self.target), self.target, neighbors, h=h)
+                self._assert_close(out["h1_rmse_per_step"], h1)
+                self._assert_close(out["h1_nrmse_per_step"], [a / (b + eps) for a, b in zip(h1, norm.tolist())])
+                self._assert_close(
+                    compute_h1_nrmse_per_step(self.pred, self.target, neighbors, h=h, eps=eps).tolist(),
+                    out["h1_nrmse_per_step"])
+
+    def test_default_grid_spacing_is_one(self) -> None:
+        neighbors = make_hex_neighbors()
+        explicit = evaluate_rollout(self.pred, self.target, hex_neighbors=neighbors, h=1.0)
+        self.assertEqual(evaluate_rollout(self.pred, self.target, hex_neighbors=neighbors), explicit)
+        self.assertEqual(compute_h1_rmse_per_step(self.pred, self.target, neighbors).tolist(),
+                         explicit["h1_rmse_per_step"])
+        self.assertEqual(compute_h1_nrmse_per_step(self.pred, self.target, neighbors).tolist(),
+                         explicit["h1_nrmse_per_step"])
+
+    def test_geometric_mean_floor_is_1e_12(self) -> None:
+        self.assertAlmostEqual(
+            aggregate_over_time(torch.zeros(3, dtype=torch.float64)) / 1e-12, 1.0, places=9)
+
+    def test_forecast_aggregates_have_the_values_of_their_definition(self) -> None:
+        values = torch.tensor([9.0, 1.0, 4.0, 16.0], dtype=torch.float64)
+        for method, all_steps, forecast in (
+            ("geometric_mean", 576.0 ** 0.25, 4.0),
+            ("arithmetic_mean", 7.5, 7.0),
+            ("max", 16.0, 16.0),
+        ):
+            with self.subTest(method=method):
+                self.assertAlmostEqual(aggregate_forecast_metric(values, method=method), forecast, places=12)
+                self.assertAlmostEqual(
+                    aggregate_forecast_metric(values, method=method, exclude_initial_state=False),
+                    all_steps, places=12)
+        # Zero is a value of the v4 geometric mean, not a floor; one is not zero.
+        self.assertEqual(aggregate_forecast_metric(torch.tensor([5.0, 0.0, 2.0])), 0.0)
+        with self.assertRaisesRegex(ValueError, "Unknown aggregation method"):
+            aggregate_forecast_metric(values, method="median")
+        with self.assertRaisesRegex(ValueError, "no forecast timesteps remain"):
+            aggregate_forecast_metric(torch.ones(1))
+
+    def test_thresholds_are_strict_and_default_to_one(self) -> None:
+        for values, legacy, v4 in (([0.5, 1.0, 1.0], 3, None), ([0.5, 1.0, 1.5], 2, 2)):
+            with self.subTest(values=values):
+                series = torch.tensor(values)
+                self.assertEqual(compute_divergence_step(series), legacy)
+                self.assertEqual(compute_threshold_crossing_step(series), v4)
+        target = torch.ones(3, 7, 1, dtype=torch.float64)
+        factor = torch.tensor([1.0, 1.9, 2.5], dtype=torch.float64).view(3, 1, 1)
+        self.assertEqual(evaluate_rollout(target * factor, target)["divergence_step"], 2)
+        self.assertEqual(evaluate_rollout(target * factor, target)["divergence_threshold"], 1.0)
+        v4_report = evaluate_rollout_v4(target * factor, target)
+        self.assertEqual((v4_report["threshold_crossing_step"], v4_report["threshold"]), (2, 1.0))
+
+    def test_zero_reference_policies(self) -> None:
+        target = torch.tensor([[[0.0], [0.0]], [[3.0], [4.0]]], dtype=torch.float64)  # [T=2, N=2, C=1]
+        pred = torch.tensor([[[0.0], [0.0]], [[3.0], [4.5]]], dtype=torch.float64)
+        got = compute_mean_nrmse_per_step(pred, target, zero_reference_policy="zero_if_both_zero")
+        self._assert_close(got.tolist(), [0.0, 0.1])
+        # "error" refuses the zero reference even without an error, and says where.
+        with self.assertRaisesRegex(ZeroDivisionError, r"zero reference norm at \[t,b\]=\[0, 0\]"):
+            compute_mean_nrmse_per_step(pred, target)
+        # The first offending entry is named, not a later one.
+        both = torch.zeros(3, 2, 1, 1, dtype=torch.float64)
+        both[0] = 1.0
+        with self.assertRaisesRegex(ZeroDivisionError, r"zero reference norm at \[t,b\]=\[1, 0\]"):
+            compute_mean_nrmse_per_step(both, both)
+        for size in (0.25, 1.0):
+            with self.subTest(error=size):
+                bad = both.clone()
+                bad[1, 1] = size
+                with self.assertRaisesRegex(ZeroDivisionError, r"nonzero error .* at \[t,b\]=\[1, 1\]"):
+                    compute_mean_nrmse_per_step(bad, both, zero_reference_policy="zero_if_both_zero")
+        with self.assertRaisesRegex(ValueError, "unsupported zero_reference_policy"):
+            compute_mean_nrmse_per_step(pred, target, zero_reference_policy="ignore")
+
+    # -- refusals ------------------------------------------------------------
+
+    def test_rollout_pair_is_refused_with_its_own_message(self) -> None:
+        good = torch.ones(2, 7, 1)
+        for name, pred, target, error, message in (
+            ("pred not a tensor", [[1.0]], good, TypeError, "torch.Tensor instances"),
+            ("target not a tensor", good, [[1.0]], TypeError, "torch.Tensor instances"),
+            ("rank 2", good[0], good[0], ValueError, "must have shape"),
+            ("empty", torch.ones(2, 0, 1), torch.ones(2, 0, 1), ValueError, "non-empty"),
+            ("integer pred", good.long(), good, TypeError, "real floating tensors only"),
+            ("integer target", good, good.long(), TypeError, "real floating tensors only"),
+            ("other device", good, good.to("meta"), ValueError, "same device"),
+        ):
+            for call in (compute_rmse_per_step, compute_nrmse_per_step, compute_h1_rmse_per_step,
+                         compute_h1_nrmse_per_step, evaluate_rollout):
+                with self.subTest(case=name, function=call.__name__):
+                    with self.assertRaisesRegex(error, message):
+                        call(pred, target)
+        for name, pred, target, error, message in (
+            ("shape", good, torch.ones(2, 6, 1), ValueError, "Shape mismatch"),
+            ("nan", good * math.nan, good, ValueError, "finite values"),
+        ):
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(error, message):
+                    compute_mean_nrmse_per_step(pred, target)
+
+    def test_scalars_are_refused_with_their_name(self) -> None:
+        pair = (self.pred, self.target)
+        neighbors = make_hex_neighbors()
+        for value, error in ((True, TypeError), ("1", TypeError), (None, TypeError), (1j, TypeError),
+                             (math.nan, ValueError), (math.inf, ValueError), (-1.0, ValueError)):
+            for name, call in (
+                ("eps", lambda v: compute_nrmse_per_step(*pair, eps=v)),
+                ("h", lambda v: compute_h1_rmse_per_step(*pair, neighbors, h=v)),
+                ("threshold", lambda v: compute_divergence_step(torch.ones(2), v)),
+                ("divergence_threshold", lambda v: evaluate_rollout(*pair, divergence_threshold=v)),
+            ):
+                with self.subTest(value=value, name=name):
+                    with self.assertRaisesRegex(error, rf"^{name} must be"):
+                        call(value)
+        # Zero is a valid threshold, but neither a valid eps nor a valid h.
+        self.assertEqual(compute_divergence_step(torch.tensor([0.0, 0.1]), 0.0), 1)
+        for call in (lambda: compute_nrmse_per_step(*pair, eps=0.0),
+                     lambda: compute_h1_rmse_per_step(*pair, neighbors, h=0.0)):
+            with self.assertRaisesRegex(ValueError, "> 0"):
+                call()
+
+    def test_metric_vectors_are_refused_with_their_own_message(self) -> None:
+        for name, vector, error, message in (
+            ("list", [1.0, 2.0], TypeError, "must be a torch.Tensor"),
+            ("rank 0", torch.tensor(1.0), ValueError, "non-empty 1D"),
+            ("rank 2", torch.ones(2, 2), ValueError, "non-empty 1D"),
+            ("empty", torch.ones(0), ValueError, "non-empty 1D"),
+            ("integer", torch.ones(2, dtype=torch.long), TypeError, "floating dtype"),
+            ("nan", torch.tensor([1.0, math.nan]), ValueError, "finite values"),
+            ("negative", torch.tensor([1.0, -1.0]), ValueError, "non-negative"),
+        ):
+            for call in (compute_divergence_step, aggregate_over_time,
+                         compute_threshold_crossing_step, aggregate_forecast_metric):
+                with self.subTest(case=name, function=call.__name__):
+                    with self.assertRaisesRegex(error, message):
+                        call(vector)
+        # One step is a valid series.
+        self.assertEqual(compute_divergence_step(torch.tensor([2.0])), 0)
+
+    def test_hex_topology_refusals(self) -> None:
+        field = self.target[0]
+        good = make_hex_neighbors()
+        lonely = good.clone()
+        lonely[3] = -1
+        prepare = benchmark._prepare_hex_topology
+        for name, call, error, message in (
+            ("field list", lambda: prepare([1.0], good, 1.0), TypeError, "field must be a torch.Tensor"),
+            ("field rank 1", lambda: prepare(torch.ones(7), good, 1.0), TypeError, "node/channel axes"),
+            ("field integer", lambda: prepare(field.long(), good, 1.0), TypeError, "node/channel axes"),
+            ("field nan", lambda: prepare(field * math.nan, good, 1.0), ValueError, "finite values"),
+            ("neighbours list", lambda: prepare(field, good.tolist(), 1.0), TypeError, "must be a torch.Tensor"),
+            ("neighbours shape", lambda: prepare(field, good[:, :5], 1.0), ValueError, r"shape \[7, 6\]"),
+            ("neighbours float", lambda: prepare(field, good.double(), 1.0), TypeError, "int32 or torch.int64"),
+            ("below -1", lambda: prepare(field, torch.where(good < 0, -2, good), 1.0), ValueError, "entries"),
+            ("no neighbour", lambda: prepare(field, lonely, 1.0), ValueError, "at least one valid neighbour"),
+        ):
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(error, message):
+                    call()
+        self.assertEqual(prepare(field, good.int(), 1.0).n_nodes, 7)
+        single = torch.full((2, 6), -1)
+        single[0, 0], single[1, 0] = 1, 0  # one neighbour each is enough
+        self.assertEqual(prepare(torch.ones(2, 1), single, 1.0).n_valid.flatten().tolist(), [1, 1])
+        topology = prepare(field, good, 1.0)
+        with self.assertRaisesRegex(ValueError, "field has 6 nodes but topology has 7"):
+            benchmark._hex_gradient_magnitude_prepared(field[:6], topology)
+
+    # -- MetricSpec v4 and report --------------------------------------------
+
+    def test_metric_spec_refuses_unknown_choices_and_describes_itself(self) -> None:
+        for field, value in (("sample_reduction", "ratio_of_means"), ("time_aggregation", "median"),
+                             ("zero_reference_policy", "ignore")):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, field):
+                    MetricSpecV4(**{field: value})
+        self.assertEqual(MetricSpecV4().to_dict(), {
+            "name": "mean_nrmse", "version": "4.0", "sample_reduction": "mean_of_ratios",
+            "time_aggregation": "geometric_mean", "exclude_initial_state": True,
+            "zero_reference_policy": "error"})
+        with self.assertRaises(AttributeError):
+            MetricSpecV4().version = "5.0"  # type: ignore[misc]
+
+    def test_metric_spec_digest_is_the_sha256_of_the_canonical_json(self) -> None:
+        # Written out by hand: a changed serialisation would silently give
+        # every stored report another identity.
+        canonical = ('{"exclude_initial_state":true,"name":"mean_nrmse",'
+                     '"sample_reduction":"mean_of_ratios","time_aggregation":"geometric_mean",'
+                     '"version":"4.0","zero_reference_policy":"error"}')
+        self.assertEqual(benchmark.metric_spec_digest(MetricSpecV4()),
+                         hashlib.sha256(canonical.encode("utf-8")).hexdigest())
+
+    def test_legacy_report_with_one_missing_parameter_has_no_sentinel_verdict(self) -> None:
+        key = "legacy_divergence_step_is_no_crossing_sentinel"
+        for metrics, expected in (({"divergence_step": 5}, None), ({"num_steps": 5}, None),
+                                  ({"divergence_step": 5, "num_steps": 5}, True),
+                                  ({"divergence_step": 2, "num_steps": 5}, False)):
+            with self.subTest(metrics=metrics):
+                self.assertIs(preserve_legacy_report_without_relabeling({"metrics": metrics})[key], expected)
+
+    def test_report_file_and_summary(self) -> None:
+        metrics = evaluate_rollout(self.pred, self.target, hex_neighbors=make_hex_neighbors())
+        report = BenchmarkReport(model_name="Modell \u00e4", dataset_name="d", metrics=metrics)
+        self.assertIn(f"H1_nRMSE={metrics['h1_nrmse_mean']:.4f}", report.summary())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a" / "b" / "report.json"
+            self.assertEqual(report.save_json(path), str(path))
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text, json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+            self.assertEqual(BenchmarkReport.load_json(path), report)
+            self.assertEqual(report.save_json(path), str(path))  # an existing directory is fine
 
 
 class TestPublicApiMatchesMetricSpecV4(unittest.TestCase):
