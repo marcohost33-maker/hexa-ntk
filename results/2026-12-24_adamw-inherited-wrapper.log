@@ -11,35 +11,38 @@ nach torch.compile     {'Adam': True, 'AdamW': True, 'SGD': True, 'NAdam': True}
 == Windows 11, Python 3.14, torch 2.12.1, runner of 37b9783
 FAIL: test_b_torch_compile_is_admitted (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_torch_compile_is_admitted) (after_compile='AdamW')
 AssertionError: false refusal of a genuine AdamW: component: torch.optim.adamw.AdamW has behaviour replaced since import or changed in place (AdamW._init_group (added)); its state_dict() would not describe its behaviour
+FAIL: test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs) (wrapped='TestBehaviourGuardR12.test_b_wrapper_added_b
 FAIL: test_b_wrapper_set_on_a_class_that_inherits_the_method (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_wrapper_set_on_a_class_that_inherits_the_method) [wrapper of the inherited method]
 FAIL: test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method)
 AssertionError: false refusal of a genuine SGD: component: torch.optim.sgd.SGD has behaviour replaced since import or changed in place (SGD.zero_grad (added)); its state_dict() would not describe its behaviour
 FAIL: test_every_trusted_component_is_compared (test_ddp_hex_v3.TestComparableState.test_every_trusted_component_is_compared) (optimizer='AdamW')
 AssertionError: false refusal of a built-in AdamW: component: torch.optim.adamw.AdamW has behaviour replaced since import or changed in place (AdamW._init_group (added)); its state_dict() would not describe its behaviour
-Ran 37 tests in 5.813s
-FAILED (failures=4)
+Ran 38 tests in 6.315s
+FAILED (failures=5)
 
 == Windows 11, Python 3.14, torch 2.12.1, new runner
-Ran 37 tests in 4.422s
+Ran 38 tests in 6.519s
 OK
 
 == Linux, torch 2.6.0, runner of 37b9783
+FAIL: test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs) (wrapped='TestBehaviourGuardR12.test_b_wrapper_added_b
 FAIL: test_b_wrapper_set_on_a_class_that_inherits_the_method (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_wrapper_set_on_a_class_that_inherits_the_method) [wrapper of the inherited method]
 FAIL: test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method (test_ddp_hex_v3.TestBehaviourGuardR12.test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method)
 AssertionError: false refusal of a genuine SGD: component: torch.optim.sgd.SGD has behaviour replaced since import or changed in place (SGD.zero_grad (added)); its state_dict() would not describe its behaviour
-Ran 37 tests in 1.853s
-FAILED (failures=2)
+Ran 38 tests in 2.247s
+FAILED (failures=3)
 
 == Linux, torch 2.6.0, new runner
-Ran 37 tests in 2.198s
+Ran 38 tests in 21.086s
 OK
 
-== Linux, torch 2.6.0, the four new mutants (scripts/mutation_probe.run_mutant_detail)
-catalogue 617, new 4
-('KILLED', ['test_b_wrapper_set_on_a_class_that_inherits_the_method', 'test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method'])
-('KILLED', ['test_b_wrapper_set_on_a_class_that_inherits_the_method', 'test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method'])
-('KILLED', ['test_b_wrapper_set_on_a_class_that_inherits_the_method'])
+== Linux, torch 2.6.0, the new mutants (scripts/mutation_probe.run_mutant_detail)
+catalogue 618, new 5
+('KILLED', ['test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs', 'test_b_wrapper_set_on_a_class_that_inherits_the_method', 'test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method'])
+('KILLED', ['test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs', 'test_b_wrapper_set_on_a_class_that_inherits_the_method', 'test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method'])
+('KILLED', ['test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs'])
+('KILLED', ['test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs', 'test_b_wrapper_set_on_a_class_that_inherits_the_method'])
 ('KILLED', ['test_b_disable_context_class_callback_is_refused', 'test_b_wrapper_set_on_a_class_that_inherits_the_method', 'test_every_change_of_a_class_is_named'])
 
-== Linux, torch 2.6.0, every mutant of runner_hex_v3.py aimed at TestBehaviourGuardR12, TestComparableState or TestCarriersWP3, on the new runner
-selected 30 of 617: KILLED 30
+== Linux, torch 2.6.0, every mutant of runner_hex_v3.py aimed at TestBehaviourGuardR12, TestComparableState or
+== TestCarriersWP3, first version of this change (99900cd): selected 30 of 617, KILLED 30

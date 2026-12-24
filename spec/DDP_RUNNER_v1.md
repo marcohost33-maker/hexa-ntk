@@ -699,7 +699,8 @@ without a depth limit; and torch's lazy `fn.__dynamo_disable` cache. A function 
 differs from the held one passes only as torch's own wrapper around it, by code object
 AND globals dict AND the wrapped cell (`profile_hook_step`; dynamo's `DisableContext`
 wrapper with `callback=None`, installed by `torch.compile`; since v1.11 also as a new entry on a
-class that only inherited the method it wraps, as `AdamW._init_group` in torch 2.12.1); the instance-level `step`
+class, if it wraps the method the checked class ran at that place in its MRO, as
+`AdamW._init_group` in torch 2.12.1); the instance-level `step`
 only as torch's LR-scheduler wrapper of the held class step for this optimizer. A
 registered optimizer step pre/post hook, global or on the instance, is refused. The
 graph must hold `SGD._init_group`, `Optimizer._optimizer_step_code`,

@@ -1506,6 +1506,33 @@ class TestBehaviourGuardR12(unittest.TestCase):
                     self.assertEqual([d.rsplit(".", 1)[-1] for d in drift], [] if admitted else [f"{name} (added)"])
             self.assertEqual(_class_drift(Leaf), [])
 
+    def test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs(self) -> None:
+        # The class runs Right.run. A new entry on Left comes first, so it must wrap
+        # Right.run, not the Base.run that Left inherits on its own.
+        from torch._dynamo import disable
+
+        class Base:
+            def run(self) -> int:
+                return 1
+
+        class Left(Base):
+            pass
+
+        class Right(Base):
+            def run(self) -> int:
+                return 2
+
+        class Leaf(Left, Right):
+            pass
+
+        with mock.patch.dict(_HELD, {Leaf: _snapshot(Leaf)}):
+            for wrapped, result, admitted in ((Right.run, 2, True), (Base.run, 1, False)):
+                with self.subTest(wrapped=wrapped.__qualname__), \
+                        mock.patch.object(Left, "run", disable(wrapped), create=True):
+                    self.assertEqual(Leaf().run(), result)
+                    drift = _class_drift(Leaf)
+                    self.assertEqual([d.rsplit(".", 1)[-1] for d in drift], [] if admitted else ["run (added)"])
+
     def test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method(self) -> None:
         from torch._dynamo import disable
         opt = self._opt()

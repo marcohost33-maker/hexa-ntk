@@ -485,7 +485,7 @@ _OPTIMIZER_EXPORT_HOOKS = (
 # DisableContext whose callback is None. torch sets it with setattr on every
 # optimizer class, so a class that only inherits the method gets an entry of its own
 # (torch 2.12.1: AdamW from Adam; torch 2.6.0: none). Such an added entry is admitted
-# if it wraps the method the class inherited at import (_wraps_inherited).
+# if it wraps the method the class ran at that place at import (_wraps_inherited).
 #
 # Not covered (named limits): a change before this module is imported; C/ATen
 # kernels and builtins (only module globals that shadow them); attributes reached
@@ -864,9 +864,13 @@ def _behaviour_changed(cls: type) -> List[str]:
     return out
 
 
-def _wraps_inherited(items: Dict[Tuple[type, str], Tuple[str, Any]], owner: type, name: str, added: Any) -> bool:
-    """``added``, a new entry on ``owner``, behaves as the method ``owner`` inherited at import."""
-    inherited = next((items[(base, name)] for base in owner.__mro__[1:] if (base, name) in items), None)
+def _wraps_inherited(
+    items: Dict[Tuple[type, str], Tuple[str, Any]], mro: Tuple[type, ...], owner: type, name: str, added: Any
+) -> bool:
+    """``added``, a new entry on ``owner``, behaves as the method found behind ``owner`` in the held MRO of the
+    checked class (not in ``owner``'s own MRO: with two bases the class may run another method)."""
+    behind = mro[mro.index(owner) + 1:]
+    inherited = next((items[(base, name)] for base in behind if (base, name) in items), None)
     return inherited is not None and _edge_intact(inherited, added)
 
 
@@ -880,7 +884,7 @@ def _class_drift(cls: type) -> List[str]:
     current = _class_items(cls)
     for key in sorted(set(current) | set(items), key=lambda k: _label(*k)):
         if key not in items:
-            if not _wraps_inherited(items, *key, current[key]):
+            if key[0] not in mro or not _wraps_inherited(items, mro, *key, current[key]):
                 out.append(_label(*key) + " (added)")
         elif key not in current:
             out.append(_label(*key) + " (removed)")
