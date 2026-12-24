@@ -12,7 +12,9 @@ neuraloperator 2.0.0 GINO and is skipped where the backend is not installed
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.util
+import json
 import logging
 import math
 import os
@@ -703,6 +705,87 @@ class TestMeanRelL2(unittest.TestCase):
             mean_rel_l2(model, _Source(3, 1))
         with self.assertRaisesRegex(ValueError, "empty"):
             mean_rel_l2(model, RunnerPairDataset([], _NODES))
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """What scripts/operator_mutants.py changed without a red test (2026-12-24)."""
+
+    def setUp(self) -> None:
+        backend = _fake_backend()
+        backend.start()
+        self.addCleanup(backend.stop)
+
+    def test_the_settings_a_recipe_does_not_name(self) -> None:
+        # Written out: a changed default changes the registered training without any other sign.
+        recipe = Phase1TrainingRecipe(epochs=1, learning_rate=1.0, batch_size=1, seed=0)  # the smallest accepted
+        self.assertEqual(recipe.canonical(), {
+            "recipe": "gino-training-phase1/v1", "optimizer": "torch.optim.Adam",
+            "schedule": "torch.optim.lr_scheduler.CosineAnnealingLR, T_max = epochs, one step per epoch",
+            "loss": "relative L2, mean over the samples of a batch", "dtype": "float32", "amp": False,
+            "registered_weights": "last epoch (best.pt is not the registered model)",
+            "epochs": 1, "learning_rate": "0x1.0000000000000p+0", "batch_size": 1, "seed": 0,
+            "weight_decay": "0x0.0p+0", "adam_betas": ["0x1.ccccccccccccdp-1", "0x1.ff7ced916872bp-1"],
+            "adam_eps": "0x1.5798ee2308c3ap-27", "cosine_eta_min": "0x0.0p+0", "grad_clip_max_norm": "inf",
+            "use_ema": False, "ema_decay": "0x1.fff2e48e8a71ep-1", "warmup_steps": 0, "shuffle": True,
+            "drop_last": False})
+        self.assertEqual((float.fromhex("0x1.ccccccccccccdp-1"), float.fromhex("0x1.ff7ced916872bp-1"),
+                          float.fromhex("0x1.5798ee2308c3ap-27"), float.fromhex("0x1.fff2e48e8a71ep-1")),
+                         (0.9, 0.999, 1e-8, 0.9999))
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            recipe.seed = 1
+
+    def test_the_digest_is_the_sha256_of_the_sorted_compact_json(self) -> None:
+        recipe = _recipe()
+        items = ",".join(json.dumps(key) + ":" + json.dumps(value, separators=(",", ":"))
+                         for key, value in sorted(recipe.canonical().items()))
+        self.assertEqual(recipe.digest(), hashlib.sha256(("{" + items + "}").encode()).hexdigest())
+
+    def test_the_closed_ends_of_the_ranges_are_accepted(self) -> None:
+        self.assertEqual(_recipe(adam_betas=(0.0, 0.0)).adam_betas, (0.0, 0.0))
+        for decay in (0.0, 1.0):
+            self.assertEqual(_recipe(ema_decay=decay).ema_decay, decay)
+
+    def test_resume_and_mid_epoch_saves_are_off_unless_asked_for(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, _ = build_phase1_runner(_recipe(), _CFG, _pairs(8, 1), _pairs(6, 2), output_dir=tmp)
+            self.assertEqual((runner.config.resume_from, runner.config.resume_trusted,
+                              runner.config.save_every_n_steps), (None, False, 0))
+            asked, _ = build_phase1_runner(_recipe(), _CFG, _pairs(8, 1), _pairs(6, 2), output_dir=tmp,
+                                           resume_from="x.pt", resume_trusted=True, save_every_n_steps=3)
+            self.assertEqual((asked.config.resume_from, asked.config.resume_trusted,
+                              asked.config.save_every_n_steps), ("x.pt", True, 3))
+
+    def test_the_selection_metric_evaluates_in_eval_mode_and_in_order(self) -> None:
+        module, data = GinoRunnerModule(_CFG, _LATTICE), _pairs(5, 7)
+        seen = []
+        module.register_forward_pre_hook(
+            lambda m, args: seen.append((m.training, m.gino.training, torch.is_grad_enabled(), args[0].clone())))
+        for training in (True, False):
+            module.train(training)
+            seen.clear()
+            mean_rel_l2(module, data, batch_size=2)
+            self.assertEqual([call[:3] for call in seen], [(False, False, False)] * 3)
+            self.assertTrue(torch.equal(torch.cat([call[3] for call in seen]),
+                                        torch.stack([data[i]["input"] for i in range(5)])))
+            self.assertEqual((module.training, module.gino.training), (training, training))
+
+    def test_state_dict_detaches_unless_asked_and_a_strict_load_names_foreign_keys(self) -> None:
+        module = GinoRunnerModule(_CFG, _LATTICE)
+        self.assertFalse(any(value.requires_grad for value in module.state_dict().values()))
+        self.assertIs(module.state_dict(keep_vars=True)["gino.scale"], module.gino.scale)
+        state = dict(module.state_dict(), another=torch.zeros(1))
+        with self.assertRaisesRegex(RuntimeError, r'Unexpected key.*"another"'):
+            module.load_state_dict(state)
+        self.assertEqual(module.load_state_dict(state, strict=False).unexpected_keys, ["another"])
+
+    def test_a_source_needs_a_length_and_items(self) -> None:
+        only_items = type("OnlyItems", (), {"__getitem__": lambda self, index: None})()
+        only_length = type("OnlyLength", (), {"__len__": lambda self: 1})()
+        for source in (only_items, only_length):
+            with self.subTest(source=type(source).__name__), self.assertRaisesRegex(TypeError, "map-style"):
+                RunnerPairDataset(source, 4)
+        one = RunnerPairDataset([{"u0": np.ones(1), "uT": np.ones(1)}], 1)  # one node is a lattice too
+        self.assertEqual(one[0]["input"].tolist(), [1.0])
 
 
 @unittest.skipUnless(_HAS_BACKEND, "optional neuraloperator backend not installed")

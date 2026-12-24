@@ -38,6 +38,8 @@ class FailureSignature:
     kind :
         Failure category. Canonical values:
         - "NaN_or_Inf_Loss"
+        - "NaN_or_Inf_Grad" (non-finite gradient norm; update skipped)
+        - "Consecutive_Skips_Exceeded" (RunnerConfig.max_consecutive_skips)
         - "NaN_or_Inf_Metric" (validation metric; best checkpoint skipped)
         - "Empty_Validation" (no validation batch; best checkpoint skipped)
         - "Loss_Spike"

@@ -22,6 +22,44 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Operator-Mutanten, zweiter Teil: elf Fehler in Runner, Checkpoint und Referenzfall behoben, Werkzeug mit Testauswahl
+  (2026-12-24).** Durchsicht der am 2026-12-24 als offen genannten Module. Anders als im ersten Teil war der Code hier
+  mehrfach falsch; jeder Fehler ist am Stand 942e790 rot reproduziert.
+  _Runner (`spec/DDP_RUNNER_v1.md` v1.10):_ (1) Die Warm-up-Lernrate blieb in der Parametergruppe stehen: `warmup_steps=1`
+  trainierte den ganzen Lauf mit 1 % der Rate, `warmup_steps=10` mit 90.1 %; ein rekursiver Scheduler (`CosineAnnealingLR`)
+  rechnete von dort weiter. Die registrierte GINO-Rezeptur hat `warmup_steps=0` und ist nicht betroffen. (2) Nach einem dauerhaften Anstieg des
+  Loss meldete der Spike-Detektor jeden weiteren Schritt und schrieb je einen Replay-Capsule mit dem ganzen Modell; jetzt folgt
+  der Median, eine Folge von Spikes schreibt einen Capsule. (3) Capsules waren unbegrenzt: neu `max_replay_capsules`
+  (Voreinstellung 20). (4) Der Operator-Kontext im Capsule war gedruckter Text statt Tensoren, auch der `OperatorBatchContext`
+  aller Adapter. (5) Eine Vorhersage der Form `(B, 1)` gegen
+  ein Ziel `(B,)` wurde still auf `(B, B)` erweitert: falscher Loss, falsches `val_nrmse` (2.97 statt 1.03 im Beispiel); jetzt `ValueError`.
+  (6) Ein Batch-Sampler mit eigenem `set_epoch` (Buendeln nach Laenge) bekam den Aufruf nie: jede Epoche hatte dieselbe
+  Reihenfolge. (7) Der Generator eines selbst mischenden Batch-Samplers fehlte im Checkpoint: ein Resume wiederholte die ersten
+  Reihenfolgen, ohne Warnung. (8) `ReduceLROnPlateau` brach nach einer ganzen Epoche mit `TypeError` ab, vor jedem Checkpoint;
+  jetzt `ValueError` beim Bauen.
+  _Checkpoint:_ (9) Ein `min_delta` aus NumPy (`np.logspace`) machte `best.pt` fuer `weights_only=True` unlesbar. `best.pt` und
+  `last.pt` werden jetzt vor dem Ersetzen zurueckgelesen; was der sichere Lader ablehnt, ersetzt keine lesbare Datei.
+  _Referenzfall (`spec/REFERENCE_CASE_HEX_HEAT_TRI_v1.md` v1.1):_ (10) **Divergenz galt als Konvergenz.** Der aeussere Betrag in Celiks Formel
+  gab einer Folge, deren Fehler je Verfeinerung um den Faktor 4 waechst, die Ordnung 2.0; C5 bis C8 bestanden, nur C9 fiel durch.
+  Jetzt trennt `C6_monotone` nach dem Verhaeltnis der Aenderungen (Eca und Hoekstra: `R > 1` ist monotone Divergenz), und
+  `C7_asymptotic_range` verlangt dasselbe vom groben Tripel.
+  (11) NumPy-Zahlen in den Konfigurationen blieben stehen: float32-Rechnung, nicht serialisierbare Evidenz.
+  Die drei registrierten Studien rechnen vorher und nachher byte-gleich.
+  _Werkzeug:_ `scripts/operator_mutants.py` misst je Test, welche Zeilen er ausfuehrt, und startet nur die Tests, die den Mutanten
+  bemerken koennen (ausfuehrende zuerst; dazu jeder Test, der einen Prozess startet oder den Quelltext liest; alle Tests bei Zeilen, die
+  beim Import laufen). Ein Kill zaehlt nur, wenn dieselben Tests ohne den Mutanten gruen sind. Gegen den vollstaendigen Lauf geprueft: an 757 Mutanten von `reference_case` ging kein Kill verloren. Neu: `--recheck`,
+  `--all-tests`, Fortschritt auf stderr; die Mutationsprobe nennt bei roter Baseline die fehlgeschlagenen Tests.
+  _Gemessen (Ueberlebende vorher -> nachher):_ `failure_signature` 6 -> 0 von 14 (hatte keine eigenen Tests), `gino_adapter` 56 -> 8 von 293,
+  `reference_case` 139 von 754 -> 27 von 760, `gino_training` 22 -> 3 von 223, `ddp` 32 -> 1 von 169, `runner` 20 von 1247 (vorher nicht
+  vollstaendig gemessen: 119 in den ersten 750). Alle 59 sind einzeln durchgesehen: aequivalent oder eine exakte Gleitkommagrenze.
+  Kein Test im eigenen Prozess hatte bis dahin geprueft, dass der Epochenbericht die Mittelwerte enthaelt (`*` statt `/` blieb gruen).
+  _Lehre:_ In einem Lauf mit einem Rang stimmt jeder Rang mit sich selbst ueberein; Vereinbarungen zwischen Ranks prueft im selben Prozess
+  nur ein Test, der die Antwort der Gegenseite vorgibt.
+  _Negativ-Befund:_ Aequivalente Mutanten am Bytecode zu erkennen (Trivial Compiler Equivalence, in C 7 %) bringt in Python nichts: 0 von
+  9024 Mutanten aus 26 Modulen uebersetzen in denselben Bytecode. Nicht eingebaut.
+  _Offen:_ `phase1_protocol` (1345 Mutanten; seine Testdatei braucht 75 s je Lauf) ist nicht gemessen. CUDA, Windows und NCCL nicht gelaufen.
+  _Evidenz:_ `results/2026-12-24_operator-mutants-2_local-gate.log`, `results/2026-12-24_operator-mutants-2.json`.
+
 - [x] **Systematische Operator-Mutanten und sechs Luecken der Mutationsprobe (2026-12-24, Lehre aus Digi PR #67-72 "Eigene
   Mutanten messen nur die eigene Vorstellung").** Der Katalog in `scripts/mutation_probe.py` ist von Hand geschrieben: 545/545
   hiess nur, dass bekannte Fixes festgenagelt bleiben. Neu ist `scripts/operator_mutants.py`: alle Mutanten der ueblichen

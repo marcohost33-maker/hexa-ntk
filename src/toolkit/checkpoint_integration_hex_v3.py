@@ -44,6 +44,8 @@ import logging
 import math
 import numbers
 import os
+import pickle
+import re
 import stat
 import tempfile
 import uuid
@@ -232,6 +234,10 @@ class BestCheckpointPolicy:
             raise ValueError(
                 f"min_delta must be a finite number >= 0, got {self.min_delta!r}"
             )
+        # Kept as a Python float: best.pt and resume_last.pt record the policy, and
+        # torch.load(weights_only=True) refuses a file with a NumPy scalar, so a
+        # min_delta from np.logspace made best.pt unreadable for load_best (2026-12-24).
+        self.min_delta = float(self.min_delta)
 
     def is_improved(self, current: float, best: Optional[float]) -> bool:
         """Check if current metric is an improvement over best."""
@@ -278,16 +284,35 @@ class AtomicCheckpointWriter:
         payload: Dict[str, Any],
         *,
         pin: Optional[Dict[str, Any]] = None,
+        weights_only: bool = False,
     ) -> str:
         """Save a payload dict atomically via temp file + os.replace.
 
         ``pin``, if given, is filled with ``sha256``/``size`` of the bytes
         that were fsynced and renamed onto ``path`` (hashed from the temp file
         before the rename, so the pin never describes a file swapped in later).
+
+        ``weights_only``: ValueError, and the file at ``path`` stays as it was, if
+        ``torch.load(weights_only=True)`` refuses the new one.
         """
-        return AtomicCheckpointWriter._replace_atomic(
-            Path(path), lambda tmp: torch.save(payload, tmp), suffix=".pt", pin=pin
-        )
+
+        def write(tmp: Path) -> None:
+            torch.save(payload, tmp)
+            if not weights_only:
+                return
+            try:
+                # Memory-mapped, so no tensor is read (10 ms for 400 MB); Windows cannot
+                # rename a mapped file.
+                torch.load(tmp, map_location="cpu", weights_only=True, mmap=os.name == "posix")
+            except pickle.UnpicklingError as exc:
+                refused = re.search(r"GLOBAL (\S+)", str(exc))
+                raise ValueError(
+                    f"{Path(path).name} not written: weights_only=True would refuse to load it"
+                    + (f" (it holds {refused[1]})" if refused else "")
+                    + "; a checkpoint of a model may hold tensors and plain Python values only"
+                ) from exc
+
+        return AtomicCheckpointWriter._replace_atomic(Path(path), write, suffix=".pt", pin=pin)
 
     @staticmethod
     def write_bytes_atomic(
@@ -392,7 +417,14 @@ class AtomicCheckpointWriter:
         checkpoint_type: str = "best_model",
         pin: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Save a model state_dict checkpoint atomically (``pin``: see above)."""
+        """Save a model state_dict checkpoint atomically (``pin``: see above).
+
+        Only what ``torch.load(weights_only=True)`` reads back, the one way best.pt
+        is ever loaded: a NumPy scalar in ``extra`` or a function in the
+        ``state_dict()`` (the raw neuraloperator GINO) is a ValueError. Until
+        2026-12-24 such a file replaced the last readable one and the run went on;
+        the load failed at the end.
+        """
         payload: Dict[str, Any] = {
             "checkpoint_type": checkpoint_type,
             "checkpoint_semantics": checkpoint_type,
@@ -404,7 +436,7 @@ class AtomicCheckpointWriter:
         if extra is not None:
             payload["extra"] = extra
 
-        return AtomicCheckpointWriter.save_torch_payload_atomic(path, payload, pin=pin)
+        return AtomicCheckpointWriter.save_torch_payload_atomic(path, payload, pin=pin, weights_only=True)
 
 
 # ------------------------------------------------------------------

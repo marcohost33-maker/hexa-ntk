@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import importlib.util
 import importlib.metadata
 import hashlib
 import json
+import math
 import sys
 import types
 import unittest
@@ -14,6 +16,8 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
+import gino_adapter_hex_v3
+from ddp_hex_v3 import DATA_PARALLEL_REFUSAL_ATTR
 from gino_adapter_hex_v3 import (
     GINO_BACKEND_PIN,
     GinoPhase1Config,
@@ -596,6 +600,155 @@ class TestGinoHardening20261015(unittest.TestCase):
         self.assertEqual(tuple(batch["x"].shape), (1, lattice.num_nodes, 1))
         default = prepare_gino_batch(lattice, torch.ones(lattice.num_nodes), GinoPhase1Config())
         self.assertEqual(tuple(default["latent_queries"].shape), (1, 32, 32, 2))
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Faults no test noticed until 2026-12-24 (scripts/operator_mutants.py: 56 of 293 mutants survived)."""
+
+    CFG = GinoPhase1Config(latent_resolution=8, n_modes=3)
+
+    def test_the_config_is_immutable(self) -> None:
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            GinoPhase1Config().n_modes = 3
+
+    def test_every_single_limit_is_met_exactly(self) -> None:
+        base = {"latent_resolution": 8, "n_modes": 1, "hidden_channels": 8, "n_layers": 1}
+        for name, limit, message in (
+                ("latent_resolution", 128, "resource limit"), ("hidden_channels", 512, "resource limit"),
+                ("n_layers", 16, "resource limit"), ("radius_factor", 16, "radius_factor exceeds")):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(GinoPhase1Config(**{**base, name: limit}), name), limit)
+                beyond = limit + 1 if name != "radius_factor" else 16.5
+                with self.assertRaisesRegex(ValueError, message):
+                    GinoPhase1Config(**{**base, name: beyond})
+        self.assertEqual(GinoPhase1Config(radius_factor=0.5).radius_factor, 0.5)
+
+    def test_the_refused_spectral_budget_is_named_in_bytes(self) -> None:
+        # spec GINO_ADAPTER_PHASE1_v2: B = 8 L H^2 m (m/2 + 1), m = n_modes rounded up to even
+        for modes, even in ((21, 22), (22, 22), (63, 64)):
+            bytes_ = 8 * 16 * 256 ** 2 * even * (even // 2 + 1)
+            with self.subTest(modes=modes), self.assertRaisesRegex(
+                    ValueError, rf"estimated {bytes_} bytes > {2 ** 28} bytes$"):
+                GinoPhase1Config(latent_resolution=128, n_modes=modes, hidden_channels=256, n_layers=16)
+
+    def test_radius_ties_are_counted_like_a_plain_double_loop(self) -> None:
+        # every node against every latent point, one pair at a time, also when the nodes come in chunks
+        torus = torus_hex_lattice(4)
+        near = (8.0 * (1 + 0.6e-6), 8.0 * (1 + 1.4e-6))  # inside and outside the relative band of 1e-6
+        counts = []
+        for lattice, points, factor in ((triangle_hex_lattice(32), 8, 5.0), (torus, 8, 8.0), (torus, 9, 2.5),
+                                        (torus, 9, 8.0), (torus, 9, near[0]), (torus, 9, near[1])):
+            config = GinoPhase1Config(latent_resolution=points, n_modes=3, radius_factor=factor)
+            radius, expected = factor / 32, 0
+            for x, y in lattice.coords.tolist():
+                for i in range(points):
+                    for j in range(points):
+                        distance = math.hypot(x - i / (points - 1), y - j / (points - 1) * math.sqrt(3) / 2)
+                        expected += abs(distance - radius) <= 1e-6 * radius
+            counts.append(expected)
+            for chunk in (1, 64, 1 << 21):
+                with self.subTest(n=lattice.n, factor=factor, chunk=chunk), \
+                        patch.object(gino_adapter_hex_v3, "_TIE_CACHE", {}), \
+                        patch.object(gino_adapter_hex_v3, "_TIE_CHUNK_ELEMENTS", chunk):
+                    self.assertEqual(gino_adapter_hex_v3._radius_ties(lattice, config), expected)
+        # with 9 points per side the first node, (0, 0), has points at exactly 8/32
+        self.assertEqual((counts[0], counts[3] > 0, counts[4] == counts[3], counts[5]), (8, True, True, 0))
+
+    def test_the_lattice_contract_names_what_is_wrong(self) -> None:
+        check = gino_adapter_hex_v3._check_lattice
+        base = triangle_hex_lattice(4)
+        for lattice in (triangle_hex_lattice(3), triangle_hex_lattice(4), torus_hex_lattice(4), torus_hex_lattice(6)):
+            self.assertEqual(check(lattice).num_nodes, lattice.num_nodes)
+        with self.assertRaisesRegex(TypeError, "must be a HexLattice"):
+            check(object())
+        for n in (4.0, True, np.int64(4), 2, "4"):
+            with self.subTest(n=n), self.assertRaisesRegex(ValueError, "canonical integer"):
+                check(dataclasses.replace(base, n=n))
+        for n in (3, 5):
+            with self.subTest(torus=n), self.assertRaisesRegex(ValueError, "even and >= 4"):
+                check(dataclasses.replace(torus_hex_lattice(4), n=n))
+        with self.assertRaisesRegex(ValueError, "domain is not supported"):
+            check(dataclasses.replace(base, domain="square"))
+        # 512 passes the size limit (and then fails on its shape), 513 does not
+        for n, message in ((512, "canonical shapes"), (513, "resource limit 512")):
+            with self.subTest(n=n), self.assertRaisesRegex(ValueError, message):
+                check(dataclasses.replace(base, n=n))
+
+    def test_the_field_is_checked_before_and_after_its_conversion(self) -> None:
+        lattice = triangle_hex_lattice(8)
+        field = np.zeros(lattice.num_nodes)  # exact zeros are no underflow
+        self.assertFalse(prepare_gino_batch(lattice, field, self.CFG)["x"].any())
+        for value, message in ((np.inf, "before dtype conversion"), (np.nan, "before dtype conversion"),
+                               (1e300, "u0 must be finite$"), (1e-300, "underflows")):
+            field[3] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, message):
+                prepare_gino_batch(lattice, field, self.CFG)
+
+    def test_what_a_backend_may_return(self) -> None:
+        lattice = triangle_hex_lattice(8)
+        n = lattice.num_nodes
+        good = torch.arange(2.0 * n).reshape(2, n, 1)
+        for value, error, message in (
+                (None, TypeError, "torch.Tensor"), (good[..., 0], ValueError, r"output shape \(2, 21\)"),
+                (good[:1], ValueError, r"output shape \(1, 21, 1\) != expected \(2, 21, 1\)"),
+                (good / 0.0, ValueError, "output must be finite")):
+            with self.subTest(message=message), self.assertRaisesRegex(error, message):
+                predict_gino(lambda **batch: value, lattice, torch.ones(2, n), self.CFG, allow_unbound=True)
+        out = predict_gino(lambda **batch: good, lattice, torch.ones(2, n), self.CFG, allow_unbound=True)
+        self.assertTrue(torch.equal(out, good[..., 0]))
+
+    def test_device_and_dtype_of_a_model(self) -> None:
+        read = gino_adapter_hex_v3._model_device_dtype
+        self.assertEqual(read(torch.nn.Identity()), (None, torch.float32))
+        self.assertEqual(read(object()), (None, torch.float32))
+        model = torch.nn.Linear(1, 1, dtype=torch.float64)
+        self.assertEqual(read(model), (torch.device("cpu"), torch.float64))
+        model.register_buffer("elsewhere", torch.ones(1, dtype=torch.float64, device="meta"))
+        with self.assertRaisesRegex(ValueError, "multiple devices"):
+            read(model)
+
+    def test_equal_bindings_are_one_and_a_foreign_one_is_named(self) -> None:
+        digest = self.CFG.digest()
+        model = torch.nn.Sequential(torch.nn.Identity(), torch.nn.Identity())
+        for index, part in enumerate(model):  # equal text, two objects
+            setattr(part, gino_adapter_hex_v3.CONFIG_DIGEST_ATTR, digest[:index + 1] + digest[index + 1:])
+        self.assertEqual(gino_adapter_hex_v3._bound_digest(model), digest)
+        other = GinoPhase1Config(latent_resolution=8, n_modes=2)
+        message = rf"digest {digest[:16]}\.\.\., predict_gino got {other.digest()[:16]}\.\.\.;"
+        with self.assertRaisesRegex(ValueError, message):
+            gino_adapter_hex_v3._check_config_binding(model, other, allow_unbound=False)
+        for part in model:
+            setattr(part, gino_adapter_hex_v3.CONFIG_DIGEST_ATTR, id(part))
+        with self.assertRaisesRegex(ValueError, "2 different config bindings"):
+            gino_adapter_hex_v3._bound_digest(model)
+
+    def test_building_needs_a_config_and_the_backend(self) -> None:
+        lattice = triangle_hex_lattice(32)
+        with self.assertRaisesRegex(TypeError, "GinoPhase1Config"):
+            build_gino({"n_modes": 3}, lattice)
+        with patch("gino_adapter_hex_v3.importlib.metadata.version", return_value="2.0.0"), \
+                patch.dict(sys.modules, {"neuralop.models": None, "neuralop": None}):
+            with self.assertRaisesRegex(RuntimeError, "optional backend missing"):
+                build_gino(self.CFG, lattice)
+
+    def test_the_backend_is_called_with_the_registered_architecture(self) -> None:
+        calls = []
+
+        class Fake(torch.nn.Module):
+            def __init__(self, **kwargs):
+                super().__init__()
+                calls.append(kwargs)
+
+        models = types.ModuleType("neuralop.models")
+        models.GINO = Fake
+        with patch("gino_adapter_hex_v3.importlib.metadata.version", return_value="2.0.0"), \
+                patch.dict(sys.modules, {"neuralop": types.ModuleType("neuralop"), "neuralop.models": models}):
+            model = build_gino(GinoPhase1Config(), triangle_hex_lattice(32))
+        self.assertEqual(calls, [{
+            "in_channels": 1, "out_channels": 1, "gno_coord_dim": 2, "in_gno_radius": 2.5 / 32,
+            "out_gno_radius": 2.5 / 32, "fno_n_modes": (12, 12), "fno_hidden_channels": 64, "fno_n_layers": 4,
+            "gno_use_open3d": False, "gno_use_torch_scatter": False}])
+        self.assertEqual(getattr(model, DATA_PARALLEL_REFUSAL_ATTR), gino_adapter_hex_v3.GINO_DATA_PARALLEL_REFUSAL)
 
 
 if __name__ == "__main__":

@@ -129,6 +129,45 @@ and the EMA (`use_buffers=True`) turned a -inf mask buffer NaN on its second upd
 (torch's lerp: `-inf - (-inf)`), so every EMA forward of a masked model was NaN.
 `ema_hex_v3.create_ema_model` now gives buffer entries with a +/-inf the exact EMA
 (section 5, "EMA of infinite buffer entries").
+**Version 1.10** (2026-12-24, found by reading the survivors of the operator mutants).
+Seven corrections, all with and without DDP, measured red on 942e790:
+(a) **Warm-up.** The scaled learning rate stayed in the parameter group: nothing set it
+back when the warm-up ended, and a scheduler that computes the next rate from the current
+one (`CosineAnnealingLR`, `ExponentialLR`) went on from it. `warmup_steps=1` trained the
+whole run at `warmup_start_factor` (1 %) of the rate, `warmup_steps=10` at 90.1 %. Now the
+factor `f + (1 - f) * step / warmup_steps` (`f` = `warmup_start_factor`) is applied for
+the optimizer step only; between steps the group holds the unscaled rate, so the
+scheduler, the epoch report's `lr`, the shared-state digest and every checkpoint see that
+one. An older checkpoint whose parameter group has another `lr` than the `_base_lr` the old
+warm-up wrote is refused on resume (`ValueError`): the file does not say whether that `lr` is
+the schedule's (a closed-form schedule sets it right again at the next epoch end) or the
+scaled one. A run with `warmup_steps=0` (the default, and the
+registered GINO recipe) computes what it did before.
+(b) **Loss spikes.** A spike was kept out of the detector's window, so after a lasting rise
+of the loss every further step was a spike and wrote a replay capsule with the whole
+model. Now every finite loss enters the window (the median ignores fewer than half of it
+and follows a lasting rise within about half a window), a run of spikes writes one
+capsule, and the `FailureSignature` kind is the documented `Loss_Spike` (it contained the
+numbers; they are in `observable` now).
+(c) **Replay capsules.** `RunnerConfig.max_replay_capsules` (default 20, 0 = off) bounds
+the capsules of skipped steps and spikes per failure directory (section 5); a batch's
+operator context (`OperatorBatchContext`) is saved as the dict of its fields, tensors as
+tensors, instead of its printed text.
+(d) **Shapes.** A prediction whose shape is not the target's is refused in training and
+validation (`ValueError`, section 3 item 4). `(B, 1)` against `(B,)` used to broadcast to
+`(B, B)`: a wrong loss and a wrong `val_nrmse` (2.97 instead of 1.03 in the example
+measured) without an error.
+(e) **Readable checkpoints.** `best.pt` and `last.pt` are read back with
+`weights_only=True` before they replace the older file (section 5, Saves).
+(f) **Batch samplers that shuffle by themselves.** A batch sampler's own `set_epoch` is
+called (section 3 item 1): one that orders by `seed + epoch` (bucketing by length) gave
+every epoch the first order. A batch sampler's own `generator` is saved and restored
+(`<loader>.batch_sampler`, `spec/MID_EPOCH_RESUME_v1.md` section 2): a resumed run
+repeated the first orders without a warning.
+(g) **`ReduceLROnPlateau`** is refused at construction (`ValueError`): its `step` needs a
+metric and the runner steps the scheduler without one, so the run ended with a `TypeError`
+after a whole epoch, before any checkpoint. (`SequentialLR` and `ChainedScheduler` of torch
+refuse it inside themselves.)
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(distributed=True)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no
 learning claim (`spec/PREREGISTRATION_PHASE1_v1.md` stays DRAFT).
@@ -193,16 +232,18 @@ checkpoint keys carry no `module.` prefix, and validation runs no DDP collective
 ## 3. Per-epoch agreement
 
 1. **Sampler epoch.** Before each epoch the runner calls `set_epoch(epoch)` on the
-   train and validation loaders' sampler (and batch sampler's sampler) if it has
-   one — also without DDP. `DistributedSampler` shuffles with `seed + epoch`;
-   without `set_epoch` every epoch repeats the first permutation.
+   train and validation loaders' sampler, batch sampler (since v1.10) and batch
+   sampler's sampler if it has one — also without DDP. `DistributedSampler` shuffles
+   with `seed + epoch`; without `set_epoch` every epoch repeats the first permutation.
+   A `set_epoch` of the dataset is not called.
 2. **Equal step count.** Each step is a DDP gradient all-reduce; a rank with an
    extra batch would wait forever. `len(train_loader)` must be equal on every rank
    (fast fail before the first step; unsized loaders count as -1), but `len` can
    be wrong (a sized `IterableDataset` declaring 4 and yielding 3), so the binding
    check is per step (next item). `torch.distributed.algorithms.Join` is not used.
 3. **Before the forward.** Each rank takes its next batch and prepares it
-   (`zero_grad`, warm-up LR, `.to(device)`, the adapter's context validation);
+   (`zero_grad`, `.to(device)`, the adapter's context validation; until v1.9 also
+   the warm-up LR, since v1.10 set for the optimizer step only);
    then one int64 all-reduce (SUM) of [ranks that raised, ranks out of data]:
    an error raises on every rank (the failing rank its own exception, the others
    `PeerRankError`); all ranks out of data ends the epoch; some out of data raises
@@ -223,7 +264,8 @@ checkpoint keys carry no `module.` prefix, and validation runs no DDP collective
    the same number of AllReduce comm ops in every iteration"). Forward without
    backward on every rank was checked with default DDP, `find_unused_parameters=True`
    and `static_graph=True` (torch 2.6.0, 2 gloo ranks; also a test scenario).
-   Loss-spike detection only logs and needs no agreement. An exception inside
+   Loss-spike detection only logs and needs no agreement. A prediction whose shape
+   differs from the target's raises here, before the loss (v1.10): status 2. An exception inside
    backward (e.g. an OOM there) is not covered: the peers are already inside the
    gradient all-reduce (section 8). An exception after it is agreed (item 6).
    A step therefore costs two small all-reduces besides DDP's own.
@@ -319,7 +361,8 @@ checkpoint keys carry no `module.` prefix, and validation runs no DDP collective
    backoff (warning, no capsule); a skip without one (overflowing norm, zero scale)
    is a failure like the no-scaler case: replay capsule and `FailureSignature`
    `NaN_or_Inf_Grad`. A zero scale stays 0 (growth multiplies it), so from then on
-   every step is skipped, each with a capsule, until the limit below stops the run.
+   every step is skipped, each with a capsule (since v1.10 at most
+   `max_replay_capsules`), until the limit below stops the run.
    **Limit on skips in a row (v1.2 third round, HX102-03, owner decision
    E1109-06a).** A run that skips every step protects its weights but trains
    nothing and used to end with untrained weights as if it had succeeded (a NaN
@@ -481,11 +524,21 @@ attached as `__context__`): the root cause is no longer replaced by
   (`CheckpointIntegrationManager(is_main_process=...)`); every rank runs the same
   best-policy update. The whole save step is one `run_agreed`: no rank continues
   before rank 0's write returned, and a failed write (R89 D4) fails every rank.
+  `best.pt` and `last.pt` are read back with `weights_only=True` (memory-mapped, so no
+  tensor is loaded; on Windows, where a mapped file cannot be renamed, the whole file is) before they replace the file at their place; a state or `extra`
+  that loader refuses is a `ValueError` and the older file stays (v1.10). Before, a
+  `best_metric_min_delta` from `np.logspace` ended in a `best.pt` nothing could load.
 - **Run identity.** Rank 0's `run_id` is broadcast at construction (16 bytes), so
   `best.pt` and the resume record name one run.
 - **Failure records.** Each rank writes FailureSignatures and replay capsules to
   `failures/rank{r}/` (the file name is step + kind; ranks on a shared file system
-  would overwrite each other).
+  would overwrite each other). Every capsule holds the whole model, so once a
+  directory holds `max_replay_capsules` of them (default 20; 0 = no limit; v1.10) a
+  further skipped step or loss spike is recorded without one, and a run of
+  consecutive spikes gets one for its first step only. The files are counted, so the
+  limit holds across a resume into the same directory. The capsule of the
+  consecutive-skip stop and of an OOM is always written. The field is part of the
+  configuration digest (section 2).
 - **EMA of infinite buffer entries (v1.9, third round).** The EMA averages parameters
   and buffers (`use_buffers=True`) with torch's `_foreach_lerp_`, which is NaN where an
   infinity meets itself and, depending on the weight, where an infinity meets a finite
@@ -516,9 +569,10 @@ tensors (`rng_state_tensors`; floats as IEEE-754 bits, exact) into
 manager restored rank 0's (review finding 5: per-rank shards shuffled with
 per-rank generator seeds continued rank 0's permutation). The same field carries
 every rank's anomaly-detector loss history (`anomaly_history`, encoded as
-`[count, values..., NaN padding]` of length `spike_window_size + 1`, since a spike
-kept out of the window on one rank makes the counts differ): each rank checks its
-own loss, and a resumed rank would otherwise start the spike median from an empty
+`[count, values..., NaN padding]` of length `spike_window_size + 1`, since a
+non-finite loss on one rank only makes the counts differ; until v1.9 a spike did
+too): each rank checks its own loss, and a resumed rank would otherwise start the
+spike median from an empty
 window (review of #94). With another world size, or a checkpoint without the
 field, the rank-0 states stay, the history window starts empty,
 `rank_rng_restored = False` and a warning is logged.
@@ -620,7 +674,8 @@ Adam, Adamax, AdamW, ASGD, LBFGS, NAdam, RAdam, RMSprop, Rprop, SGD, SparseAdam;
 schedulers StepLR, MultiStepLR, ConstantLR, LinearLR, ExponentialLR, PolynomialLR,
 CosineAnnealingLR, CosineAnnealingWarmRestarts, ReduceLROnPlateau, OneCycleLR,
 SequentialLR, ChainedScheduler (the inner schedulers of the last two pass the same check,
-in a plain list or tuple); `torch.amp.GradScaler`. Oracle (unit tests, torch 2.6.0): a
+in a plain list or tuple); `torch.amp.GradScaler`. (The state of a `ReduceLROnPlateau` is
+comparable; the runner refuses the scheduler itself since v1.10, it passes no metric.) Oracle (unit tests, torch 2.6.0): a
 state saved and loaded into an instance built with other arguments continues with the
 original's learning rates (every admitted scheduler) or updates (every admitted
 optimizer). Refused: `LambdaLR` and `MultiplicativeLR` (a function is not in their

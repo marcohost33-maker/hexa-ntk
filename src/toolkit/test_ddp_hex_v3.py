@@ -23,7 +23,9 @@ import contextlib
 import errno
 import functools
 import gc
+import hashlib
 import json
+import logging
 import math
 import os
 import random
@@ -31,9 +33,10 @@ import tempfile
 import time
 import types
 import unittest
+import weakref
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
 
 import torch
@@ -60,7 +63,7 @@ from ddp_hex_v3 import (
     rng_state_tensors,
 )
 from failure_signature_hex_v3 import FailureSignature
-from operator_adapter_hex_v3 import OperatorAdapterV3
+from operator_adapter_hex_v3 import OperatorAdapterV3, OperatorBatchContext
 from runner_hex_v3 import (
     _CARRIER,
     _GRAPH,
@@ -72,6 +75,7 @@ from runner_hex_v3 import (
     _TRUSTED_GRAD_SCALERS,
     _TRUSTED_OPTIMIZERS,
     _TRUSTED_SCHEDULERS,
+    ConsecutiveSkipsError,
     HexTrainingRunner,
     RunnerConfig,
     _admit_behaviour,
@@ -216,7 +220,7 @@ class TestExactDistributedEvalSampler(unittest.TestCase):
         self.assertEqual(exact, [[0, 2, 4], [1, 3]])
 
     def test_rejects_bad_arguments(self) -> None:
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "num_replicas must be >= 1, got 0"):
             ExactDistributedEvalSampler(4, num_replicas=0, rank=0)
         with self.assertRaises(ValueError):
             ExactDistributedEvalSampler(4, num_replicas=2, rank=2)
@@ -237,8 +241,25 @@ class TestRunnerWithoutProcessGroup(unittest.TestCase):
             self.skipTest("a process group is active in this process")
         with self.assertRaises(DistributedContractError):
             ExactDistributedEvalSampler(4)
+        for only in ({"num_replicas": 1}, {"rank": 0}):  # the other one comes from the process group
+            with self.subTest(only), self.assertRaises(DistributedContractError):
+                ExactDistributedEvalSampler(4, **only)
         with self.assertRaises(DistributedContractError):
             DistributedRunContext()
+
+    def test_nccl_collectives_run_on_the_training_device(self) -> None:
+        # Gap found by scripts/operator_mutants.py (2026-12-24): no test executed the choice (CI has no GPU).
+        # On the wrong device two ranks share one GPU, or an NCCL collective hangs.
+        cases = (("nccl", "cuda:3", "cuda:3"), ("nccl", torch.device("cuda", 0), "cuda:0"),
+                 ("nccl", "cuda", "cuda:1"), ("nccl", "cpu", "cuda:1"), ("nccl", None, "cuda:1"),
+                 ("gloo", "cuda:3", "cpu"), ("gloo", None, "cpu"))
+        with mock.patch.multiple(dist, is_initialized=lambda: True, get_rank=lambda: 1, get_world_size=lambda: 2), \
+                mock.patch.object(torch.cuda, "current_device", return_value=1):
+            for backend, device, want in cases:
+                with self.subTest(backend=backend, device=device), \
+                        mock.patch.object(dist, "get_backend", return_value=backend):
+                    ctx = DistributedRunContext(device)
+                    self.assertEqual((str(ctx.device), ctx.rank, ctx.world_size, ctx.backend), (want, 1, 2, backend))
 
     def test_distributed_runner_needs_a_process_group(self) -> None:
         if dist.is_initialized():
@@ -272,6 +293,25 @@ class TestRunnerWithoutProcessGroup(unittest.TestCase):
         got = (random.gauss(0.0, 1.0), random.random(), float(np.random.standard_normal()),
                float(np.random.rand()), torch.rand(3).tolist())
         self.assertEqual(got, want)
+
+    def test_rng_state_without_a_cached_gaussian_round_trips(self) -> None:
+        # Gap found by scripts/operator_mutants.py (2026-12-24): only the cached case was tested.
+        # A lost "nothing cached" would make the first draw after a resume the stored 0.0.
+        random.seed(5)
+        np.random.seed(6)
+        states = rng_state_tensors()
+        self.assertEqual((states["python"].numel(), states["python"][-2:].tolist()), (628, [0, 0]))
+        self.assertEqual(states["numpy"][-2:].tolist(), [0, 0])
+        want = (random.getstate(), random.gauss(0.0, 1.0), float(np.random.standard_normal()))
+        self.assertEqual(rng_state_tensors()["python"][-2].item(), 1)  # the draw left one behind
+        restore_rng_state_tensors(states)
+        self.assertEqual((random.getstate(), random.gauss(0.0, 1.0), float(np.random.standard_normal())), want)
+
+    def test_another_numpy_bit_generator_is_refused(self) -> None:
+        state = ("PCG64", np.zeros(624, dtype=np.uint32), 0, 0, 0.0)
+        with mock.patch.object(np.random, "get_state", return_value=state), \
+                self.assertRaisesRegex(DistributedContractError, "'PCG64'"):
+            rng_state_tensors()
 
     def test_error_types(self) -> None:
         # callers that catch RuntimeError (e.g. the OOM rescue path) see both
@@ -329,6 +369,10 @@ class TestRunnerWithoutProcessGroup(unittest.TestCase):
                 DataLoader(_Data(4, 2), batch_size=2),
             )
             runner.run()
+            self.assertEqual(calls, [0, 1])
+            calls.clear()
+            runner.train_loader, runner.val_loader = runner.val_loader, runner.train_loader
+            runner.run()  # the validation's sampler too
         self.assertEqual(calls, [0, 1])
 
 
@@ -381,6 +425,80 @@ class TestResumeStateDigest(unittest.TestCase):
         module = nn.Module()
         module.register_buffer("s", coalesced)
         self.assertEqual(len(_module_digest(module)), 32)
+
+    def test_places_names_and_subarrays_are_seen_not_only_values(self) -> None:
+        # Gaps found by scripts/operator_mutants.py (2026-12-24): each pair differs in one of them alone.
+        def sparse(indices: List[List[int]]) -> torch.Tensor:
+            return torch.sparse_coo_tensor(torch.tensor(indices), torch.tensor([1.0, 2.0]), (2, 3))
+
+        self.assertNotEqual(_state_digest(sparse([[0, 1], [2, 0]])), _state_digest(sparse([[0, 1], [2, 1]])))
+
+        def module(**buffers: torch.Tensor) -> nn.Module:
+            out = nn.Module()
+            for name, value in buffers.items():
+                out.register_buffer(name, value)
+            return out
+
+        one = torch.ones(1)
+        self.assertNotEqual(_module_digest(module(a=one)), _module_digest(module(b=one)))
+        skip = frozenset({"a", "b"})  # rank-local: the value is free, the name is not
+        self.assertEqual(_module_digest(module(a=one), skip), _module_digest(module(a=2 * one), skip))
+        self.assertNotEqual(_module_digest(module(a=one), skip), _module_digest(module(b=one), skip))
+        self.assertNotEqual(_module_digest(module(a=one), skip), _module_digest(module(a=one)))
+        self.assertNotEqual(_module_digest(module(a=one), skip), _module_digest(module(), skip))
+
+        arrays = [np.zeros(1, dtype=[("x", kind, shape)]) for kind, shape in
+                  (("<i4", (4,)), ("<i4", (2, 2)), ("<f4", (4,)), ("<i8", (2,)))]
+        self.assertEqual(len({a.tobytes() for a in arrays}), 1)
+        self.assertEqual(len({_state_digest(a) for a in arrays}), len(arrays))
+
+    def test_the_encoding_written_out(self) -> None:
+        # The bytes of schema v2. Change one and _DIGEST_SCHEMA needs a new version: two encodings under
+        # one version could agree on different states. (Operator mutants, 2026-12-24: only pairs were tested.)
+        class Recorder:
+            def __init__(self) -> None:
+                self.data = b""
+
+            def update(self, data: bytes) -> None:
+                self.data += data
+
+        def sha(data: bytes) -> bytes:
+            return hashlib.sha256(data).digest()
+
+        numbers = np.array([[1, 2]], dtype="<i2")
+        plain = np.dtype([("x", "<i4"), (("t", "yy"), "<i2", (2,))])
+        aligned = np.dtype([("x", "<i2"), ("y", "<i4")], align=True)
+        holder = np.array([(1,)], dtype=[("o", object)])
+        index, value = torch.tensor([[0, 1], [2, 0]]), torch.tensor([1.0, 2.0])
+        cases = (
+            (None, b"None;"), (True, b"True;"), (3, b"i3;"), (0.5, b"f0x1.0000000000000p-1;"),
+            (1 + 2j, b"c0x1.0000000000000p+0,0x1.0000000000000p+1;"), ("ab", b"s2:ab;"), (b"ab", b"b2:ab"),
+            (bytearray(b"ab"), b"b2:ab"), ([1, None], b"l2[i1;None;]"), ((), b"l0[]"),
+            ({1, 2}, b"S2{" + b"".join(sorted((sha(b"i1;"), sha(b"i2;")))) + b"}"),
+            ({"a": 1}, b"d1{" + sha(b"s1:a;") + b"i1;}"),
+            (np.float32(1.5), b"g|<f4|" + np.float32(1.5).tobytes()),
+            (numbers, b"A|<i2|(1, 2)|" + numbers.tobytes()),
+            (np.array([1, None], dtype=object), b"A||O|(2,)|l2[i1;None;]"),
+            (holder[0], b"g|R8{1:o||@0||O}|l1[i1;]"),
+            (np.zeros(1, plain), b"A|R8{1:x||@0|<i4;2:yy|'t'|@4|U(2,)<i2}|(1,)|" + bytes(8)),
+            (np.zeros(1, aligned), b"A|R8a{1:x||@0|<i2;1:y||@4|<i4}|(1,)|" + bytes(8)),
+            (value, b"T|torch.float32|(2,)|" + value.numpy().tobytes()),
+            (torch.sparse_coo_tensor(index, value, (2, 3)),
+             b"S|torch.float32|(2, 3)|2|T|torch.int64|(2, 2)|" + index.numpy().tobytes()
+             + b"T|torch.float32|(2,)|" + value.numpy().tobytes()),
+        )
+        for state, want in cases:
+            with self.subTest(state=repr(state)):
+                recorder = Recorder()
+                _update_state_digest(recorder, state)
+                self.assertEqual(recorder.data, want)
+        schema = b"hexantk/shared-state-digest/v2\n"
+        self.assertEqual(_state_digest(None), sha(schema + b"None;"))
+        module = nn.Module()
+        module.register_buffer("a", value)
+        module.register_buffer("b", value)
+        self.assertEqual(_module_digest(module, frozenset({"b"})),
+                         sha(schema + b"a|T|torch.float32|(2,)|" + value.numpy().tobytes() + b"b|skipped|"))
 
     def test_opaque_state_values_are_refused_not_named(self) -> None:
         # R8 (cross-family GPT-6 A7-R2, "opaque fallback"): before, an unknown object
@@ -934,6 +1052,231 @@ class TestBehaviourGuardR12(unittest.TestCase):
         self._admitted(opt)  # a legitimate state change is no behaviour change
         self.assertNotEqual(_state_digest(opt.state_dict()), before)  # the digest carries it
 
+    def test_a_global_used_by_nested_code_and_an_empty_cell_are_held(self) -> None:
+        # Gaps found by scripts/operator_mutants.py (2026-12-24).
+        module: Dict[str, Any] = {}
+        exec("def helper():\n    pass\ndef outer():\n    return lambda: [helper() for _ in 'ab']\n", module)
+        graph = _Graph()
+        _, reach = graph.hold([module["outer"]])
+        self.assertIn(id(module["helper"]), reach)  # named two code objects further in
+        self.assertIsNone(_node_problem(graph.nodes[id(module["outer"])]))
+        module["helper"] = lambda: None
+        self.assertEqual(_node_problem(graph.nodes[id(module["outer"])]), "global helper")
+
+        def later() -> Any:
+            if module is None:
+                value = 1
+            return lambda: value
+
+        fn = later()
+        graph.hold([fn])
+        self.assertIsNone(_node_problem(graph.nodes[id(fn)]))
+        fn.__closure__[0].cell_contents = None  # filled after import, even with None, is a change
+        self.assertEqual(_node_problem(graph.nodes[id(fn)]), "closure cell")
+
+    def test_every_way_a_function_is_carried_is_followed(self) -> None:
+        # Operator mutants, 2026-12-24: the way over a default could be dropped without a red test, and
+        # a function changed in place behind it would have run unnoticed. One level further in each time.
+        def made() -> Tuple[Any, Any]:
+            def inner() -> None:
+                pass
+
+            def carrier(inner: Any = inner) -> Any:
+                return inner
+
+            return inner, carrier
+
+        found = {}
+        for way in ("default", "keyword default", "closure", "global", "partial", "partial argument",
+                    "partial keyword", "partialmethod", "lru_cache", "staticmethod", "property"):
+            inner, carrier = made()
+            scope: Dict[str, Any] = {"carrier": carrier}
+            exec({"default": "def root(x=carrier): pass", "keyword default": "def root(*, x=carrier): pass",
+                  "global": "def root(): carrier()"}.get(way, "root = None"), scope)
+            root = {"closure": lambda carrier=carrier: (lambda: carrier),
+                    "partial": lambda: functools.partial(carrier),
+                    "partial argument": lambda: functools.partial(print, carrier),
+                    "partial keyword": lambda: functools.partial(print, key=carrier),
+                    "partialmethod": lambda: functools.partialmethod(carrier),
+                    "lru_cache": lambda: functools.lru_cache(maxsize=None)(carrier),
+                    "staticmethod": lambda: staticmethod(carrier),
+                    "property": lambda: property(None, None, carrier)}.get(way, lambda: scope["root"])()
+            graph = _Graph()
+            _, reach = graph.hold([root])
+            inner.__code__ = (lambda: None).__code__
+            found[way] = (id(carrier) in reach, id(inner) in reach,
+                          [_node_problem(graph.nodes[i]) for i in reach if _node_problem(graph.nodes[i])])
+            self.assertEqual(graph.unheld, [], way)
+        self.assertEqual(found, {way: (True, True, ["__code__"]) for way in found})
+        unknown = type("Unknown", (), {"__call__": lambda self: None})
+        first, second = unknown(), unknown()
+        graph = _Graph()
+        graph.hold([first, second, first])
+        self.assertEqual([id(u) for u in graph.unheld], [id(first), id(second)])  # each one, and once
+
+    def test_every_part_of_a_held_function_changed_in_place_is_named(self) -> None:
+        # Operator mutants, 2026-12-24: no test executed the answers for defaults, keywords and carrier types.
+        def helper() -> None:
+            pass
+
+        def other() -> None:
+            pass
+
+        def function() -> Any:
+            def held(a: Any = helper, b: Any = 1, *, c: Any = helper, d: Any = 2) -> Any:
+                return a, b, c, d
+            return held
+
+        def rewrite(carrier: Any, func: Any = helper, args: Any = None, keywords: Any = None) -> None:
+            carrier.__setstate__((func, carrier.args if args is None else args,
+                                  carrier.keywords if keywords is None else keywords, None))
+
+        cases: List[Tuple[Callable[[], Any], Callable[[Any], Any], str]] = [
+            (function, lambda f: setattr(f, "__code__", other.__code__), "__code__"),
+            (function, lambda f: setattr(f, "__defaults__", (other, 1)), "__defaults__"),
+            (function, lambda f: setattr(f, "__defaults__", (helper, 2)), "__defaults__"),
+            (function, lambda f: setattr(f, "__defaults__", None), "__defaults__"),
+            (function, lambda f: setattr(f, "__kwdefaults__", {"c": other, "d": 2}), "__kwdefaults__"),
+            (function, lambda f: setattr(f, "__kwdefaults__", None), "__kwdefaults__"),
+            (function, lambda f: f.__kwdefaults__.update(c=other), "__kwdefaults__"),  # the same dict
+            (function, lambda f: f.__kwdefaults__.update(d=3), "__kwdefaults__"),
+            (function, lambda f: f.__kwdefaults__.update(e=3), "__kwdefaults__"),
+            (function, lambda f: f.__kwdefaults__.pop("c"), "__kwdefaults__"),
+            (function, lambda f: setattr(f, "__dynamo_disable", other), "__dynamo_disable"),
+            (function, lambda f: setattr(f, "__dynamo_disable", f), "__dynamo_disable"),
+            (lambda: functools.partial(helper, 1, k=2), lambda p: rewrite(p, other), "func"),
+            (lambda: functools.partial(helper, 1, k=2), lambda p: rewrite(p, args=(2,)), "args"),
+            (lambda: functools.partial(helper, 1, k=2), lambda p: rewrite(p, keywords={"k": 3}), "keywords"),
+            (lambda: functools.partial(helper, 1, k=2), lambda p: p.keywords.update(k=3), "keywords"),
+            (lambda: functools.partial(helper, 1, k=2), lambda p: p.keywords.update(j=3), "keywords"),
+            (lambda: functools.partialmethod(helper, 1, k=2), lambda p: setattr(p, "func", other), "func"),
+            (lambda: functools.partialmethod(helper, 1, k=2), lambda p: setattr(p, "args", (2,)), "args"),
+            (lambda: functools.partialmethod(helper, 1, k=2), lambda p: p.keywords.clear(), "keywords"),
+            (lambda: functools.partialmethod(helper, 1),
+             lambda p: setattr(p, "__class__", type("Sub", (functools.partialmethod,), {})), "type"),
+            (lambda: functools.partialmethod(helper),  # a dict that may answer what it likes is not asked
+             lambda p: setattr(p, "__dict__", type("Sub", (dict,), {})(vars(p))), "func"),
+            (lambda: functools.lru_cache(maxsize=None)(helper), lambda c: setattr(c, "__wrapped__", other), "func"),
+        ]
+        for number, (make, change, part) in enumerate(cases):
+            with self.subTest(number=number, part=part):
+                graph, held = _Graph(), make()
+                graph.hold([held])
+                node = graph.nodes[id(held)]
+                self.assertIsNone(_node_problem(node))
+                change(held)
+                self.assertEqual(_node_problem(node), part)
+        held = function()
+        graph = _Graph()
+        graph.hold([held])
+        node = list(graph.nodes[id(held)])
+        node[2] = dict(node[2])  # __globals__ is read-only: an equal copy stands for another module
+        self.assertEqual(_node_problem(tuple(node)), "__globals__")
+
+    def test_a_torch_without_the_named_functions_is_refused(self) -> None:
+        # Another torch version could rename them: then nothing is admitted, and the message says what is missing.
+        self.assertEqual(_PINS_MISSING, [])  # at import; torch.compile (another test) replaces _fused_sgd later
+        held = next(node[0] for node in _GRAPH.nodes.values() if getattr(node[0], "__name__", "") == "_fused_sgd")
+        original = mock.patch.object(_sgd_impl, "_fused_sgd", held)
+        original.start()
+        self.addCleanup(original.stop)
+        self.assertEqual(_missing_pins(), [])
+        with mock.patch.object(_sgd_impl, "sgd", lambda: None):  # a function, but not the held one
+            self.assertEqual(_missing_pins(), ["<not held: torch.optim.sgd.sgd>"])
+        with mock.patch.object(_sgd_impl, "sgd", 1):
+            self.assertEqual(_missing_pins(), ["<not held: torch.optim.sgd.sgd>"])
+        renamed = ((torch.optim.SGD, torch.optim.SGD, "_no_such_name"),)
+        with mock.patch.object(_runner_mod, "_REQUIRED_PINS", renamed):
+            self.assertEqual(_missing_pins(), ["<not held: SGD._no_such_name>"])
+        for env, label in (("_PROFILE_ENV", "profile_hook_step"), ("_DISABLE_ENV", "DisableContext"),
+                           ("_SCHED_STEP_ENV", "LRScheduler step")):
+            with mock.patch.object(_runner_mod, env, None):
+                self.assertEqual(_missing_pins(), [f"<no {label} wrapper code in this torch>"])
+        self.assertEqual(_runner_mod._behaviour_changed(dict), ["<no snapshot>"])
+
+    def test_every_change_of_a_class_is_named(self) -> None:
+        def helper() -> None:
+            pass
+
+        class Meta(type):
+            pass
+
+        class OtherMeta(type):
+            pass
+
+        def made() -> Tuple[type, type]:
+            base, second = type("Base", (), {"inherited": lambda self: None}), type("Second", (), {})
+            namespace = {"__module__": "m", "__qualname__": "Held", "method": lambda self: helper(),
+                         "gone": lambda self: None, "number": 1}
+            return base, Meta("Held", (base, second), namespace)
+
+        def reorder(base: type, held: type) -> None:
+            held.__bases__ = held.__bases__[::-1]
+
+        changes: List[Tuple[Callable[[type, type], Any], List[str]]] = [
+            (lambda base, held: setattr(held, "number", 2), []),  # data, not behaviour
+            (lambda base, held: setattr(held, "method", lambda self: 1), ["Held.method"]),
+            (lambda base, held: setattr(held, "more", lambda self: 1), ["Held.more (added)"]),
+            (lambda base, held: delattr(held, "gone"), ["Held.gone (removed)"]),
+            (lambda base, held: setattr(base, "inherited", lambda self: 1), ["Base.inherited"]),
+            (reorder, ["<mro>"]),
+            (lambda base, held: setattr(held, "__class__", OtherMeta), ["<metaclass>"]),
+            (lambda base, held: setattr(vars(held)["gone"], "__defaults__", (1,)),
+             ["__defaults__ (changed in place)"]),
+        ]
+        for number, (change, want) in enumerate(changes):
+            base, held = made()
+            with self.subTest(number=number), mock.patch.object(_runner_mod, "_GRAPH", _Graph()):
+                with mock.patch.dict(_HELD, {held: _snapshot(held)}):
+                    self.assertEqual(_class_drift(held), [])
+                    change(base, held)
+                    drift = _class_drift(held)
+                self.assertEqual(len(drift), len(want), drift)
+                for got, text in zip(drift, want):
+                    self.assertTrue(got.endswith(text), got)
+
+    def test_what_the_admitted_wrappers_load_is_held_too(self) -> None:
+        nodes = _GRAPH.nodes
+        for env, label in ((_runner_mod._PROFILE_ENV, "<profile_hook_step wrapper globals>"),
+                           (_runner_mod._DISABLE_ENV, "<DisableContext wrapper globals>")):
+            self.assertNotIn(label, _runner_mod._behaviour_changed(torch.optim.SGD))
+            for name, _ in env[2]:
+                with self.subTest(label=label, name=name), mock.patch.dict(env[1], {name: object()}):
+                    self.assertIn(label, _runner_mod._behaviour_changed(torch.optim.SGD))
+            for i in env[3]:
+                function = nodes[i][0]
+                part = "__wrapped__" if nodes[i][1] is _CARRIER else "__dynamo_disable"
+                with self.subTest(label=label, function=function.__qualname__, part=part), \
+                        mock.patch.dict(vars(function), {part: print}):
+                    self.assertIn(label, _runner_mod._behaviour_changed(torch.optim.SGD))
+            self.assertNotIn(label, _runner_mod._behaviour_changed(torch.optim.SGD))
+
+    def test_a_wrapper_is_admitted_only_in_every_part(self) -> None:
+        # Each case differs from torch's own wrapper in one part (operator mutants, 2026-12-24).
+        own = torch.optim.SGD.__dict__["step"]
+        env = _runner_mod._PROFILE_ENV
+
+        def copy(defaults: Any = None, kwdefaults: Any = None, closure: Any = own.__closure__) -> Any:
+            made = types.FunctionType(own.__code__, own.__globals__, "wrapper", defaults, closure)
+            made.__kwdefaults__ = kwdefaults
+            return made
+
+        self.assertEqual(own.__code__.co_freevars, ("func",))
+        self.assertIs(_runner_mod._wrapper_cells(own, env)["func"], own.__closure__[0].cell_contents)
+        self.assertIsNotNone(_runner_mod._wrapper_cells(copy(), env))
+        for fn, rule in ((copy(defaults=(1,)), env), (copy(kwdefaults={"a": 1}), env), (print, env), (own, None)):
+            self.assertIsNone(_runner_mod._wrapper_cells(fn, rule))
+        cell = types.CellType()
+        cell.cell_contents = around_itself = copy(closure=(cell,))
+        self.assertIs(_runner_mod._wraps(around_itself, own), False)  # ends
+
+        context = torch._dynamo.eval_frame.DisableContext
+        enabled, subclass = context(), type("Sub", (context,), {})()
+        enabled.callback = print
+        for ctx, admitted in ((context(), True), (enabled, False), (subclass, False), (None, False)):
+            self.assertIs(_runner_mod._disable_context_admitted({"self": ctx}), admitted)
+        self.assertIs(_runner_mod._disable_context_admitted({}), False)
+
     def test_a1_sgd_module_function_replaced_is_refused(self) -> None:
         opt = self._opt()
         with mock.patch.object(_sgd_impl, "_single_tensor_sgd", lambda *a, **k: None):
@@ -1038,6 +1381,33 @@ class TestBehaviourGuardR12(unittest.TestCase):
         self._refused(opt, r"step hooks are registered \(_optimizer_step_post_hooks\)")
         handle.remove()
         self._admitted(opt)
+
+    def test_an_instance_step_is_admitted_only_as_the_schedulers_wrapper_of_this_object(self) -> None:
+        admitted, env = _runner_mod._instance_step_admitted, _runner_mod._SCHED_STEP_ENV
+        opt, other = self._opt(), self._opt()
+        for one in (opt, other):
+            torch.optim.lr_scheduler.StepLR(one, step_size=1)
+        own = vars(opt)["step"].__func__ if hasattr(vars(opt)["step"], "__func__") else vars(opt)["step"]
+        self.assertIs(admitted(opt, torch.optim.SGD), True)
+        for name, _ in env[2]:
+            with self.subTest(name=name), mock.patch.dict(env[1], {name: object()}):
+                self.assertIs(admitted(opt, torch.optim.SGD), False)
+
+        def wrapper(**changed: Any) -> Any:
+            cells = dict(zip(own.__code__.co_freevars, (c.cell_contents for c in own.__closure__)))
+            self.assertLessEqual(set(changed), set(cells))
+            return types.FunctionType(own.__code__, own.__globals__, "wrapper", None,
+                                      tuple(types.CellType({**cells, **changed}[n]) for n in own.__code__.co_freevars))
+
+        for step, want in ((wrapper(), True), (wrapper(opt_ref=weakref.ref(other)), False),
+                           (wrapper(opt_ref=lambda: opt), False), (wrapper(func=print), False), (print, False)):
+            with mock.patch.dict(vars(opt), {"step": step}):
+                self.assertIs(admitted(opt, torch.optim.SGD), want)
+
+    def test_an_instance_dict_of_another_type_is_refused(self) -> None:
+        opt = self._opt()
+        opt.__dict__ = type("Lying", (dict,), {})(vars(opt))  # could answer "no step here" and still have one
+        self._refused(opt, "has a __dict__ that is not a dict")
 
     def test_instance_step_override_is_refused(self) -> None:
         opt = self._opt()
@@ -1333,6 +1703,276 @@ class TestWorldSizeOne(unittest.TestCase):
             val,
         )
 
+    def test_lengths_are_compared_before_tensors_are_gathered(self) -> None:
+        # Tensors of different lengths abort the process in gloo: the comparison has to come first.
+        states = self.ctx.all_gather_tensor(torch.arange(3), what="probe")
+        self.assertEqual([s.tolist() for s in states], [[0, 1, 2]])
+        with mock.patch.object(self.ctx, "require_equal_int", side_effect=DistributedContractError("other")) as equal, \
+                mock.patch.object(dist, "all_gather") as gather:
+            with self.assertRaises(DistributedContractError):
+                self.ctx.all_gather_tensor(torch.arange(3), what="probe")
+        equal.assert_called_once_with(3, what="probe: length")
+        gather.assert_not_called()
+        with mock.patch.object(self.ctx, "require_equal_int", side_effect=DistributedContractError("other")) as equal, \
+                mock.patch.object(dist, "all_reduce") as reduce:
+            with self.assertRaises(DistributedContractError):
+                self.ctx.check_exact_partition([0, 1], 2, what="probe")
+        equal.assert_called_once_with(2, what="probe: dataset length")
+        reduce.assert_not_called()
+
+    def test_a_bad_operator_context_surfaces_before_the_forward(self) -> None:
+        # Operator mutants 2026-12-24: with DDP the adapter's check has to run while a batch is prepared, where a
+        # failure is agreed as such; without DDP the adapter checks when it is called.
+        batch = {"input": torch.randn(2, 3, 4), "target": torch.randn(2, 3, 2), "context": OperatorBatchContext()}
+        with tempfile.TemporaryDirectory() as tmp:
+            for distributed in (False, True):
+                runner = self._runner(Path(tmp), distributed=distributed)
+                runner.adapter = OperatorAdapterV3(runner.model, "graph_operator_v3")
+                if not distributed:
+                    self.assertIs(runner._prepare_step(batch)[2], batch["context"])
+                    continue
+                with self.assertNoLogs("runner_hex_v3", level="ERROR"), \
+                        self.assertRaisesRegex(ValueError, "edge_index"):
+                    runner._agreed_next(iter([batch]))  # one failure, so no word of a second one
+
+    def test_an_own_skip_a_peers_skip_and_no_skip(self) -> None:
+        # Operator mutants 2026-12-24: the status of a forward, and the word about a peer only when it was one.
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            batch = next(iter(runner.train_loader))
+            prepared = runner._prepare_step(batch)
+            with self.assertNoLogs("runner_hex_v3", level="ERROR"):
+                self.assertIs(runner._agreed_forward(batch, prepared)[3], False)
+            with mock.patch.object(runner.dist, "max_int", return_value=1) as agreed, \
+                    self.assertLogs("runner_hex_v3", level="ERROR") as logs:
+                self.assertIs(runner._agreed_forward(batch, prepared)[3], True)
+            agreed.assert_called_once_with(0)
+            self.assertIn("a peer rank reported a non-finite loss", logs.output[0])
+            runner.loss_fn = lambda pred, target: (pred - target).sum() * math.nan
+            with self.assertLogs("runner_hex_v3", level="ERROR") as logs:
+                self.assertIs(runner._agreed_forward(batch, prepared)[3], True)
+            self.assertFalse([line for line in logs.output if "peer" in line])
+
+    def test_updates_skipped_for_the_gradient_reach_the_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for limit, steps in ((2, 2), (3, 3), (0, 4)):  # 2 epochs of 2 batches
+                runner = self._runner(Path(tmp) / str(limit), distributed=True, num_epochs=2,
+                                      max_consecutive_skips=limit)
+                before = [p.detach().clone() for p in runner.raw_model.parameters()]
+                for p in runner.raw_model.parameters():
+                    p.register_hook(lambda grad: grad * math.nan)
+                with self.subTest(limit=limit):
+                    if limit:
+                        with self.assertRaisesRegex(ConsecutiveSkipsError, f"^{limit} training steps in a row"):
+                            runner.run()
+                    else:
+                        runner.run()
+                    self.assertEqual(runner.global_step, steps)
+                    self.assertTrue(all(map(torch.equal, before, runner.raw_model.parameters())))
+
+    def test_the_declared_step_count_and_the_words_for_a_held_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            with mock.patch.object(runner.dist, "require_equal_int") as equal:
+                runner._require_equal_batch_count()
+                runner.train_loader = DataLoader(_Stream(), batch_size=2)  # has no len()
+                runner._require_equal_batch_count()
+            self.assertEqual([call.args for call in equal.call_args_list], [(2,), (-1,)])
+            with mock.patch.object(runner, "_require_equal_batch_count", side_effect=DistributedContractError("probe")):
+                with self.assertRaisesRegex(DistributedContractError, "^probe$"):  # before the first step
+                    runner._train_one_epoch(0)
+            self.assertEqual(runner.global_step, 0)
+            runner.global_step = 3
+            self.assertRegex(runner._held_what(), r"^training step 2 after backward .*stopped before step 3\)$")
+            self.assertRegex(runner._held_what("the save"), r"^training step 2 .*stopped before the save\)$")
+
+    def test_the_end_of_an_epoch_checks_the_scheduler_and_the_validation_syncs_the_buffers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            runner.scheduler = torch.optim.lr_scheduler.StepLR(runner.optimizer, 1)
+            runner._train_one_epoch(0)
+            runner.scheduler.step = lambda: None  # patched after the construction
+            with self.assertRaisesRegex(DistributedContractError, "scheduler before step"):
+                runner._train_one_epoch(1)
+            with mock.patch.object(runner, "_sync_buffers", side_effect=DistributedContractError("probe")):
+                with self.assertRaisesRegex(DistributedContractError, "^probe$"):  # before anything is evaluated
+                    runner._validate(0)
+            for use_ema in (True, False):
+                runner = self._runner(Path(tmp), distributed=True, use_ema=use_ema)
+                with mock.patch.object(runner.dist, "sync_buffers_from_rank0") as sync:
+                    runner._validate(0)
+                want = [mock.call(runner.raw_model, what="model")]
+                self.assertEqual(sync.call_args_list,
+                                 want + ([mock.call(runner.ema_model, what="EMA model")] if use_ema else []))
+
+    def test_what_is_agreed_before_a_save_and_what_it_records(self) -> None:
+        # Operator mutants 2026-12-24. The 2-rank jobs show that a difference stops the run; this shows that no save
+        # goes without the comparison, and a record with no healthy step or one.
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = torch.Generator().manual_seed(3)
+            model = DDP(_BN(), broadcast_buffers=False)
+            runner = HexTrainingRunner(
+                _config(Path(tmp), distributed=True, num_epochs=1, save_every_n_steps=1), model,
+                torch.optim.SGD(model.parameters(), lr=0.1),
+                DataLoader(_Data(8, seed=1), batch_size=4, shuffle=True, generator=gen),
+                DataLoader(_Data(5, seed=2), batch_size=2))
+            records, compared = [], []
+            loss_fn = runner.loss_fn
+            runner.loss_fn = lambda pred, y: loss_fn(pred, y) * (math.nan if runner.global_step == 0 else 1.0)
+            save = runner.ckpt_mgr.save_resume
+            with mock.patch.object(runner, "_agree_shared_state", wraps=runner._agree_shared_state) as shared, \
+                    mock.patch.object(runner.dist, "require_same_names",
+                                      lambda listed, what: compared.append((what, listed))), \
+                    mock.patch.object(runner.ckpt_mgr, "save_resume",
+                                      lambda **kw: records.append(kw["extra"]) or save(**kw)):
+                history = runner.run()["history"]["train"]
+        self.assertEqual(shared.call_args_list, [
+            mock.call("mid-epoch-save-step-1", buffers=False), mock.call("mid-epoch-save-step-2", buffers=False),
+            mock.call("end-of-epoch-0")])
+        self.assertEqual([record["mid_epoch"]["losses"] for record in records[:2]], [[[]], [[history[0]["mean_loss"]]]])
+        self.assertEqual([record["mid_epoch"]["n_anomalies"] for record in records[:2]], [1, 1])
+        self.assertEqual(sorted(records[1]["mid_epoch"]["rank_buffers"]),
+                         ["bn.num_batches_tracked", "bn.running_mean", "bn.running_var"])
+        # twice per mid-epoch save (epoch start, now), once at the end
+        self.assertEqual(compared.count(("loader generator names", ["train"])), 5)
+        listed = [names for what, names in compared if what == "model buffer names, dtypes or shapes"]
+        self.assertEqual(len(listed), 3)  # once per mid-epoch save, once when the validation syncs the buffers
+        self.assertIn("bn.running_mean|torch.float64|(8,)", listed[0])
+
+    def test_a_rank_gets_its_own_streams_and_history_back(self) -> None:
+        # Operator mutants 2026-12-24: rank 0's streams are in the checkpoint a second time, so that a run of one
+        # rank could not tell whether the record per rank is read at all.
+        def draws(gen: torch.Generator) -> List[float]:
+            return [torch.rand(()).item(), random.random(), np.random.random(), torch.rand((), generator=gen).item()]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = torch.Generator().manual_seed(3)
+            runner = self._runner(Path(tmp), distributed=True, spike_window_size=5,
+                                  train=DataLoader(_Data(8, seed=1), batch_size=4, shuffle=True, generator=gen))
+            for history in ([], [1.5], [1.5, 2.5, 3.5, 4.5, 5.5]):  # none, one, a full window
+                runner.anomaly_detector.loss_history.clear()
+                runner.anomaly_detector.loss_history.extend(history)
+                states = runner._gather_rank_rng_states()
+                want = draws(gen)
+                self.assertNotEqual(draws(gen), want)
+                runner.anomaly_detector.loss_history.append(9.0)
+                report = {"extra": {"rank_rng_states": states}}
+                runner._restore_rank_rng(report)
+                self.assertIs(report["rank_rng_restored"], True)
+                self.assertEqual(draws(gen), want)
+                self.assertEqual(list(runner.anomaly_detector.loss_history), history)
+            for extra, reason in (({}, "absent"), (None, "absent"),
+                                  ({"rank_rng_states": {**states, "world_size": 2}}, "world_size 2 != 1")):
+                report, before = {"extra": extra}, torch.get_rng_state()
+                with self.subTest(reason=reason), self.assertLogs("runner_hex_v3", level="WARNING") as logs:
+                    runner._restore_rank_rng(report)
+                self.assertIs(report["rank_rng_restored"], False)
+                self.assertIn(f"not restored ({reason})", logs.output[0])
+                self.assertTrue(torch.equal(torch.get_rng_state(), before))
+            del states["loader_generators"], states["anomaly_history"]  # as an older checkpoint
+            runner._restore_rank_rng({"extra": {"rank_rng_states": states}})
+            self.assertEqual(list(runner.anomaly_detector.loss_history), history)
+
+    def test_a_resume_is_compared_with_rank_0(self) -> None:
+        # Operator mutants 2026-12-24: world 1 always agrees with itself, so rank 0's answer is changed here.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self._runner(out, distributed=True, num_epochs=1).run()
+            path = str(out / "checkpoints" / "resume_last.pt")
+
+            def resumed() -> HexTrainingRunner:
+                return self._runner(out, distributed=True, num_epochs=2, resume_from=path, resume_trusted=True)
+
+            runner = resumed()
+            with mock.patch.object(runner, "_shared_state_digests", wraps=runner._shared_state_digests) as digests:
+                runner._agree_shared_state("probe")
+                runner._agree_shared_state("probe", buffers=False)
+            self.assertEqual(digests.call_args_list, [mock.call(buffers=True), mock.call(buffers=False)])
+            with mock.patch.object(runner.dist, "require_rank0_agreement",
+                                   wraps=runner.dist.require_rank0_agreement) as agreed:
+                self.assertIs(runner.maybe_resume()["rank_rng_restored"], True)
+            self.assertEqual(agreed.call_args.args[0], [1, 2, runner.ckpt_mgr.best_metric_value, -1])
+            for length, message in ((32, "resumed run_id differs from rank 0"),
+                                    (160, "resumed state differs from rank 0 on at least one rank: .*optimizer")):
+                runner = resumed()
+                broadcast = runner.dist.broadcast_bytes
+
+                def other(data: Any, n: int) -> bytes:
+                    return b"\0" * n if n == length else broadcast(data, n)
+
+                with self.subTest(length=length), mock.patch.object(runner.dist, "broadcast_bytes", other):
+                    with self.assertRaisesRegex(DistributedContractError, message):
+                        runner.maybe_resume()
+
+    def test_ranks_that_differ_are_stopped_at_every_agreement(self) -> None:
+        # The 2-rank jobs show the same with real peers; here the peer's part of each sum is given.
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            batch = next(iter(runner.train_loader))
+            save = (0, 0, [], [], 0)
+
+            def told(answer: List[int], call: Callable[[], Any], error: type, message: str) -> None:
+                with mock.patch.object(runner.dist, "world_size", 2), \
+                        mock.patch.object(runner.dist, "sum_ints", return_value=answer), \
+                        self.subTest(message=message), self.assertRaisesRegex(error, message):
+                    call()
+
+            # [preparing failed, no batch left, last step failed, last update skipped]
+            told([0, 0, 0, 1], lambda: runner._agreed_next(iter([batch])), DistributedContractError,
+                 "1 of 2 ranks skipped training step -1 .*stopped before step 0")
+            told([0, 1, 0, 0], lambda: runner._agreed_next(iter([batch])), DistributedContractError,
+                 "1 of 2 ranks ran out of training batches at step 0")
+            told([0, 1], lambda: runner._save_mid_epoch(*save), DistributedContractError,
+                 "1 of 2 ranks skipped training step -1 .*stopped before the mid-epoch save")
+            told([0, 1], lambda: runner._agree_before_step(None, True), DistributedContractError,
+                 "1 of 2 ranks would skip training step 0")
+            # an own failure while preparing is named beside the peer's older one, and only then
+            for own, answer in ((True, [1, 0, 1, 0]), (False, [0, 0, 1, 0])):
+                with self.subTest(own=own), self.assertLogs("runner_hex_v3", level="ERROR") as logs:
+                    logging.getLogger("runner_hex_v3").error("start")
+                    told(answer, lambda: runner._agreed_next(iter([{} if own else batch])), PeerRankError, "step -1")
+                self.assertEqual(any("preparing training step 0 failed too" in line for line in logs.output), own)
+
+    def test_a_skipped_update_is_told_to_the_next_agreement_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = self._runner(Path(tmp), distributed=True)
+            batch = next(iter(runner.train_loader))
+            hooks = [p.register_hook(lambda grad: grad * math.nan) for p in runner.raw_model.parameters()]
+            runner._epoch_start_state = {"torch_rng": torch.get_rng_state(), "loader_generators": {}}
+            for agree in (lambda: runner._agreed_next(iter([batch])), lambda: runner._save_mid_epoch(0, 0, [], [], 0)):
+                self.assertFalse(runner._train_one_step(batch)[1])
+                self.assertIs(runner._grad_skip_pending, True)
+                agree()
+                self.assertIs(runner._grad_skip_pending, False)
+            for hook in hooks:
+                hook.remove()
+            self.assertTrue(runner._train_one_step(batch)[1])
+            self.assertIs(runner._grad_skip_pending, False)
+
+    def test_another_config_on_a_rank_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            broadcast = DistributedRunContext.broadcast_bytes
+            sizes: List[int] = []
+
+            def other(ctx: Any, data: Any, n: int) -> bytes:
+                sizes.append(n)
+                return b"\0" * n if len(sizes) == which else broadcast(ctx, data, n)
+
+            which = 0
+            with mock.patch.object(DistributedRunContext, "broadcast_bytes", other):
+                self._runner(Path(tmp), distributed=True)
+                which = sizes.index(32) + 1
+                sizes.clear()
+                with self.assertRaisesRegex(DistributedContractError, "RunnerConfig or the effective AMP mode differs"):
+                    self._runner(Path(tmp), distributed=True)
+
+    def test_a_partition_of_one_sample_is_checked(self) -> None:
+        self.ctx.check_exact_partition([], 0, what="probe")
+        self.ctx.check_exact_partition([0], 1, what="probe")
+        for indices in ([], [0, 0], [1]):
+            with self.subTest(indices=indices), self.assertRaises(DistributedContractError):
+                self.ctx.check_exact_partition(indices, 1, what="probe")
+
     def test_patch_after_construction_is_refused_before_the_step(self) -> None:
         # R12 / 007acc2 R11: the check runs immediately before every step, not only
         # at construction -- a patch between construction and the first step is caught
@@ -1411,6 +2051,19 @@ class TestWorldSizeOne(unittest.TestCase):
             buffers = payload["extra"]["mid_epoch"]["rank_buffers"]
             self.assertEqual(sorted(buffers), ["scale"])
             self.assertEqual(len(buffers["scale"]), 1)
+            # the rank's own buffer goes in, not the one of the loaded model (rank 0's)
+            own = payload["model_state_dict"]["scale"] + 1.0
+            buffers["scale"] = [own]
+            torch.save(payload, out / "own.pt")
+            resumed, seen = _mid_runner(0, 1, out, resume_from=str(out / "own.pt"), resume_trusted=True, **kw), []
+
+            def stop(batch: Any, prepared: Any = None) -> Any:
+                seen.append(resumed.raw_model.scale.detach().clone())
+                raise _Preempted("seen enough")
+
+            with mock.patch.object(resumed, "_train_one_step", stop), self.assertRaises(_Preempted):
+                resumed.run()
+            self.assertTrue(torch.equal(seen[0], own))
             buffers["other"] = buffers.pop("scale")
             torch.save(payload, path)
             resumed = _mid_runner(0, 1, out, resume_from=str(path), resume_trusted=True, **kw)

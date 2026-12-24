@@ -11,6 +11,7 @@ test_hex_fv_solver_hex_v3.py.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import unittest
@@ -625,6 +626,349 @@ class TestMmsGateDiscrimination(unittest.TestCase):
             study = run_hex_mms_tri_study()
         self.assertTrue(study["criteria"]["M1_error_order"])  # the gate is not over-fitted to one scheme
         self.assertTrue(study["passed"], [k for k, ok in study["criteria"].items() if not ok])
+
+
+def _heat_levels(ns, *, rate=5.0, error=0.01, order=2.0):
+    """Synthetic evidence that meets every heat criterion: second order in h, all residuals zero."""
+    levels = []
+    for n in ns:
+        h = ns[0] / n
+        levels.append({
+            "n": n, "h": 1.0 / n, "num_nodes": n, "eigen_residual_max": 0.0, "lambda_rq": rate * (1 - error * h**order),
+            "lambda_h_closed_form": rate * (1 - error * h**order), "lambda_exact": rate,
+            "coefficient_ratio": {"constant": None, "wave": 1.0}, "heat_rel_l2_error": h**2, "heat_max_error": h**2,
+            "conservation_residual": 0.0})
+    return levels
+
+
+class TestOperatorMutantGaps(unittest.TestCase):
+    """Faults no test noticed until 2026-12-24 (scripts/operator_mutants.py: 139 of 754 mutants survived)."""
+
+    # -- the numbers of the specs -------------------------------------
+
+    def test_thresholds_and_default_data_are_those_of_the_specs(self) -> None:
+        heat = {"order_band": [1.95, 2.05], "eigen_residual_tol": 1e-10, "rayleigh_tol": 1e-10,
+                "coefficient_band": [0.99, 1.01], "asymptotic_tol": 0.05, "gci_safety_factor": 1.25}
+        small = (4, 8, 16, 32)
+        tri = run_hex_heat_tri_study(HexHeatTriConfig(levels=small))
+        self.assertEqual(tri["thresholds"], heat)
+        self.assertEqual({k: v for k, v in tri["config"].items() if k != "levels"}, {
+            "refinement_ratio": 2.0, "kappa": 1.0, "t_final": 0.01, "qoi_mode": [1, 1, "sin"],
+            "modes": [[1, 1, "sin", 1.0], [1, 2, "sin", 0.5], [1, 2, "cos", 0.25]]})
+        torus = run_hex_heat_torus_study(HexHeatTorusConfig(levels=(6, 12, 24, 48)))
+        self.assertEqual(torus["thresholds"], {**heat, "conservation_tol": 1e-12})
+        self.assertEqual({k: v for k, v in torus["config"].items() if k != "levels"}, {
+            "refinement_ratio": 2.0, "kappa": 1.0, "t_final": 0.01, "qoi_mode": [1, 1, "cos"],
+            "modes": [[0, 0, "cos", 0.3], [1, 1, "cos", 1.0], [2, -1, "sin", 0.5], [1, 0, "sin", 0.25]]})
+        mms = run_hex_mms_tri_study(HexMmsTriConfig(levels=(3, 6, 12, 24)))
+        self.assertEqual({k: v for k, v in mms["thresholds"].items() if not k.startswith("cg_")}, {
+            "order_band": [1.95, 2.05], "asymptotic_tol": 0.05, "gci_safety_factor": 1.25, "boundary_tol": 1e-12,
+            "source_tol": 1e-8, "fd_step": 1e-4, "fd_points": 64, "iterative_ratio": 1e-3})
+        self.assertEqual((mms["thresholds"]["cg_rtol"], mms["thresholds"]["cg_rtol_loose"]), (1e-13, 1e-10))
+        self.assertEqual(mms["config"]["modes"], [[1, 1, "sin", -0.5], [1, 2, "cos", 0.2]])
+        self.assertEqual(mms["config"]["qoi_point"], [0.5, math.sqrt(3.0) / 6.0])
+
+    # -- the config ---------------------------------------------------
+
+    def test_numpy_numbers_give_the_evidence_of_python_numbers(self) -> None:
+        # Defect (2026-12-24): they passed the check, were not stored, and the evidence was no JSON.
+        def modes(kind, *numbers):
+            return tuple((kind(np.int64(a), np.int32(b), parity), np.float32(0.5)) for a, b, parity in numbers)
+
+        def plain(kind, *numbers):
+            return tuple((kind(a, b, parity), 0.5) for a, b, parity in numbers)
+
+        lame, waves = ((1, 1, "sin"), (1, 2, "cos")), ((1, 1, "cos"), (2, -1, "sin"))
+        for run, config, small, kind, numbers, extra in (
+                (run_hex_heat_tri_study, HexHeatTriConfig, (4, 8, 16, 32), LameMode, lame, ("kappa", "t_final")),
+                (run_hex_heat_torus_study, HexHeatTorusConfig, (6, 12, 24, 48), TorusMode, waves, ("kappa", "t_final")),
+                (run_hex_mms_tri_study, HexMmsTriConfig, (3, 6, 12, 24), LameMode, lame, ("kappa_amplitude",))):
+            with self.subTest(config=config.__name__):
+                converted = config(levels=tuple(np.array(small)), modes=modes(kind, *numbers),
+                                   **{name: np.float32(0.25) for name in extra})
+                study = run(converted)
+                self.assertEqual({type(getattr(converted, name)) for name in extra}, {float})
+                expected = run(config(levels=small, modes=plain(kind, *numbers), **dict.fromkeys(extra, 0.25)))
+                self.assertEqual(json.dumps(study, allow_nan=False), json.dumps(expected, allow_nan=False))
+
+    def test_a_checked_config_cannot_be_changed_afterwards(self) -> None:
+        for config, name in ((LameMode(1, 1), "m"), (TorusMode(1, 1), "p"), (HexHeatTriConfig(), "levels"),
+                             (HexHeatTorusConfig(), "kappa"), (HexMmsTriConfig(), "kappa_amplitude")):
+            with self.subTest(config=type(config).__name__), self.assertRaises(dataclasses.FrozenInstanceError):
+                setattr(config, name, -1)
+
+    def test_the_smallest_lattices_and_odd_levels_are_accepted(self) -> None:
+        for config, levels in ((HexHeatTriConfig, (3, 6, 12, 24)), (HexHeatTriConfig, (5, 10, 20, 40)),
+                               (HexHeatTorusConfig, (4, 8, 16, 32)), (HexMmsTriConfig, (3, 6, 12, 24))):
+            with self.subTest(config=config.__name__, levels=levels):
+                self.assertEqual(config(levels=levels).levels, levels)
+
+    def test_the_refinement_ratio_must_exceed_1_3(self) -> None:
+        self.assertEqual(HexHeatTriConfig(levels=(27, 36, 48, 64)).refinement_ratio, 4 / 3)
+        with self.assertRaisesRegex(ValueError, "refinement ratio > 1.3"):
+            HexHeatTriConfig(levels=(1000, 1300, 1690, 2197))
+
+    def test_every_number_of_a_config_is_checked(self) -> None:
+        for build, error, message in (
+                (lambda: HexHeatTorusConfig(t_final=0.0), ValueError, "t_final"),
+                (lambda: HexHeatTorusConfig(kappa=True), TypeError, "kappa must be a real number"),
+                (lambda: HexHeatTriConfig(kappa="1"), TypeError, "kappa must be a real number"),
+                (lambda: HexHeatTriConfig(t_final=10**400), ValueError, "t_final must fit in a finite float"),
+                (lambda: HexMmsTriConfig(kappa_amplitude=False), TypeError, "kappa_amplitude"),
+                (lambda: HexMmsTriConfig(kappa_amplitude="0.4"), TypeError, "kappa_amplitude")):
+            with self.subTest(message=message), self.assertRaisesRegex(error, message):
+                build()
+
+    # -- Celik's formulas ---------------------------------------------
+
+    def test_celik_with_a_ratio_whose_powers_and_products_differ(self) -> None:
+        # f(h) = 1 + h^3 at h = 1/9, 1/3, 1: order 3, r^p = 27 (with r = 2 and p = 2, r^p and r * p are both 4)
+        f1, f2, f3 = 1 + 1 / 729, 1 + 1 / 27, 2.0
+        result = celik_three_grid(f1, f2, f3, 3.0)
+        self.assertAlmostEqual(result["observed_order"], 3.0, places=12)
+        self.assertAlmostEqual(result["gci_fine"], 1.25 * ((f2 - f1) / f1) / 26, places=14)
+        self.assertAlmostEqual(result["extrapolated"], 1.0, places=12)
+
+    def test_celik_flags_only_a_sign_change_and_refuses_order_zero(self) -> None:
+        # a finest value of exactly 1 is a value like any other; differences that grow are not oscillation
+        self.assertFalse(celik_three_grid(1.0, 2.0, 2.5)["oscillatory"])
+        self.assertTrue(celik_three_grid(1.0, 2.0, 1.5)["oscillatory"])
+        with self.assertRaisesRegex(ValueError, "observed order is zero"):
+            celik_three_grid(1.0, 2.0, 3.0)
+
+    def test_a_sequence_that_runs_away_from_its_limit_is_no_convergence(self) -> None:
+        # Defect (2026-12-24): the error grows fourfold with every refinement, and |ln| made order 2 of it:
+        # C5, C6, C7 and C8 held, only C9 failed, and the ReferenceSpec raised instead of reporting it.
+        exact = 5.0
+        away = [exact * (1 - 1e-4 * 4**k) for k in range(4)]
+        fine, _, criteria, _ = rc._solution_criteria(away, exact, 2.0)
+        self.assertAlmostEqual(fine["observed_order"], 2.0, places=9)
+        self.assertTrue(fine["diverging"])
+        self.assertFalse(criteria["C6_monotone"])
+        towards, _, criteria, _ = rc._solution_criteria(away[::-1], exact, 2.0)
+        self.assertFalse(towards["diverging"])
+        self.assertTrue(all(criteria.values()), criteria)
+        # differences that grow, that grow and alternate, that shrink (also slowly), that shrink and alternate
+        cases = ((1, 2, 2.5), (1, 2, 1.5), (1, 2, 4), (1, 2, 3.5), (1, 2, 0))
+        self.assertEqual([celik_three_grid(*f)["diverging"] for f in cases], [True, True, False, False, False])
+        changes = {index: {"lambda_rq": value, "lambda_h_closed_form": value} for index, value in enumerate(away)}
+        self.assertEqual(self._heat(changes),
+                         ["C6_monotone", "C7_asymptotic_range", "C9_gci_covers_exact_error"])
+
+    def test_the_asymptotic_range_needs_a_coarse_triplet_that_converges(self) -> None:
+        # Review 2026-12-24: both sequences have |p| = 2 on both triplets, so C5 to C9 all held.
+        for coarsest, holds in ((106.0, False), (89.0, False), (121.0, True)):  # changes 1, -16, 16 after 4 and 1
+            with self.subTest(coarsest=coarsest):
+                _, coarse, criteria, _ = rc._solution_criteria([coarsest, 105.0, 101.0, 100.0], 100 - 1 / 3, 2.0)
+                self.assertAlmostEqual(coarse["observed_order"], 2.0, places=12)
+                self.assertEqual([name for name, held in criteria.items() if not held],
+                                 [] if holds else ["C7_asymptotic_range"])
+
+    def test_the_gci_criteria_on_both_sides_of_their_thresholds(self) -> None:
+        qoi, exact = [1.0, 2.0, 2.5, 3.0], 4.0  # the finest value is off by exactly a quarter
+        for gci, reported, covers in ((0.25, True, True), (0.2499, True, False), (0.0, True, False),
+                                      (-0.1, False, False), (math.nan, False, False), (math.inf, False, True)):
+            celik = {"observed_order": 2.0, "oscillatory": False, "diverging": False, "gci_fine": gci}
+            with self.subTest(gci=gci), mock.patch.object(rc, "celik_three_grid", return_value=celik):
+                criteria = rc._solution_criteria(qoi, exact, 2.0)[2]
+                self.assertEqual((criteria["C8_gci_reported"], criteria["C9_gci_covers_exact_error"]),
+                                 (reported, covers))
+
+    def test_the_band_includes_its_ends(self) -> None:
+        values = (1.9499999, 1.95, 2.0, 2.05, 2.0500001, math.nan, math.inf)
+        self.assertEqual([rc._within(value, rc.ORDER_BAND) for value in values],
+                         [False, True, True, True, False, False, False])
+
+    # -- the evidence of one level ------------------------------------
+
+    def test_shapes_other_than_m_by_2_are_refused(self) -> None:
+        for coords in (np.zeros(2), np.zeros((2, 3)), np.zeros((1, 2, 2))):
+            with self.subTest(shape=coords.shape), self.assertRaisesRegex(ValueError, r"shape \(M, 2\)"):
+                LameMode(1, 1).evaluate(coords)
+
+    def test_residuals_are_normalised_as_the_spec_says(self) -> None:
+        # an operator that is off by a known field: residual = max|field| / (scale of the operator * max|phi|)
+        for lattice, mode in ((triangle_hex_lattice(8), LameMode(1, 2, "cos")), (torus_hex_lattice(8), TorusMode(1, 1)),
+                              (torus_hex_lattice(8), TorusMode(0, 0))):
+            phi = mode.evaluate(lattice.coords)
+            rate = mode.discrete_eigenvalue(lattice.h) if mode.eigenvalue else 2 / (3 * lattice.h**2)
+            with self.subTest(mode=mode), mock.patch.object(
+                    rc, "apply_hex_laplacian", lambda u, g: apply_hex_laplacian(u, g) - 3.0):
+                got = rc._mode_evidence(mode, lattice)["eigen_residual"]
+                self.assertAlmostEqual(got * rate * np.abs(phi).max(), 3.0, places=9)
+
+        def leaky(u, lattice):
+            return apply_hex_laplacian(u, lattice) + 1.0
+
+        lattice = torus_hex_lattice(8)
+        seen = []
+        with mock.patch.object(rc, "apply_hex_laplacian", lambda u, g: seen.append(u) or leaky(u, g)):
+            residual = rc._conservation_residual(lattice)
+        self.assertAlmostEqual(residual, 64 / (2 / (3 / 64) * np.abs(seen[0]).sum()), places=12)
+
+    def test_the_worst_mode_counts_not_only_the_one_of_interest(self) -> None:
+        lattice, config = triangle_hex_lattice(16), HexHeatTriConfig()
+        for worst in range(3):
+            residuals = {mode: 1e-3 if index == worst else 1e-6 for index, (mode, _) in enumerate(config.modes)}
+            original = rc._mode_evidence
+            with mock.patch.object(rc, "_mode_evidence", lambda mode, grid: {
+                    **original(mode, grid), "eigen_residual": residuals[mode]}):  # noqa: B023 - called in this round
+                level = rc._heat_level_evidence(lattice, LameMode(1, 1), config, False)
+            self.assertEqual(level["eigen_residual_max"], 1e-3)
+
+    def test_a_mode_that_vanishes_on_the_lattice_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "vanishes on the N=3 lattice"):
+            run_hex_heat_tri_study(HexHeatTriConfig(levels=(3, 6, 12, 24), modes=((LameMode(1, 2), 1.0),)))
+
+    # -- the gates, each on both sides of its threshold ---------------
+
+    def _heat(self, changes, *, conservation=True):
+        levels = _heat_levels((8, 16, 32, 64))
+        for index, change in changes.items():
+            for name, value in change.items():
+                levels[index][name] = value(levels[index][name]) if callable(value) else value
+        with mock.patch.object(rc, "_heat_level_evidence", side_effect=levels):
+            study = rc._heat_study(HexHeatTorusConfig(levels=(8, 16, 32, 64)), lattice_fn=lambda n: n,
+                                   qoi_mode=TorusMode(1, 1), schema="s", reference_id="r", spec="s",
+                                   conservation=conservation, mode_fields=lambda mode: [])
+        failed = [name for name, holds in study["criteria"].items() if not holds]
+        self.assertEqual(study["passed"], not failed)
+        return failed
+
+    def test_every_heat_criterion_on_both_sides_of_its_threshold(self) -> None:
+        def times(factor):
+            return lambda value: value * factor
+
+        c = ["C1_eigen_residual", "C2_rayleigh_matches_closed_form", "C3_isotropic_coefficient", "C4_heat_error_order"]
+        for changes, failed in (
+                ({}, []),
+                ({0: {"eigen_residual_max": 1e-10}}, []), ({0: {"eigen_residual_max": 1.5e-10}}, c[:1]),
+                ({1: {"lambda_h_closed_form": times(1 + 0.9e-10)}}, []),
+                ({1: {"lambda_h_closed_form": times(1 + 1.5e-10)}}, c[1:2]),
+                ({1: {"lambda_h_closed_form": times(1 - 1.5e-10)}}, c[1:2]),
+                ({3: {"coefficient_ratio": {"a": 0.991, "b": None, "c": 1.009}}}, []),
+                ({3: {"coefficient_ratio": {"a": 0.985}}}, c[2:3]), ({3: {"coefficient_ratio": {"a": 1.015}}}, c[2:3]),
+                ({2: {"coefficient_ratio": {"a": 0.5}}}, []),           # only the finest level counts
+                ({0: {"heat_rel_l2_error": times(1.2)}}, []),           # only the two finest pairs count
+                ({1: {"heat_rel_l2_error": times(1.2)}}, c[3:4]), ({3: {"heat_rel_l2_error": times(0.9)}}, c[3:4]),
+                ({2: {"conservation_residual": 1e-12}}, []),
+                ({2: {"conservation_residual": 1.5e-12}}, ["C10_conservation"])):
+            with self.subTest(changes=str(changes)[:80]):
+                self.assertEqual(self._heat(changes), failed)
+        self.assertEqual(self._heat({2: {"conservation_residual": 1.0}}, conservation=False), [])
+
+    def test_the_asymptotic_range_on_both_sides_of_its_threshold(self) -> None:
+        # The coarse triplet alone reads the first level: shift it until its order differs by 0.03 or 0.07.
+        for difference, failed in ((0.03, []), (-0.03, []), (0.07, ["C7_asymptotic_range"]),
+                                   (-0.07, ["C7_asymptotic_range"])):
+            f1, f2 = (level["lambda_rq"] for level in _heat_levels((8, 16, 32, 64))[2:0:-1])
+            coarse = f2 + (f2 - f1) * 2 ** (2 + difference)
+            with self.subTest(difference=difference):
+                self.assertEqual(self._heat({0: {"lambda_rq": coarse, "lambda_h_closed_form": coarse}}), failed)
+
+    def test_only_usable_orders_and_estimates_reach_the_reference_spec(self) -> None:
+        def study(order, gci, oscillatory=False, diverging=False):
+            usable = math.isfinite(order) and order > 0
+            return {"celik_fine": {"observed_order": order, "gci_fine": gci, "oscillatory": oscillatory,
+                                   "diverging": diverging}, "criteria": {"C7_asymptotic_range": True},
+                    "levels": _heat_levels((8, 16, 32, 64), order=order if usable else 2.0)}
+
+        for order, gci, expected in ((0.5, 0.25, (0.5, 0.25)), (2.0, 0.0, (2.0, 0.0)), (0.0, 0.1, (None, 0.1)),
+                                     (-1.0, -0.1, (None, None)), (math.inf, math.inf, (None, None)),
+                                     (math.nan, math.nan, (None, None))):
+            with self.subTest(order=order, gci=gci):
+                result = rc._spatial_study(study(order, gci), "q", "lambda_rq", "log")
+                self.assertEqual((result.observed_order, result.fine_grid_relative_error_estimate), expected)
+                statement = rc._uncertainty(study(order, gci), "log")
+                self.assertEqual(None if statement is None else statement.value, expected[1])
+        oscillating, diverging = study(2.0, 0.1, True), study(2.0, 0.1, False, True)
+        result = rc._spatial_study(oscillating, "q", "lambda_rq", "log")
+        self.assertEqual((result.observed_order, result.fine_grid_relative_error_estimate), (None, 0.1))
+        result = rc._spatial_study(diverging, "q", "lambda_rq", "log")
+        self.assertEqual((result.observed_order, result.fine_grid_relative_error_estimate), (None, None))
+        self.assertIsNone(rc._uncertainty(diverging, "log"))
+
+    def test_every_mms_criterion_on_both_sides_of_its_threshold(self) -> None:
+        ns, config = (3, 6, 12, 24), HexMmsTriConfig(levels=(3, 6, 12, 24))
+        exact = float(config.solution(np.array([[0.5, math.sqrt(3) / 6]]))[0])
+
+        def run(changes):
+            levels = [{"n": n, "h": 1 / n, "kappa_min": 0.5, "conductance_symmetric": True, "positivity_dt_bound": 0.1,
+                       "cg_returned": True, "cg_status": "converged", "cg_relative_residual": 1e-14,
+                       "cg_tol_eff": 1e-13, "iterative_to_discretisation_ratio": 1e-6, "rel_l2_error": (3 / n)**2,
+                       "max_error": (3 / n)**2, "u_centroid": exact * (1 + 0.1 * (3 / n)**2)} for n in ns]
+            for index, change in changes.items():
+                levels[index].update(change)
+            with mock.patch.object(rc, "_mms_level_evidence", side_effect=levels):
+                study = run_hex_mms_tri_study(config)
+            failed = [name for name, holds in study["criteria"].items() if not holds]
+            self.assertEqual(study["passed"], not failed)
+            return failed
+
+        order, iterative = ["M1_error_order"], ["I1_iterative_error_negligible"]
+        for changes, failed in (
+                ({}, []), ({0: {"kappa_min": 1e-300}}, []), ({0: {"kappa_min": 0.0}}, ["O3_kappa_positive"]),
+                ({1: {"conductance_symmetric": False}}, ["M2_conductance_symmetric"]),
+                ({1: {"positivity_dt_bound": None}}, ["M3_positivity_gate"]),
+                ({0: {"rel_l2_error": 1.2, "max_error": 1.2}}, []),     # only the two finest pairs count
+                ({1: {"rel_l2_error": 0.3}}, order), ({1: {"max_error": 0.3}}, order),
+                ({3: {"rel_l2_error": 0.02}}, order), ({3: {"max_error": 0.02}}, order),
+                ({2: {"cg_relative_residual": 1e-13}}, []), ({2: {"cg_relative_residual": 1.1e-13}}, iterative),
+                ({2: {"iterative_to_discretisation_ratio": 1e-3}}, []),
+                ({2: {"iterative_to_discretisation_ratio": 1.1e-3}}, iterative)):
+            with self.subTest(changes=changes):
+                self.assertEqual(run(changes), failed)
+
+    # -- the oracle of the manufactured solution ----------------------
+
+    def test_boundary_points_are_the_whole_boundary(self) -> None:
+        for n in (3, 7):
+            points = rc._triangle_boundary_coords(n)
+            corners = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, math.sqrt(3) / 2]])
+            expected = {tuple(np.round(corners[a] + k / n * (corners[(a + 1) % 3] - corners[a]), 9) + 0.0)
+                        for a in range(3) for k in range(n)}
+            self.assertEqual(len(points), 3 * n)
+            self.assertEqual({tuple(np.round(p, 9) + 0.0) for p in points}, expected)
+
+    def test_interior_points_lie_inside_at_the_stated_distance(self) -> None:
+        points = rc._interior_sample_points(400)
+        self.assertEqual(points.shape, (400, 2))
+        self.assertTrue(np.array_equal(points[:64], rc._interior_sample_points(64)))
+        corners = np.array([[0.0, 0.0], [1.0, 0.0], [0.5, math.sqrt(3) / 2]])
+        distances = []
+        for a in range(3):  # signed distance to each edge, positive on the side of the triangle
+            edge, offset = corners[(a + 1) % 3] - corners[a], points - corners[a]
+            distances.append(edge[0] * offset[:, 1] - edge[1] * offset[:, 0])
+        distances = np.array(distances)
+        self.assertGreaterEqual(distances.min(), 0.05)
+        # they fill the allowed region up to its three edges instead of a part of it
+        self.assertTrue((distances.min(axis=1) < 0.07).all(), distances.min(axis=1))
+
+    def test_the_boundary_check_is_relative_to_the_solution(self) -> None:
+        config = HexMmsTriConfig(levels=(3, 6, 12, 24))
+        inside = np.array([[0.5, 0.2], [0.4, 0.3]])
+        largest = np.abs(config.solution(triangle_hex_lattice(24).coords)).max()
+        with mock.patch.object(rc, "_triangle_boundary_coords", return_value=inside) as boundary:
+            study = run_hex_mms_tri_study(config)
+        boundary.assert_called_once_with(24)
+        self.assertAlmostEqual(study["oracle"]["boundary_ratio"], np.abs(config.solution(inside)).max() / largest,
+                               places=12)
+        self.assertFalse(study["criteria"]["O1_boundary_zero"])
+
+    def test_the_centroid_must_be_a_node(self) -> None:
+        lattice = triangle_hex_lattice(6)
+        self.assertTrue(np.allclose(lattice.coords[rc._centroid_index(lattice)], [0.5, math.sqrt(3) / 6]))
+        for n in (4, 5):
+            with self.subTest(n=n), self.assertRaisesRegex(ValueError, f"not a node of the N={n} lattice"):
+                rc._centroid_index(triangle_hex_lattice(n))
+
+    def test_a_solve_without_an_iterate_is_an_error_not_evidence(self) -> None:
+        lattice, best = triangle_hex_lattice(3), np.zeros(1)
+        for known in ({}, {"best": best}, {"best_relative_residual": 0.1}):
+            error = fv.ConvergenceError("stalled", iterations=3, **known)
+            with self.subTest(known=list(known)), mock.patch.object(rc, "solve_steady_diffusion", side_effect=error), \
+                    self.assertRaises(fv.ConvergenceError):
+                rc._mms_solve(lattice, np.ones((1, 6)), np.ones(1), 1e-13, "v2")
 
 
 if __name__ == "__main__":

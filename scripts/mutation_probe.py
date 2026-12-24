@@ -152,6 +152,11 @@ GR = "test_gino_training_hex_v3.TestPhase1TrainingRecipe"
 PB = "test_hex_timestep_contract.TestMutationProbeBaseline"
 OM = "scripts/operator_mutants.py"
 OMT = "test_operator_mutants"
+RUW = "test_runner_hex_v3.TestWarmup"
+RUS = "test_runner_hex_v3.TestSpikeBaseline"
+RUB = "test_runner_hex_v3.TestReplayCapsuleBudget"
+RCG = "test_reference_case_hex_v3.TestOperatorMutantGaps"
+CKR = "test_checkpoint_integration_hex_v3.TestReadableModelCheckpoints"
 PE = "test_hex_timestep_contract.TestMutationProbeEvidence"
 CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
 EN = "src/hexantk_v3.py"
@@ -1774,6 +1779,112 @@ MUTANTS = (
            "        return form(value)\n    except ZeroDivisionError:\n",
            "test_abstain_gate_hex_v3.TestOperatorMutantGaps",
            expect=("test_an_int_too_long_to_print_is_a_contract_error",)),
+    # DDP_RUNNER v1.10 (2026-12-24): the warm-up LR, the spike baseline, the capsules, the shapes
+    Mutant(RU, "        finally:\n            for group, rate in zip(self.optimizer.param_groups, rates):\n"
+           '                group["lr"] = rate\n', "        finally:\n            pass\n", RUW,
+           expect=("test_the_full_rate_is_reached_and_kept",)),
+    Mutant(RU, "        factor = start + (1.0 - start) * (self.global_step / steps)\n", "        factor = start\n", RUW,
+           expect=("test_the_scheduler_computes_on_the_unscaled_rate",)),
+    Mutant(RU, '            if group["lr"] != base:\n', "            if False:\n", RUW,
+           expect=("test_a_checkpoint_with_a_scaled_rate_is_refused",)),
+    Mutant(RU, "        self.loss_history.append(loss_val)\n        spike = bool(reason)\n",
+           "        spike = bool(reason)\n        if not spike:\n            self.loss_history.append(loss_val)\n",
+           RUS, expect=("test_the_baseline_follows_a_lasting_rise",)),
+    Mutant(RU, '            wanted = kind != "Loss_Spike" or not self.anomaly_detector.spike_continues\n',
+           "            wanted = True\n", RUS,
+           expect=("test_one_capsule_per_run_of_spikes_and_the_canonical_kind",)),
+    Mutant(RU, "                kind=kind,\n                step=self.global_step,\n"
+           '                locus="train_step_loss_check",\n',
+           "                kind=reason,\n                step=self.global_step,\n"
+           '                locus="train_step_loss_check",\n', RUS,
+           expect=("test_one_capsule_per_run_of_spikes_and_the_canonical_kind",)),
+    Mutant(RU, "        if limit and written >= limit:\n", "        if False:\n", RUB,
+           expect=("test_capsules_are_limited_and_records_are_not",)),
+    Mutant(RU, "    if isinstance(value, dict):\n", "    if False:\n", RUB,
+           expect=("test_the_context_survives_as_data",)),
+    Mutant(RU, '            _require_target_shape(pred, target, f"training step {self.global_step}")\n', "",
+           "test_runner_hex_v3.TestPredictionShape", expect=("test_training_and_validation_refuse_a_broadcast",)),
+    Mutant(RU, '            _require_target_shape(pred, target, "validation")\n', "",
+           "test_runner_hex_v3.TestPredictionShape", expect=("test_training_and_validation_refuse_a_broadcast",)),
+    # scripts/operator_mutants.py: which tests run, in which order, and --recheck (2026-12-24)
+    Mutant(OM, "        tests.sort(key=lambda test: rank.get(test.id(), -1))", "        pass", OMT + ".TestRun",
+           expect=("test_the_tests_that_reach_the_mutant_go_first_and_the_others_are_left_out",)),
+    Mutant(OM, "                    if profile and ordered:\n", "                    if profile:\n",
+           OMT + ".TestRun", expect=("test_tests_that_depend_on_their_order_keep_it",)),
+    Mutant(OM, '        same = (report["module"], report["module_sha256"]) == (args.module, digest)\n',
+           "        same = True\n", OMT + ".TestRun",
+           expect=("test_recheck_runs_the_survivors_and_keeps_the_other_verdicts",)),
+    Mutant(OM, "            entry[2] = entry[2] or bool(opaque)\n", "", OMT + ".TestRun",
+           expect=("test_no_test_that_could_notice_the_mutant_is_left_out",)),
+    Mutant(OM, "        _posixsubprocess.fork_exec = fork_exec\n", "", OMT + ".TestRun",
+           expect=("test_no_test_that_could_notice_the_mutant_is_left_out",)),
+    Mutant(OM, "            linecache.clearcache()  #", "            #", OMT + ".TestRun",
+           expect=("test_no_test_that_could_notice_the_mutant_is_left_out",)),
+    Mutant(OM, 'if test.id() in rank or type(test).__name__ == "_FailedTest"]', "if test.id() in rank]",
+           OMT + ".TestRun", expect=("test_no_test_that_could_notice_the_mutant_is_left_out",)),
+    Mutant(OM, '    every = not lines or profile[""][2] or bool(lines.intersection(profile[""][1]))\n',
+           "    every = False\n",
+           OMT + ".TestRun", expect=("test_no_test_that_could_notice_the_mutant_is_left_out",)),
+    # reference_case: divergence is no convergence; checked numbers are the ones used (2026-12-24)
+    Mutant(RC, '        "C6_monotone": not (celik_fine["oscillatory"] or celik_fine["diverging"]),\n',
+           '        "C6_monotone": not celik_fine["oscillatory"],\n', RCG,
+           expect=("test_a_sequence_that_runs_away_from_its_limit_is_no_convergence",)),
+    Mutant(RC, '    if celik["diverging"]:\n        gci = math.nan\n', "", RCG,
+           expect=("test_only_usable_orders_and_estimates_reach_the_reference_spec",)),
+    Mutant(RC, "        object.__setattr__(config, name, value)\n", "        pass\n", RCG,
+           expect=("test_numpy_numbers_give_the_evidence_of_python_numbers",)),
+    # checkpoint: a file the safe loader refuses never replaces a readable one (2026-12-24)
+    Mutant(CK, "        self.min_delta = float(self.min_delta)\n", "", CKR,
+           expect=("test_a_min_delta_from_numpy_leaves_best_and_resume_readable",)),
+    Mutant(CK, "pin=pin, weights_only=True)\n", "pin=pin)\n", CKR,
+           expect=("test_what_the_safe_loader_refuses_is_not_written_and_the_good_file_stays",)),
+    Mutant(OM, '                        if status != "KILLED":  # at once: a stopped run keeps what it has found\n',
+           "                        if False:\n", OMT + ".TestRun",
+           expect=("test_a_stopped_run_has_named_the_survivors_so_far",)),
+    # the same, found by the independent review: processes started outside the tests, order-dependent kills
+    Mutant(OM, '            shared.update(".".join(side[:depth]) + "." for side in sides if len(side) == 3)\n',
+           "            pass\n", OMT + ".TestRun",
+           expect=("test_a_process_started_outside_the_tests_counts_for_them",)),
+    Mutant(OM, "            depth = 2 if sides[0][0] == sides[1][0] else 1\n", "            depth = 2\n",
+           OMT + ".TestRun", expect=("test_a_process_started_outside_the_tests_counts_for_them",)),
+    Mutant(OM, """any(not name.endswith(".pyc") for name in names)\n""", "False\n", OMT + ".TestRun",
+           expect=("test_a_process_started_outside_the_tests_counts_for_them",)),
+    Mutant(OM, "                    if go(source, needed)[0] != 0:", "                    if False:",
+           OMT + ".TestRun", expect=("test_a_kill_needs_the_same_tests_to_pass_without_the_mutant",)),
+    # what the first fixes of 2026-12-24 left open (independent review)
+    Mutant(RC, '            not (celik_coarse["oscillatory"] or celik_coarse["diverging"])  '
+           "# else its order means nothing\n            and abs(", "            abs(", RCG,
+           expect=("test_the_asymptotic_range_needs_a_coarse_triplet_that_converges",)),
+    Mutant(RU, "    if dataclasses.is_dataclass(value) and not isinstance(value, type):\n", "    if False:\n",
+           RUB, expect=("test_the_context_of_an_adapter_run_survives_as_data",)),
+    Mutant(RU, "            return value.detach().cpu().clone()", "            return value.detach().cpu()",
+           RUB,
+           expect=("test_a_view_is_saved_without_the_rest_of_its_storage",)),
+    Mutant(RU, """        with self._warmup_rates():
+            if self.grad_scaler is not None:
+                self.grad_scaler.step(self.optimizer)
+            else:
+                self.optimizer.step()
+""", """        if self.grad_scaler is not None:
+            self.grad_scaler.step(self.optimizer)
+        else:
+            with self._warmup_rates():
+                self.optimizer.step()
+""", RUW, expect=("test_the_grad_scaler_steps_at_the_warmup_rate",)),
+    # a red baseline names the tests that failed (2026-12-24)
+    Mutant("scripts/mutation_probe.py", "            failed = failed_tests(result.stderr)  # a rerun may be green: "
+           "name them now\n", "            failed = []\n", PB,
+           expect=("test_a_red_baseline_names_the_failed_tests",)),
+    # DDP_RUNNER v1.10 (f), (g): a batch sampler that shuffles by itself; a scheduler that needs a metric
+    Mutant(RU, '            getattr(loader, "batch_sampler", None),\n            getattr(getattr(',
+           "            getattr(getattr(", ME,
+           expect=("test_a_batch_sampler_with_set_epoch_orders_every_epoch_anew",)),
+    Mutant(RU, '                (f"{name}.batch_sampler", getattr(loader, "batch_sampler", None)),  # last: older '
+           'files name the others\n', "", ME,
+           expect=("test_interrupted_equals_uninterrupted_with_a_batch_sampler_that_shuffles",)),
+    Mutant(RU, "        if isinstance(self.scheduler, _lrs.ReduceLROnPlateau):", "        if False:",
+           "test_runner_hex_v3.TestRunnerConstruction",
+           expect=("test_a_scheduler_that_needs_a_metric_is_refused_before_the_first_step",)),
 )
 
 
@@ -2033,7 +2144,8 @@ def check_baseline() -> list[str]:
         _TIME_LIMITS[test] = 60.0 + 10.0 * (time.monotonic() - started)
         reason = baseline_red(result.returncode, result.stdout, frozenset(expected[test]))
         if reason is not None:
-            red.append(f"{test}: {reason}")
+            failed = failed_tests(result.stderr)  # a rerun may be green: name them now
+            red.append(f"{test}: {reason}" + (f": {', '.join(failed)}" if failed else ""))
     return red
 
 

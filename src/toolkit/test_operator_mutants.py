@@ -132,6 +132,63 @@ class TestJudge(unittest.TestCase):
                 self.assertEqual(om.judge(code, output), expected)
 
 
+class TestOrder(unittest.TestCase):
+    SOURCE = textwrap.dedent("""\
+        LIMIT = 60 * 60
+
+
+        def f(a,
+              b=1):
+            if (a and
+                    b > 2):
+                return 5
+            while True:
+                a += [b,
+                      3]
+            return [x for x in a if x]
+        """)
+
+    def test_the_lines_that_show_a_site_was_reached(self) -> None:
+        found = om.sites(self.SOURCE)
+        lines = {(site.line, site.kind, site.replacement): near
+                 for site, near in zip(found, om.site_lines(self.SOURCE, found))}
+        self.assertEqual(lines[1, "arith", "(60 / 60)"], {1})
+        self.assertEqual(lines[5, "const", "2"], {5})                      # a default: the def runs it
+        self.assertEqual(lines[6, "boolean", "(a or (b > 2))"], {6, 7})  # over two lines: either shows it
+        self.assertEqual(lines[7, "const", "3"], {7})
+        self.assertEqual(lines[9, "const", "False"], {9})
+        self.assertEqual(lines[11, "const", "4"], {11})
+        self.assertEqual(lines[12, "return", "return None"], set())      # behind "while True": not compiled
+
+    def test_a_line_without_bytecode_belongs_to_its_statement(self) -> None:
+        source = "def f(a):\n    x = 1\n    return a + (60 *\n                60)\n"
+        found = om.sites(source)
+        lines = {site.line: near for site, near in zip(found, om.site_lines(source, found))}
+        self.assertEqual((lines[2], lines[4]), ({2}, {3}))  # 3600 is folded: no instruction on line 4
+
+    def test_a_statement_without_bytecode_has_no_line_to_go_by(self) -> None:
+        source = "def f(a):\n    if False:\n        a = 1\n    return a\n"
+        found = om.sites(source)
+        lines = {site.line: near for site, near in zip(found, om.site_lines(source, found))}
+        self.assertEqual(lines[3], set())  # the compiler drops the block
+
+    def test_the_quickest_class_that_reaches_the_line_goes_first(self) -> None:
+        profile = {"": (0.0, [1], False), "m.Slow.a": (0.1, [7], False), "m.Slow.b": (9.0, [3, 7], False),
+                   "m.Quick.z": (0.2, [7], False), "m.Quick.y": (0.3, [7, 8], False), "m.Quick.x": (0.0, [8], False),
+                   "m.Other.a": (0.0, [2], False)}
+        self.assertEqual(om.tests_for(profile, {7}), ["m.Quick.z", "m.Quick.y", "m.Slow.a", "m.Slow.b"])
+        self.assertEqual(om.tests_for(profile, {3, 8}), ["m.Quick.x", "m.Quick.y", "m.Slow.b"])
+        self.assertEqual(om.tests_for(profile, {99}), [])
+
+    def test_whatever_could_notice_a_change_is_kept(self) -> None:
+        profile = {"": (0.0, [1], False), "m.A.opaque": (0.0, [], True), "m.A.other": (0.0, [2], False),
+                   "m.A.slow": (9.0, [7], True)}
+        self.assertEqual(om.tests_for(profile, {7}), ["m.A.slow", "m.A.opaque"])
+        self.assertEqual(om.tests_for(profile, {99}), ["m.A.opaque", "m.A.slow"])
+        self.assertEqual(om.tests_for(profile, {1, 7}), ["m.A.slow", "m.A.opaque", "m.A.other"])  # also runs on import
+        self.assertEqual(om.tests_for(profile, set()), ["m.A.opaque", "m.A.other", "m.A.slow"])  # no line known
+
+
 class TestRun(unittest.TestCase):
     """The whole script on a throw-away repo whose module has one mutant of every verdict."""
 
@@ -173,9 +230,13 @@ class TestRun(unittest.TestCase):
         (self.repo / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
         (self.repo / "ignored.txt").write_text("not copied\n", encoding="utf-8")
         subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
-        patcher = mock.patch.object(om, "REPO", self.repo)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # the module here needs neither numpy nor torch: the fork server need not import them
+        light = om._FORK_SERVER.replace('for name in ("numpy", "torch"):', "for name in ():")
+        self.assertNotEqual(light, om._FORK_SERVER)
+        for name, value in (("REPO", self.repo), ("_FORK_SERVER", light)):
+            patcher = mock.patch.object(om, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _main(self, *args: str) -> tuple[int, str]:
         out = io.StringIO()
@@ -209,6 +270,312 @@ class TestRun(unittest.TestCase):
 
     def test_fresh_interpreter_run(self) -> None:
         self._check(self._statuses("--fresh"))
+
+    # Two functions; the test of the second one runs last. Every test notes its process and its name.
+    TWO = """\
+        def first(n):
+            return n + 1
+
+
+        def second(n):
+            return n - 1
+
+
+        def never(n):
+            return n * 2
+        """
+    TWO_TESTS = """\
+        import os
+        import unittest
+
+        import mini
+
+
+        class TestTwo(unittest.TestCase):
+            ready = False
+
+            def setUp(self):
+                with open(os.environ["MINI_LOG"], "a") as log:
+                    log.write(f"{os.getpid()} {self._testMethodName}\\n")
+
+            def test_a(self):
+                type(self).ready = True
+                self.assertEqual(mini.first(3), 4)
+
+            def test_b(self):
+                self.assertTrue(self.ready or not NEEDS_A)
+
+            def test_c(self):
+                self.assertEqual(mini.second(3), 2)
+        """
+
+    def _two(self, needs_a: bool, *args: str) -> tuple[dict, list[list[str]], str]:
+        """(the report, the tests of every process in their order, the printed text) with one worker."""
+        toolkit, log, report = self.repo / "src" / "toolkit", self.repo / "log.txt", self.repo / "out.json"
+        (toolkit / "mini.py").write_text(textwrap.dedent(self.TWO), encoding="utf-8")
+        tests = textwrap.dedent(self.TWO_TESTS).replace("NEEDS_A", str(needs_a))
+        (toolkit / "test_mini.py").write_text(tests, encoding="utf-8")
+        log.write_text("")
+        with mock.patch.dict(os.environ, {"MINI_LOG": str(log)}):
+            code, out = self._main("--jobs", "1", "--json", str(report), *args)
+        self.assertEqual(code, 0, out)
+        runs: dict[str, list[str]] = {}
+        for line in log.read_text().splitlines():
+            runs.setdefault(line.split()[0], []).append(line.split()[1])
+        return json.loads(report.read_text(encoding="utf-8")), list(runs.values()), out
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
+    def test_the_tests_that_reach_the_mutant_go_first_and_the_others_are_left_out(self) -> None:
+        everything = ["test_a", "test_b", "test_c"]
+        for options, never in (((), []), (("--all-tests",), [everything] * 3)):
+            with self.subTest(options=options):
+                report, runs, out = self._two(False, *options)
+                self.assertEqual(runs[:3], [everything, everything, everything[::-1]])  # baseline, profile, reversed
+                lines = [row["line"] for row in report["mutants"]]
+                # one run more than mutants: the first kill of a list is checked without the mutant
+                self.assertEqual(runs[3:], [["test_a"]] * (lines.count(2) + 1) + [["test_c"]] * (lines.count(6) + 1)
+                                 + never)
+                self.assertEqual({(row["status"], row["executed"]) for row in report["mutants"] if row["line"] != 10},
+                                 {("KILLED", True)})
+                self.assertEqual({(row["status"], row["executed"]) for row in report["mutants"] if row["line"] == 10},
+                                 {("SURVIVED", False)})
+                self.assertIn("mini.py:10:12 [arith] 'n * 2' -> '(n / 2)' (never executed)", out)
+                self.assertNotIn("reversed order", out)
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
+    def test_no_test_that_could_notice_the_mutant_is_left_out(self) -> None:
+        """A constant read on import, a child process of either kind, the module's text, a module that fails to load."""
+        module = """
+            import sys
+            LIMIT = 5
+
+
+            def child(n):
+                return n + 1
+
+
+            def spawned(n):
+                sys.exit(n + 1)
+
+
+            def text(n):
+                return n + 1
+
+
+            def late(n):
+                return n + 1
+            """
+        header = "import inspect, multiprocessing, subprocess, sys, unittest\nimport mini\n\n\n"
+        tests = header + textwrap.dedent("""
+            class TestAll(unittest.TestCase):
+                def test_idle(self):
+                    pass
+
+                def test_constant(self):
+                    self.assertEqual(mini.LIMIT, 5)
+
+                def test_child(self):
+                    subprocess.run([sys.executable, "-c", "import mini; assert mini.child(1) == 2"], check=True)
+
+                def test_spawned(self):
+                    process = multiprocessing.get_context("spawn").Process(target=mini.spawned, args=(1,))
+                    process.start()
+                    process.join()
+                    self.assertEqual(process.exitcode, 2)
+
+                def test_text(self):  # fills the cache of linecache, from which the next one could read
+                    inspect.getsource(mini.text)
+
+                def test_text_again(self):
+                    self.assertIn("return n + 1", inspect.getsource(mini.text))
+            """)
+        toolkit = self.repo / "src" / "toolkit"
+        (toolkit / "mini.py").write_text(textwrap.dedent(module), encoding="utf-8")
+        (toolkit / "test_mini.py").write_text(tests, encoding="utf-8")
+        guard = "import mini\nif mini.late(1) != 2:\n    raise ImportError('late')\n"
+        idle = "class TestIdle(unittest.TestCase):\n    def test_idle(self):\n        pass\n"
+        (toolkit / "test_other.py").write_text(guard + header + idle, encoding="utf-8")
+        report = self.repo / "out.json"
+        code, out = self._main("--tests", "test_mini", "test_other", "--jobs", "2", "--json", str(report))
+        self.assertEqual(code, 0, out)
+        status = {(row["original"], row["mutated"], row["line"]): (row["status"], row["by"])
+                  for row in json.loads(report.read_text(encoding="utf-8"))["mutants"]}
+        self.assertEqual(status["5", "6", 3], ("KILLED", "FAIL test_constant"))
+        self.assertEqual(status["n + 1", "(n - 1)", 7], ("KILLED", "ERROR test_child"))
+        self.assertEqual(status["n + 1", "(n - 1)", 11], ("KILLED", "FAIL test_spawned"))
+        self.assertEqual(status["n + 1", "(n - 1)", 15], ("KILLED", "FAIL test_text_again"))
+        self.assertEqual(status["n + 1", "(n - 1)", 19], ("UNLOADED", ""))
+
+    def _by_mutant(self, tests: str, *args: str) -> dict[tuple[int, str], str]:
+        (self.repo / "src" / "toolkit" / "mini.py").write_text(textwrap.dedent(self.TWO), encoding="utf-8")
+        (self.repo / "src" / "toolkit" / "test_mini.py").write_text(textwrap.dedent(tests), encoding="utf-8")
+        report = self.repo / "out.json"
+        code, out = self._main("--jobs", "1", "--json", str(report), *args)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("reversed order", out)
+        return {(row["line"], row["mutated"]): row["status"]
+                for row in json.loads(report.read_text(encoding="utf-8"))["mutants"]}
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
+    def test_a_process_started_outside_the_tests_counts_for_them(self) -> None:
+        """In a class set-up, in a module set-up, while the test module is loaded (review 2026-12-24)."""
+        header = """
+            import subprocess
+            import sys
+            import unittest
+
+            import mini
+
+
+            def answer(call):
+                code = f"import mini; print(mini.{call})"
+                return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip()
+
+
+            """
+        cases = {
+            "class": """
+                class TestFirst(unittest.TestCase):
+                    def test_direct(self):
+                        self.assertEqual(mini.second(3), 2)
+
+
+                class TestChild(unittest.TestCase):
+                    @classmethod
+                    def setUpClass(cls):
+                        cls.seen = answer("first(1)")
+
+                    def test_child(self):
+                        self.assertEqual(self.seen, "2")
+                """,
+            "module": """
+                def setUpModule():
+                    global seen
+                    seen = answer("first(1)")
+
+
+                class TestDirect(unittest.TestCase):
+                    def test_direct(self):
+                        self.assertEqual(mini.second(3), 2)
+
+
+                class TestLater(unittest.TestCase):
+                    def test_child(self):
+                        self.assertEqual(seen, "2")
+                """,
+            "import": """
+                seen = answer("first(1)")
+
+
+                class TestLater(unittest.TestCase):
+                    def test_direct(self):
+                        self.assertEqual(mini.second(3), 2)
+
+                    def test_child(self):
+                        self.assertEqual(seen, "2")
+                """}
+        for where, body in cases.items():
+            with self.subTest(where=where):
+                status = self._by_mutant(textwrap.dedent(header) + textwrap.dedent(body))
+                self.assertEqual({status[key] for key in status if key[0] == 2}, {"KILLED"})
+                self.assertEqual({status[key] for key in status if key[0] == 10}, {"SURVIVED"})
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
+    def test_a_kill_needs_the_same_tests_to_pass_without_the_mutant(self) -> None:
+        """test_2 calls first() and ignores the answer, but fails if it runs alone (review 2026-12-24)."""
+        tests = """
+            import unittest
+
+            import mini
+
+            ready = []
+
+
+            class TestReady(unittest.TestCase):
+                def test_1(self):
+                    ready.append(1)
+
+                def test_2(self):
+                    mini.first(1)
+                    self.assertTrue(ready)
+
+                def test_3(self):
+                    ready.append(3)
+                    self.assertEqual(mini.second(3), 2)
+            """
+        for options in ((), ("--all-tests",), ("--fresh",)):
+            with self.subTest(options=options):
+                status = self._by_mutant(tests, *options)
+                self.assertEqual({status[key] for key in status if key[0] == 2}, {"SURVIVED"})
+                self.assertEqual({status[key] for key in status if key[0] == 6}, {"KILLED"})
+
+    @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
+    def test_tests_that_depend_on_their_order_keep_it(self) -> None:
+        report, runs, out = self._two(True)
+        self.assertIn("not green in reversed order", out)
+        self.assertEqual(runs[3:], [["test_a", "test_b", "test_c"][:3 if row["line"] != 2 else 1]
+                                    for row in report["mutants"]])
+        self.assertEqual({row["line"] for row in report["mutants"] if row["status"] == "SURVIVED"}, {10})
+
+    def test_the_verdicts_are_those_of_fresh_interpreters(self) -> None:
+        for needs_a in (False, True):
+            with self.subTest(needs_a=needs_a):
+                fresh, runs, _ = self._two(needs_a, "--fresh")
+                self.assertEqual({row["executed"] for row in fresh["mutants"]}, {None})
+                self.assertEqual(max(map(len, runs)), 3)
+                if hasattr(os, "fork"):
+                    forked, _, _ = self._two(needs_a)
+                    self.assertEqual([row["status"] for row in forked["mutants"]],
+                                     [row["status"] for row in fresh["mutants"]])
+
+    def test_recheck_runs_the_survivors_and_keeps_the_other_verdicts(self) -> None:
+        before, _, _ = self._two(False)
+        toolkit, report = self.repo / "src" / "toolkit", self.repo / "out.json"
+        old = self.repo / "old.json"
+        shutil.move(report, old)
+        extra = """
+            import unittest
+
+            import mini
+
+
+            class TestNever(unittest.TestCase):
+                def test_never(self):
+                    self.assertEqual(mini.never(3), 6)
+            """
+        (toolkit / "test_extra.py").write_text(textwrap.dedent(extra), encoding="utf-8")
+        with mock.patch.object(om, "apply", wraps=om.apply) as applied:
+            code, out = self._main("--jobs", "1", "--tests", "test_extra", "--recheck", str(old), "--json", str(report))
+        self.assertEqual(code, 0, out)
+        after = json.loads(report.read_text(encoding="utf-8"))
+        survivors = [row["line"] for row in before["mutants"] if row["status"] == "SURVIVED"]
+        self.assertEqual(survivors, [10] * len(survivors))
+        self.assertEqual(applied.call_count, len(survivors))
+        self.assertEqual({row["status"] for row in after["mutants"]}, {"KILLED"})
+        self.assertEqual(after["counts"]["KILLED"], len(before["mutants"]))
+        self.assertEqual(after["tests"], ["test_mini", "test_extra"])
+        self.assertEqual([row for row in after["mutants"] if row["line"] != 10],
+                         [row for row in before["mutants"] if row["line"] != 10])
+        # a report about other bytes or other mutants is refused
+        data = json.loads(old.read_text(encoding="utf-8"))
+        (toolkit / "mini.py").write_text(textwrap.dedent(self.TWO) + "# changed\n", encoding="utf-8")
+        self._refused(old)
+        (toolkit / "mini.py").write_text(textwrap.dedent(self.TWO), encoding="utf-8")
+        old.write_text(json.dumps({**data, "mutants": data["mutants"][1:]}), encoding="utf-8")
+        self._refused(old)
+        # so is what is no report: the format before 2026-12-24, another file, none
+        old.write_text(json.dumps({"module": "mini", "mutants": []}), encoding="utf-8")
+        self._refused(old)
+        old.write_text("no JSON", encoding="utf-8")
+        self._refused(old)
+        self._refused(self.repo / "absent.json")
+
+    def _refused(self, report: pathlib.Path) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            self._main("--recheck", str(report))
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("measure it again", err.getvalue())
 
     def test_a_red_baseline_ends_the_run(self) -> None:
         path = self.repo / "src" / "toolkit" / "test_mini.py"
@@ -323,6 +690,20 @@ class TestRun(unittest.TestCase):
                             process.kill()
                     self.assertEqual([pid for pid in pids if self._alive(pid)], [])
                     self.assertEqual(os.listdir(temporary), [])
+
+    def test_a_stopped_run_has_named_the_survivors_so_far(self) -> None:
+        seen, out = [], io.StringIO()
+
+        def second_one_stops(source: str, site: om.Site) -> str:
+            seen.append(site)
+            if len(seen) > 1:
+                raise KeyboardInterrupt
+            return source  # unchanged, so it survives
+
+        with mock.patch.object(om, "apply", second_one_stops), contextlib.redirect_stdout(out), \
+                self.assertRaises(KeyboardInterrupt):
+            om.main(["mini", "--jobs", "1"])
+        self.assertRegex(out.getvalue(), r"^SURVIVED mini\.py:1:9 ")
 
     def test_bad_calls(self) -> None:
         for args in (["no_such_module"], ["mini", "--jobs", "0"]):
