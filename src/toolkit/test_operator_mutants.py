@@ -256,6 +256,8 @@ class TestRun(unittest.TestCase):
         path = self.repo / "src" / "toolkit" / "mini.py"
         path.write_text(textwrap.dedent(self.ENDLESS), encoding="utf-8")
         notes = self.repo / "pids.txt"
+        self._kill_noted(notes)  # what a failed subtest left behind, before its ids are forgotten
+        notes.unlink(missing_ok=True)
         self.addCleanup(self._kill_noted, notes)
         return notes
 
@@ -288,7 +290,6 @@ class TestRun(unittest.TestCase):
         for mode in ([], ["--fresh"]):
             with self.subTest(mode=mode):
                 notes = self._endless()
-                notes.unlink(missing_ok=True)
                 with mock.patch.dict(os.environ, {"MINI_PIDS": str(notes)}):
                     self.assertEqual(self._statuses(*mode)[5, "True"], "TIMEOUT")
                 pids = self._noted(notes)
@@ -305,7 +306,6 @@ class TestRun(unittest.TestCase):
             for number, whole_group in ((signal.SIGINT, True), (signal.SIGTERM, False)):
                 with self.subTest(mode=mode, signal=number.name), tempfile.TemporaryDirectory() as temporary:
                     notes = self._endless()
-                    notes.unlink(missing_ok=True)
                     with subprocess.Popen(
                             [sys.executable, str(script), "mini", "--jobs", "1", *mode], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

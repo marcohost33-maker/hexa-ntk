@@ -1300,3 +1300,4 @@
 | 136ABC0B8C275C07 | 2026-12-24 07:25 | src/toolkit | 14 tests (+2): no process and no copy left behind after a time limit, Ctrl+C or SIGTERM, forked and fresh; augmented assignments: test_operator_mutants.py |
 | 830E8F6CDCE93C89 | 2026-12-24 07:24 | src/toolkit | 116 tests (+1): refusals of numbers too long to print; 27 survivors of operator_mutants at this state: test_abstain_gate_hex_v3.py |
 | 5B6443A8B6240214 | 2026-12-24 07:25 | src/toolkit | TestMutationProbeEvidence: a signal during the restore; the endless mutant starts a child only where process groups exist: test_hex_timestep_contract.py |
+| 22CFE983B90A7A97 | 2026-12-24 07:49 | src/toolkit | a failed subtest stops the processes it left before the next one forgets their ids: test_operator_mutants.py |
