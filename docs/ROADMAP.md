@@ -50,11 +50,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   beim Import laufen). Ein Kill zaehlt nur, wenn dieselben Tests ohne den Mutanten gruen sind. Gegen den vollstaendigen Lauf geprueft: an 757 Mutanten von `reference_case` ging kein Kill verloren. Neu: `--recheck`,
   `--all-tests`, Fortschritt auf stderr; die Mutationsprobe nennt bei roter Baseline die fehlgeschlagenen Tests.
   _Gemessen (Ueberlebende vorher -> nachher):_ `failure_signature` 6 -> 0 von 14 (hatte keine eigenen Tests), `gino_adapter` 56 -> 8 von 293,
-  `reference_case` 139 von 754 -> 27 von 757, `gino_training` 22 -> 3 von 223, `ddp` 32 -> 1 von 169, `runner` (1247): Messung laeuft. Die 27 und die 8 sind einzeln durchgesehen: aequivalent
-  oder eine exakte Gleitkommagrenze.
+  `reference_case` 139 von 754 -> 27 von 760, `gino_training` 22 -> 3 von 223, `ddp` 32 -> 1 von 169, `runner` 20 von 1247 (vorher nicht
+  vollstaendig gemessen: 119 in den ersten 750). Alle 59 sind einzeln durchgesehen: aequivalent oder eine exakte Gleitkommagrenze.
+  Kein Test im eigenen Prozess hatte bis dahin geprueft, dass der Epochenbericht die Mittelwerte enthaelt (`*` statt `/` blieb gruen).
+  _Lehre:_ In einem Lauf mit einem Rang stimmt jeder Rang mit sich selbst ueberein; Vereinbarungen zwischen Ranks prueft im selben Prozess
+  nur ein Test, der die Antwort der Gegenseite vorgibt.
   _Negativ-Befund:_ Aequivalente Mutanten am Bytecode zu erkennen (Trivial Compiler Equivalence, in C 7 %) bringt in Python nichts: 0 von
   9024 Mutanten aus 26 Modulen uebersetzen in denselben Bytecode. Nicht eingebaut.
-  _Offen:_ `phase1_protocol` (1345 Mutanten; ein Testlauf dauert 75 s) ist nicht gemessen.
+  _Offen:_ `phase1_protocol` (1345 Mutanten; seine Testdatei braucht 75 s je Lauf) ist nicht gemessen. CUDA, Windows und NCCL nicht gelaufen.
   _Evidenz:_ `results/2026-12-24_operator-mutants-2_local-gate.log`, `results/2026-12-24_operator-mutants-2.json`.
 
 - [x] **Systematische Operator-Mutanten und sechs Luecken der Mutationsprobe (2026-12-24, Lehre aus Digi PR #67-72 "Eigene

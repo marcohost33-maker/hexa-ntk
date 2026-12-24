@@ -1,7 +1,7 @@
 Operator mutants, second part: eleven defects fixed, test selection in the tool, local gate, 2026-12-24
 environment: Linux container (4 cores), Python 3.12.3, numpy 2.5.3, torch 2.6.0+cu124 (PyPI wheel on the CPU),
   ruff 0.17.7, neuraloperator 2.0.0, torchdata 0.11.0+cpu; OMP_NUM_THREADS=1
-base: main 942e790. Commits: the branch of this file
+base: main 942e790. Verified commit: e5b7aeb (this log and the README row of the probe follow in the next commit)
 Production code changed: runner_hex_v3.py, checkpoint_integration_hex_v3.py, reference_case_hex_v3.py (and the docstring of
 failure_signature_hex_v3.py). Engine, preregistration, registered values, thresholds and pins are unchanged. No physics
 result is claimed. CUDA and Windows were not run.
@@ -38,13 +38,49 @@ B. scripts/operator_mutants.py runs only the tests that can notice a mutant
 
 C. Operator mutants, survivors before -> after (tests of 942e790 -> tests of this change), per module in
    results/2026-12-24_operator-mutants-2.json
-   running
+                       survivors before        after (final tests)
+   failure_signature      6 of   14               0 of   14   (had no test file of its own)
+   gino_adapter          56 of  293               8 of  293
+   reference_case       139 of  754              27 of  760
+   gino_training         22 of  223               3 of  223
+   ddp                   32 of  169               1 of  169   (in-process tests, then the 2- and 3-rank gloo jobs)
+   runner               not measured in full     20 of 1247   (119 in the first 750 of 1245 when that run was stopped: the code
+                                                               had changed, A6 to A8)
+ The runner was measured in two parts (lines up to 1924 and from 1925), the survivors again with the tests written since.
+ The 59 survivors were read one by one: no observable difference, or an exact floating-point boundary. The 20 of the runner:
+   208 a falsy None instead of False; 241, 3203 keep_vars, only names and values are read; 263 np.sctypeDict holds only NumPy
+   types; 341 numpy reads reshape(-2) as reshape(-1); 640 order of the recorded edges; 1030 the flag inverted on every rank;
+   1031 the fields always come in one order; 1263 length of the random file name; 1539 the folders below create it; 1604 the
+   same start value on every rank; 1985 value not used without a limit; 2163 falls through to the same raise; 2204 float() of
+   the tensor is the same number; 2292, 3277, 3297 defaults no caller relies on; 2655 the step sets the mode again; 3145 DDP
+   always has the attribute; 3234 a longer vector with its count in front.
+ Not measured: phase1_protocol (1345 mutants, 75 s per run of its test file).
 
 D. Mutation probe
-   running
+ at e5b7aeb: 613 mutants in eight parts, up to four at a time, on clean clones
+ D1 every baseline class green; 5 x 77/77 + 3 x 76/76 = 613/613 KILLED (847 s to 1153 s per part). No SURVIVED,
+    KILLED_ELSEWHERE, TIMEOUT, INVALID or STALE.
+ D2 45 kills by ERROR only: the 44 listed under C3 of 2026-12-24_operator-mutants_local-gate.log with the same exceptions, and
+    M585 (TypeError): the test indexes the saved context, which that mutant turns back into text. That is the defect A4.
+ D3 the 36 new mutants (M578 to M613) are killed by the tests named for them.
 
 E. Whole local chain
-   running
+ at e5b7aeb (python scripts/ci_local.py --group all): 21/21 steps green, exit 0
+ E1 toolkit suite: Ran 2135 tests, OK (skipped=3) -- 2137 discovered, two DETAIL-only classes skip in setUpClass (they run in
+    the multi-rank step) and one test needs CUDA. Branch coverage 99 %.
+ E2 FV and reference case under each of 5 OpenBLAS kernels 163 OK; multi-rank 104 OK; GINO smoke 87 OK; DCP and both
+    StatefulDataLoader oracles rc 0.
+ E3 GitHub CI on PR #141 at e5b7aeb (runs 51606510594, 51606510471): gate, tests (cpu), stacked gate, stacked tests (cpu),
+    GINO smoke all success. Job logs read: Ran 2135 tests, OK (skipped=20) in both test jobs; skips: 16 GINO backend, 2 DETAIL,
+    1 CUDA, 1 PyYAML.
 
 F. Independent review
-   see the pull request
+ F1 a separate agent read the change before A6 to A8 were found: 8 findings, all accepted and fixed (the OperatorBatchContext in
+    a capsule, processes started in setUpClass, kills that came from the order of the tests, the coarse triplet of C7, the
+    wording of the refused resume, warm-up under a GradScaler, Windows in the read-back, errors of --recheck). It checked 60
+    resume configurations for bit equality.
+ F2 A6 to A8 and the tests of the second half of the runner were not seen by that reviewer. Reading them again found one
+    mistake: a generator held by the batch sampler and by its inner sampler got a new name, so an older checkpoint would not
+    have found it. Fixed before this verification; the test was red.
+ F3 a new test failed when torch.compile had run before it (it compared with the state at import): fixed; the selected runner
+    tests pass in the reversed order too.

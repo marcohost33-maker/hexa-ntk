@@ -1,0 +1,594 @@
+{
+ "script": "scripts/operator_mutants.py",
+ "script_blob": "caa569b0198876929362fd7b07ec241844f283c6",
+ "date": "2026-12-24",
+ "python": "3.12.3",
+ "torch": "2.6.0+cu124",
+ "numpy": "2.5.3",
+ "modules": {
+  "ema_hex_v3": {
+   "module_blob": "50b41e2e8208c73b6cb5492a05c8e071e73f53ff",
+   "selected": [
+    "test_ema_hex_v3"
+   ],
+   "tests": {
+    "test_ema_hex_v3": "c16bcb091211465e2ec0846d86ccb298fe165a35"
+   },
+   "before": null,
+   "after": {
+    "KILLED": 47,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 0
+   },
+   "never_executed_after": 0,
+   "survivors_after": []
+  },
+  "failure_signature_hex_v3": {
+   "module_blob": "e7c1597e530a12f9035494ed2d65a7ab7049014e",
+   "selected": [
+    "test_failure_signature_hex_v3"
+   ],
+   "tests": {
+    "test_failure_signature_hex_v3": "9af5f75ccb19c6dd81d75a7cc87fd46c84d867ac"
+   },
+   "before": {
+    "mutants": 14,
+    "SURVIVED": 6,
+    "tests": "test_runner_hex_v3, test_ddp_hex_v3 (no test file of its own)"
+   },
+   "after": {
+    "KILLED": 14,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 0
+   },
+   "never_executed_after": 0,
+   "survivors_after": []
+  },
+  "reference_case_hex_v3": {
+   "module_blob": "0c6c383b2c85c1317eb4ab256f63796a2c07f8b7",
+   "selected": [
+    "test_reference_case_hex_v3",
+    "test_heat_operator_task_hex_v3"
+   ],
+   "tests": {
+    "test_heat_operator_task_hex_v3": "bbe761cc3707d7c952ffcf11bacee035f3f19155",
+    "test_reference_case_hex_v3": "59ef29a5b620fd2ebb1ab50e5f5f1b26aec859e4"
+   },
+   "before": {
+    "mutants": 754,
+    "SURVIVED": 139
+   },
+   "after": {
+    "KILLED": 709,
+    "UNLOADED": 23,
+    "TIMEOUT": 1,
+    "SURVIVED": 27
+   },
+   "never_executed_after": 0,
+   "survivors_after": [
+    {
+     "line": 171,
+     "column": 21,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0"
+    },
+    {
+     "line": 171,
+     "column": 44,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0"
+    },
+    {
+     "line": 337,
+     "column": 24,
+     "kind": "compare",
+     "original": "quotient < 0.0",
+     "mutated": "(quotient <= 0.0)"
+    },
+    {
+     "line": 338,
+     "column": 22,
+     "kind": "compare",
+     "original": "abs(quotient) < 1.0",
+     "mutated": "((abs(quotient)) <= 1.0)"
+    },
+    {
+     "line": 433,
+     "column": 17,
+     "kind": "compare",
+     "original": "abs(celik_fine[\"observed_order\"] - celik_coarse[\"observed_order\"]) <= _ASYMPTOTIC_TOL",
+     "mutated": "((abs(celik_fine[\"observed_order\"] - celik_coarse[\"observed_order\"])) < _ASYMPTOTIC_TOL)"
+    },
+    {
+     "line": 453,
+     "column": 12,
+     "kind": "compare",
+     "original": "scale > 1e-12",
+     "mutated": "(scale >= (1e-12))"
+    },
+    {
+     "line": 453,
+     "column": 20,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12"
+    },
+    {
+     "line": 461,
+     "column": 36,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 468,
+     "column": 85,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 474,
+     "column": 31,
+     "kind": "const",
+     "original": "20261007",
+     "mutated": "20261008"
+    },
+    {
+     "line": 531,
+     "column": 13,
+     "kind": "compare",
+     "original": "abs(level[\"lambda_rq\"] - level[\"lambda_h_closed_form\"]) <= _RAYLEIGH_TOL * level[\"lambda_h_closed_form\"]",
+     "mutated": "((abs(level[\"lambda_rq\"] - level[\"lambda_h_closed_form\"])) < (_RAYLEIGH_TOL * level[\"lambda_h_closed_form\"]))"
+    },
+    {
+     "line": 832,
+     "column": 31,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 832,
+     "column": 49,
+     "kind": "arith",
+     "original": "n + 1 - j",
+     "mutated": "((n + 1) + j)"
+    },
+    {
+     "line": 838,
+     "column": 33,
+     "kind": "const",
+     "original": "60",
+     "mutated": "61"
+    },
+    {
+     "line": 841,
+     "column": 16,
+     "kind": "arith",
+     "original": "rng.random(2) * np.array([1.0, _SQRT3 / 2.0])",
+     "mutated": "((rng.random(2)) / (np.array([1.0, _SQRT3 / 2.0])))"
+    },
+    {
+     "line": 841,
+     "column": 42,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0"
+    },
+    {
+     "line": 841,
+     "column": 47,
+     "kind": "arith",
+     "original": "_SQRT3 / 2.0",
+     "mutated": "(_SQRT3 * 2.0)"
+    },
+    {
+     "line": 841,
+     "column": 56,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0"
+    },
+    {
+     "line": 843,
+     "column": 12,
+     "kind": "compare",
+     "original": "min(distances) >= 0.05",
+     "mutated": "((min(distances)) > 0.05)"
+    },
+    {
+     "line": 850,
+     "column": 30,
+     "kind": "compare",
+     "original": "np.abs(lattice.coords - target) <= lattice.h / 4.0",
+     "mutated": "((np.abs(lattice.coords - target)) < (lattice.h / 4.0))"
+    },
+    {
+     "line": 850,
+     "column": 77,
+     "kind": "const",
+     "original": "4.0",
+     "mutated": "8.0"
+    },
+    {
+     "line": 881,
+     "column": 92,
+     "kind": "arith",
+     "original": "slot + 3",
+     "mutated": "(slot - 3)"
+    },
+    {
+     "line": 883,
+     "column": 33,
+     "kind": "compare",
+     "original": "lattice.neighbors[:, slot] >= 0",
+     "mutated": "((lattice.neighbors[:, slot]) > 0)"
+    },
+    {
+     "line": 883,
+     "column": 63,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 938,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None"
+    },
+    {
+     "line": 967,
+     "column": 29,
+     "kind": "compare",
+     "original": "boundary_ratio <= _MMS_BOUNDARY_TOL",
+     "mutated": "(boundary_ratio < _MMS_BOUNDARY_TOL)"
+    },
+    {
+     "line": 968,
+     "column": 46,
+     "kind": "compare",
+     "original": "source_error <= _MMS_SOURCE_TOL",
+     "mutated": "(source_error < _MMS_SOURCE_TOL)"
+    }
+   ]
+  },
+  "gino_adapter_hex_v3": {
+   "module_blob": "10260a6f3bf61006a78594fe40b29f5299634a1f",
+   "selected": [
+    "test_gino_adapter_hex_v3"
+   ],
+   "tests": {
+    "test_gino_adapter_hex_v3": "a848b8ce53e3e0bd8fd7e85b4b716ebf42c6ad3c"
+   },
+   "before": {
+    "mutants": 293,
+    "SURVIVED": 56
+   },
+   "after": {
+    "KILLED": 264,
+    "UNLOADED": 21,
+    "TIMEOUT": 0,
+    "SURVIVED": 8
+   },
+   "never_executed_after": 0,
+   "survivors_after": [
+    {
+     "line": 56,
+     "column": 23,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 56,
+     "column": 28,
+     "kind": "const",
+     "original": "21",
+     "mutated": "22"
+    },
+    {
+     "line": 82,
+     "column": 17,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 82,
+     "column": 57,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 87,
+     "column": 38,
+     "kind": "compare",
+     "original": "np.abs(dist - radius) <= band",
+     "mutated": "((np.abs(dist - radius)) < band)"
+    },
+    {
+     "line": 137,
+     "column": 12,
+     "kind": "compare",
+     "original": "spectral_bytes > _MAX_SPECTRAL_WEIGHT_BYTES",
+     "mutated": "(spectral_bytes >= _MAX_SPECTRAL_WEIGHT_BYTES)"
+    },
+    {
+     "line": 180,
+     "column": 26,
+     "kind": "arith",
+     "original": "(n - 1) * (n - 2) // 2",
+     "mutated": "(((n - 1) * (n - 2)) / 2)"
+    },
+    {
+     "line": 238,
+     "column": 8,
+     "kind": "boolean",
+     "original": "raw.is_floating_point() and raw.dtype != dtype",
+     "mutated": "((raw.is_floating_point()) or (raw.dtype != dtype))"
+    }
+   ]
+  },
+  "gino_training_hex_v3": {
+   "module_blob": "7b0b6d614a5a1c3e342219c555543d2a048a4f6f",
+   "selected": [
+    "test_gino_training_hex_v3"
+   ],
+   "tests": {
+    "test_gino_training_hex_v3": "ef88891b7d58e55ae13a5675c67c6983df7da342"
+   },
+   "before": {
+    "mutants": 223,
+    "SURVIVED": 22
+   },
+   "after": {
+    "KILLED": 220,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 3
+   },
+   "never_executed_after": 0,
+   "survivors_after": [
+    {
+     "line": 157,
+     "column": 9,
+     "kind": "call",
+     "original": "super()._save_to_state_dict(destination, prefix, keep_vars)",
+     "mutated": "pass"
+    },
+    {
+     "line": 240,
+     "column": 91,
+     "kind": "const",
+     "original": "100",
+     "mutated": "101"
+    },
+    {
+     "line": 367,
+     "column": 97,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    }
+   ]
+  },
+  "ddp_hex_v3": {
+   "module_blob": "cc7a0313d56959da9c8166bfa5c2f10159dbd2ac",
+   "selected": [
+    "test_ddp_hex_v3.TestExactDistributedEvalSampler",
+    "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+    "test_ddp_hex_v3.TestWorldSizeOne",
+    "test_ddp_hex_v3.TestTwoRanks",
+    "test_ddp_hex_v3.TestThreeRanks"
+   ],
+   "tests": {
+    "test_ddp_hex_v3": "fcf1df27a813687990d497ff0ec621d715b92c52"
+   },
+   "before": {
+    "mutants": 169,
+    "SURVIVED": 32,
+    "tests": "in-process classes of test_ddp_hex_v3"
+   },
+   "after": {
+    "KILLED": 166,
+    "UNLOADED": 1,
+    "TIMEOUT": 1,
+    "SURVIVED": 1
+   },
+   "never_executed_after": 0,
+   "survivors_after": [
+    {
+     "line": 344,
+     "column": 28,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    }
+   ]
+  },
+  "runner_hex_v3": {
+   "module_blob": "bb41d20cd5d808bc7cb8ee79c48f231cb8bd8806",
+   "selected": [
+    "test_runner_hex_v3",
+    "test_mid_epoch_resume_hex_v3",
+    "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+    "test_ddp_hex_v3.TestResumeStateDigest",
+    "test_ddp_hex_v3.TestComparableState",
+    "test_ddp_hex_v3.TestBehaviourGuardR12",
+    "test_ddp_hex_v3.TestCarriersWP3",
+    "test_ddp_hex_v3.TestWorldSizeOne",
+    "test_gino_training_hex_v3"
+   ],
+   "tests": {
+    "test_ddp_hex_v3": "fcf1df27a813687990d497ff0ec621d715b92c52",
+    "test_gino_training_hex_v3": "ef88891b7d58e55ae13a5675c67c6983df7da342",
+    "test_mid_epoch_resume_hex_v3": "7d37fa217f59f82fa372abf5f8150d0d1899f9b8",
+    "test_runner_hex_v3": "3786640f80d6a55a51b0a4af60e74398016c79a4"
+   },
+   "before": {
+    "mutants": 1245,
+    "measured": 750,
+    "SURVIVED": 119,
+    "note": "stopped: the module had changed; part of the new tests was already there"
+   },
+   "after": {
+    "KILLED": 1190,
+    "UNLOADED": 36,
+    "TIMEOUT": 1,
+    "SURVIVED": 20
+   },
+   "note": "lines 1617-1646 measured on these bytes; the others on module sha256 c89f671210000b1e, which differs only in the order of two entries in line 1637 to 1639, their comment and the docstring above; the killed ones were measured in two parts with the tests of that moment, the survivors again with every test written since (tests were only added)",
+   "never_executed_after": 3,
+   "survivors_after": [
+    {
+     "line": 208,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None"
+    },
+    {
+     "line": 241,
+     "column": 52,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 263,
+     "column": 44,
+     "kind": "boolean",
+     "original": "isinstance(t, type) and issubclass(t, np.generic)",
+     "mutated": "((isinstance(t, type)) or (issubclass(t, np.generic)))"
+    },
+    {
+     "line": 341,
+     "column": 52,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 640,
+     "column": 76,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 1030,
+     "column": 29,
+     "kind": "compare",
+     "original": "fields[\"resume_from\"] is not None",
+     "mutated": "((fields[\"resume_from\"]) is None)"
+    },
+    {
+     "line": 1031,
+     "column": 44,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 1263,
+     "column": 36,
+     "kind": "const",
+     "original": "8",
+     "mutated": "9"
+    },
+    {
+     "line": 1539,
+     "column": 9,
+     "kind": "call",
+     "original": "self.output_dir.mkdir(parents=True, exist_ok=True)",
+     "mutated": "pass"
+    },
+    {
+     "line": 1604,
+     "column": 35,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 1985,
+     "column": 89,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 2163,
+     "column": 17,
+     "kind": "raise",
+     "original": "raise",
+     "mutated": "pass"
+    },
+    {
+     "line": 2204,
+     "column": 56,
+     "kind": "branch",
+     "original": "torch.is_tensor(grad_norm)",
+     "mutated": "(not (torch.is_tensor(grad_norm)))"
+    },
+    {
+     "line": 2292,
+     "column": 50,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 2655,
+     "column": 9,
+     "kind": "call",
+     "original": "self.model.train()",
+     "mutated": "pass"
+    },
+    {
+     "line": 3145,
+     "column": 61,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 3203,
+     "column": 53,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 3234,
+     "column": 67,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 3277,
+     "column": 28,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 3297,
+     "column": 40,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    }
+   ]
+  }
+ }
+}
