@@ -1415,6 +1415,21 @@ class TestOperatorMutantGaps(unittest.TestCase):
             with self.subTest(sign=epsilon > 0), self.assertRaisesRegex(GateContractError, "epsilon must be finite"):
                 conditional_miscoverage_probability(50, "1/20", epsilon)
 
+    def test_an_int_too_long_to_print_is_a_contract_error(self) -> None:
+        # Defect: the message itself raised ValueError ("Exceeds the limit (4300 digits)").
+        huge = 10**5000
+        for call, text in (
+            (lambda: conditional_miscoverage_probability(50, "1/20", huge), "epsilon must be finite, got a int"),
+            (lambda: conditional_miscoverage_probability(50, "1/20", Fraction(huge, 3)), "epsilon must be finite"),
+            (lambda: conditional_miscoverage_probability(50, "1/20", Fraction(huge + 1, huge)), "0 <= epsilon"),
+            (lambda: alpha_fraction(huge), r"\(0, 1\), got a int with too many digits"),
+            (lambda: alpha_fraction(Fraction(huge + 1, huge)), r"\(0, 1\), got a Fraction"),
+            (lambda: conformal_rank(-huge, "0.1"), "n must be >= 1, got a int"),
+            (lambda: conformal_rank(3, Fraction(huge + 1, 20 * huge)), "alpha=a Fraction .* at least 19 calibration"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(GateContractError, text):
+                call()
+
     def test_refusals_name_the_broken_rule(self) -> None:
         for call, text in (
             (lambda: alpha_fraction(0), r"\(0, 1\), got"),

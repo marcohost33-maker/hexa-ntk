@@ -39,11 +39,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   war der Code richtig, nur haette kein Test des Moduls einen Fehler gesehen.
   _Zwei echte Fehler im ABSTAIN-Gate behoben:_ `alpha_fraction("1e999999999")` baute vor der Ablehnung eine Zahl mit einer
   Milliarde Stellen (haengt; nur ueber ein direktes String-Argument, nicht ueber gespeicherte Records), `10**400` als
-  epsilon warf einen rohen `OverflowError` statt `GateContractError`.
+  epsilon warf einen rohen `OverflowError` statt `GateContractError`; ab 4301 Stellen scheiterte die Fehlermeldung selbst.
   _Probe gehaertet (je am alten Code reproduziert):_ bytegenaue Wiederherstellung (CRLF), SIGTERM stellt die Datei wieder
   her, Zeitlimit je Klasse (TIMEOUT zaehlt nicht als Kill), ueberlappende Fundstellen, Baseline verlangt einen echten
   Erfolg, eine nicht ladbare Testklasse ist INVALID statt KILLED. Ein Kill nur durch ERROR nennt den Ausnahmetyp: eine
-  zufaellige Ausnahme belegt nicht, dass ein Test die Regel prueft. +212 Tests, Katalog 573.
+  zufaellige Ausnahme belegt nicht, dass ein Test die Regel prueft. +216 Tests, Katalog 577.
+  _Unabhaengiges Review vor dem Merge, vier Befunde bestaetigt und behoben:_ Ctrl+C liess einen endlosen Mutanten von
+  `operator_mutants.py` weiterlaufen, `--fresh` nach einem Zeitlimit dessen Kindprozesse; SIGTERM waehrend des
+  Zurueckschreibens konnte die Quelldatei leer lassen; ein Test haette unter Windows seinen Ordner offen gehalten.
   _Offen:_ `phase1_protocol`, `runner`, `reference_case`, `gino_adapter`, `gino_training`, `ddp` und `failure_signature`
   sowie die Engine sind mit dem neuen Werkzeug noch nicht durchgesehen. Die 189 Ueberlebenden stehen im JSON;
   durchgesehen, aber nicht jeder einzeln als aequivalent bewiesen.

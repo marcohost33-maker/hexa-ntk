@@ -8,10 +8,13 @@ import io
 import json
 import os
 import pathlib
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest import mock
 
@@ -58,6 +61,9 @@ class TestSites(unittest.TestCase):
             ("x = a // b", "arith", ["x = (a / b)"]),
             ("x = a % b", "arith", ["x = (a * b)"]),
             ("x = a ** b", "arith", ["x = (a * b)"]),
+            ("x += a or b", "arith", ["x -= (a or b)"]),
+            ("x[i] -= y", "arith", ["x[i] += y"]),
+            ("x.a *= (1 +\n 2)", "arith", ["x.a /= (1 +\n 2)", "x.a *= ((1 - 2))"]),
             ("x = 3", "const", ["x = 4"]),
             ("x = 1.5", "const", ["x = 3.0"]),
             ("x = 0.0", "const", ["x = 1.0"]),
@@ -180,7 +186,7 @@ class TestRun(unittest.TestCase):
     def _statuses(self, *args: str) -> dict[tuple[int, str], str]:
         report = self.repo / "out.json"
         before = {p: p.read_bytes() for p in (self.repo / "src").rglob("*.py")}
-        with mock.patch.object(om, "_LIMIT", (1.0, 0.0)):
+        with mock.patch.object(om, "_LIMIT", (3.0, 0.0)):
             code, out = self._main("--jobs", "2", "--json", str(report), *args)
         self.assertEqual(code, 0, out)
         self.assertEqual({p: p.read_bytes() for p in (self.repo / "src").rglob("*.py")}, before)
@@ -226,6 +232,97 @@ class TestRun(unittest.TestCase):
             head = subprocess.run(["git", "status", "--porcelain"], cwd=target, check=True, capture_output=True)
             self.assertEqual(head.stdout, b"")
             subprocess.run(["git", "rev-parse", "HEAD"], cwd=target, check=True, stdout=subprocess.DEVNULL)
+
+    # The first mutant (LOOP = True) starts a child process and never ends; both ids are noted.
+    ENDLESS = """\
+        import os
+        import subprocess
+        import sys
+
+        LOOP = False
+
+
+        def total(n):
+            if LOOP:
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+                with open(os.environ["MINI_PIDS"], "a") as notes:
+                    notes.write(f"{os.getpid()} {child.pid}\\n")
+                while True:
+                    pass
+            return n
+        """
+
+    def _endless(self) -> pathlib.Path:
+        path = self.repo / "src" / "toolkit" / "mini.py"
+        path.write_text(textwrap.dedent(self.ENDLESS), encoding="utf-8")
+        notes = self.repo / "pids.txt"
+        self.addCleanup(self._kill_noted, notes)
+        return notes
+
+    @staticmethod
+    def _noted(notes: pathlib.Path) -> list[int]:
+        return [int(pid) for pid in notes.read_text().split()] if notes.exists() else []
+
+    def _kill_noted(self, notes: pathlib.Path) -> None:
+        for pid in self._noted(notes):
+            if self._alive(pid, patience=0.0):
+                os.kill(pid, signal.SIGKILL)
+
+    @staticmethod
+    def _alive(pid: int, patience: float = 10.0) -> bool:
+        end = time.monotonic() + patience
+        while True:  # an orphan is reaped by init, which may take a moment
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            stat = pathlib.Path(f"/proc/{pid}/stat")
+            if stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                return False
+            if time.monotonic() >= end:
+                return True
+            time.sleep(0.05)
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "POSIX process groups")
+    def test_a_timeout_leaves_no_process_behind(self) -> None:
+        for mode in ([], ["--fresh"]):
+            with self.subTest(mode=mode):
+                notes = self._endless()
+                notes.unlink(missing_ok=True)
+                with mock.patch.dict(os.environ, {"MINI_PIDS": str(notes)}):
+                    self.assertEqual(self._statuses(*mode)[5, "True"], "TIMEOUT")
+                pids = self._noted(notes)
+                self.assertGreaterEqual(len(pids), 2)
+                self.assertEqual([pid for pid in pids if self._alive(pid)], [])
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "POSIX signals")
+    def test_a_stopped_run_leaves_no_process_and_no_copy_behind(self) -> None:
+        # Defects (2026-12-24): Ctrl+C left the endless mutant running, SIGTERM left the copies.
+        script = self.repo / "scripts" / "operator_mutants.py"
+        script.parent.mkdir()
+        shutil.copyfile(_ROOT / "scripts" / "operator_mutants.py", script)
+        for mode in ([], ["--fresh"]):
+            for number, whole_group in ((signal.SIGINT, True), (signal.SIGTERM, False)):
+                with self.subTest(mode=mode, signal=number.name), tempfile.TemporaryDirectory() as temporary:
+                    notes = self._endless()
+                    notes.unlink(missing_ok=True)
+                    with subprocess.Popen(
+                            [sys.executable, str(script), "mini", "--jobs", "1", *mode], start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            env={**os.environ, "MINI_PIDS": str(notes), "TMPDIR": temporary}) as process:
+                        try:
+                            end = time.monotonic() + 60
+                            while len(self._noted(notes)) < 2 and process.poll() is None and time.monotonic() < end:
+                                time.sleep(0.05)
+                            pids = self._noted(notes)
+                            self.assertEqual(len(pids), 2)
+                            self.assertTrue(os.listdir(temporary))
+                            os.killpg(process.pid, number) if whole_group else process.send_signal(number)
+                            self.assertEqual(process.wait(9), 128 + number)  # sooner than the mutant's time limit
+                        finally:
+                            process.kill()
+                    self.assertEqual([pid for pid in pids if self._alive(pid)], [])
+                    self.assertEqual(os.listdir(temporary), [])
 
     def test_bad_calls(self) -> None:
         for args in (["no_such_module"], ["mini", "--jobs", "0"]):

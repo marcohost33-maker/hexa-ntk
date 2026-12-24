@@ -59,7 +59,8 @@ Six gaps closed (2026-12-23, each reproduced on the old code first; the lesson i
 Digi's, PR #67-72): (1) A file is restored byte for byte. It used to be rewritten as
 text, which turned a CRLF checkout into LF. (2) SIGTERM (a cancelled CI job, a
 ``timeout`` around the probe) restores the file as well; it used to leave the mutant in
-the tree. SIGKILL cannot be caught: check ``git status`` after one. (3) A run has a time
+the tree. A signal that arrives during the restore waits for its end (2026-12-24: it
+could leave the file empty). SIGKILL cannot be caught: check ``git status`` after one. (3) A run has a time
 limit derived from its class's baseline. An endless mutant used to hang the probe; it is
 now TIMEOUT, which is no kill, because no test said anything. (4) A site must occur once
 with overlaps counted: "aa" occurs twice in "aaa", ``str.count`` says once. (5) The
@@ -77,12 +78,12 @@ not, and only reading tells them apart.
 Independent of this hand-written catalogue: ``scripts/operator_mutants.py`` derives
 mutants from the syntax tree.
 
-Run from anywhere (every file is restored, also on failure and on SIGTERM):
+Run from anywhere (every file is restored, also on failure, Ctrl+C and SIGTERM):
     python scripts/mutation_probe.py
 Exit codes: 0 every mutant killed; 1 a mutant survived, was killed elsewhere
 than its expected tests, ran into its time limit, or was not a valid test failure; 2 a mutant
 no longer applies (source moved on); 3 the baseline is red, or a test a mutant expects
-was skipped or is an expected failure (the probe proves nothing then); 143 SIGTERM.
+was skipped or is an expected failure (the probe proves nothing then); 130 Ctrl+C; 143 SIGTERM.
 """
 from __future__ import annotations
 
@@ -1493,8 +1494,8 @@ MUTANTS = (
     # scripts/operator_mutants.py (2026-12-23): what makes its verdicts worth reading
     Mutant(OM, "    if first is None or _LOAD_FAILED.search(output):\n", "    if first is None:\n", OMT + ".TestJudge",
            expect=("test_verdicts",)),
-    Mutant(OM, "        os.killpg(pid, signal.SIGKILL)\n        os.waitpid(pid, 0)\n",
-           "        os.killpg(pid, signal.SIGKILL)\n        done, status = os.waitpid(pid, 0)\n", OMT + ".TestRun",
+    Mutant(OM, "            os.waitpid(pid, 0)\n    print(",
+           "            done, status = os.waitpid(pid, 0)\n    print(", OMT + ".TestRun",
            expect=("test_forked_run",)),
     Mutant(OM, "                if code != 0:\n", "                if code is None:\n", OMT + ".TestRun",
            expect=("test_a_red_baseline_ends_the_run",)),
@@ -1760,6 +1761,19 @@ MUTANTS = (
     Mutant("spectral_audit_hex_v3.py", "        spectral = diff / o_norm if o_norm > 0.0",
            "        spectral = diff * o_norm if o_norm > 0.0", "test_spectral_audit_hex_v3.TestOperatorMutantGaps",
            expect=("test_derived_metrics_have_their_closed_form_values",)),
+    # defects found by the independent review of this change (2026-12-24)
+    Mutant(OM, "                    for runner in every:\n                        runner.stop()\n", "",
+           OMT + ".TestRun", expect=("test_a_stopped_run_leaves_no_process_and_no_copy_behind",)),
+    Mutant(OM, "                    _kill_group(self._process)\n                    return None, \"\"\n",
+           "                    self._process.kill()\n                    return None, \"\"\n", OMT + ".TestRun",
+           expect=("test_a_timeout_leaves_no_process_behind",)),
+    Mutant("scripts/mutation_probe.py", "            _SIGNAL[\"defer\"] = True  #",
+           "            _SIGNAL[\"defer\"] = False  #", PE,
+           expect=("test_a_signal_during_the_restore_waits_for_its_end",)),
+    Mutant(AG, "        return form(value)\n    except ValueError:\n",
+           "        return form(value)\n    except ZeroDivisionError:\n",
+           "test_abstain_gate_hex_v3.TestOperatorMutantGaps",
+           expect=("test_an_int_too_long_to_print_is_a_contract_error",)),
 )
 
 
@@ -1937,11 +1951,17 @@ def run_mutant_output(mutant: Mutant) -> tuple[str, list[str], str]:
         return "INVALID", [], ""
     _drop_bytecode(path)  # same size and mtime second as an earlier mutant would reuse its bytecode
     try:
-        path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
-        result = _run_tests(mutant.test)
+        try:
+            path.write_text(original.replace(mutant.original, mutant.mutated), encoding="utf-8")
+            result = _run_tests(mutant.test)
+        finally:
+            _SIGNAL["defer"] = True  # a signal that arrives earlier than this still meets the ``finally`` below
     finally:
         path.write_bytes(original_bytes)
         _drop_bytecode(path)
+        _SIGNAL["defer"] = False
+        if _SIGNAL["pending"]:
+            _stop(_SIGNAL["pending"], None)
     output = result.stderr + result.stdout
     return *judge(result.returncode, output, mutant.expect), output
 
@@ -2017,12 +2037,21 @@ def check_baseline() -> list[str]:
     return red
 
 
+# "defer": a file is being restored, so a signal waits as "pending" until it is whole again.
+_SIGNAL = {"defer": False, "pending": 0}
+
+
 def _stop(signum: int, frame: object) -> None:
+    if _SIGNAL["defer"]:
+        _SIGNAL["pending"] = signum
+        return
+    _SIGNAL["defer"], _SIGNAL["pending"] = True, 0  # a second signal does not disturb the way out
     raise SystemExit(128 + signum)  # unwinds through the ``finally`` that restores the file
 
 
 def main() -> int:
     signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     red = check_baseline()
     if red:
         for test in red:

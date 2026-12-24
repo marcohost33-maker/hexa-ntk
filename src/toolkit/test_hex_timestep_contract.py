@@ -28,6 +28,7 @@ import time
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -799,11 +800,14 @@ class TestMutationProbeEvidence(unittest.TestCase):
             probe.run_mutant(self._mutant(probe, "aa", "ab"))
 
     def test_an_endless_mutant_is_stopped_with_its_children_and_is_no_kill(self) -> None:
-        endless = ("import subprocess\nimport sys\n\n\ndef f():\n    return 1\n\n\ndef hang():\n"
-                   "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
-                   "    open('child.pid', 'w').write(str(child.pid))\n    child.wait()\n")
+        # Without process groups (Windows) the probe can stop only the test process itself, and a
+        # surviving child would keep the temporary folder open: there the mutant hangs alone.
+        body = ("    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+                "    open('child.pid', 'w').write(str(child.pid))\n    child.wait()\n"
+                if hasattr(os, "killpg") else "    while True:\n        pass\n")
+        endless = "import subprocess\nimport sys\n\n\ndef f():\n    return 1\n\n\ndef hang():\n" + body
         probe, target = self._probe_on(endless.encode())
-        probe._TIME_LIMITS["test_probe_target.C"] = 3.0
+        probe._TIME_LIMITS["test_probe_target.C"] = 6.0
         started = time.monotonic()
         verdict = probe.run_mutant_detail(self._mutant(probe, "    return 1\n", "    hang()\n"))
         self.assertEqual(verdict, ("TIMEOUT", []))
@@ -856,6 +860,28 @@ class TestMutationProbeEvidence(unittest.TestCase):
             finally:
                 process.kill()
         self.assertEqual(target.read_text(encoding="utf-8"), source)
+
+    def test_a_signal_during_the_restore_waits_for_its_end(self) -> None:
+        # Defect (2026-12-24): SIGTERM between truncating and writing left the file empty.
+        source = b"def f():\n    return 1\n"
+        probe, target = self._probe_on(source)
+        real_write = Path.write_bytes
+
+        def interrupted(path: Path, data: bytes) -> int:
+            with open(path, "wb"):
+                probe._stop(15, None)
+            return real_write(path, data)
+
+        mutant = self._mutant(probe, "return 1", "return 2")
+        with mock.patch.object(Path, "write_bytes", interrupted), self.assertRaises(SystemExit) as caught:
+            probe.run_mutant(mutant)
+        self.assertEqual(caught.exception.code, 128 + 15)
+        self.assertEqual(target.read_bytes(), source)
+        # At any other moment it ends the run at once, and a second one does not raise again.
+        probe._SIGNAL.update(defer=False, pending=0)
+        with self.assertRaises(SystemExit):
+            probe._stop(2, None)
+        probe._stop(2, None)
 
     def test_a_class_that_cannot_be_loaded_is_no_kill(self) -> None:
         # unittest reports its placeholder as "Ran 1 test ... FAILED (errors=1)"

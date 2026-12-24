@@ -9,7 +9,7 @@ syntax tree alone, with the usual operator classes of mutation testing tools:
 
     compare   < <= > >= == != is in: boundary shifted, or negated
     boolean   and <-> or; ``not x`` -> ``x``
-    arith     + <-> -, * <-> /, // -> /, % -> *, ** -> *
+    arith     + <-> -, * <-> /, // -> /, % -> *, ** -> *; also in ``x += y``
     const     int n -> n + 1, float x -> 2 x (0.0 -> 1.0), True <-> False
     branch    the condition of if / while / a ternary / a comprehension filter negated
     raise     ``raise ...`` -> ``pass`` (a guard that no longer refuses)
@@ -20,7 +20,8 @@ Not mutated: annotations, strings, everything inside a ``raise`` statement or a
 ``warnings.warn``/logger/print call (message text), and ``if __name__ == ...`` blocks.
 
 Each worker owns a throw-away copy of the repo's tracked files, so the working tree is
-never touched, whatever kills the run. A mutant is
+never touched, whatever kills the run. Ctrl+C and SIGTERM stop the test processes with
+their children and remove the copies. A mutant is
 
     KILLED    a test failed or errored
     UNLOADED  the test module could not be imported: no test looked at the mutant
@@ -35,7 +36,8 @@ for every input) cannot be killed, so no threshold is enforced and no score is a
     python scripts/operator_mutants.py ema_hex_v3 --list               # sites only
     python scripts/operator_mutants.py ema_hex_v3 --jobs 4 --json out.json
 
-Exit codes: 0 the run finished (survivors are printed); 2 bad call; 3 baseline not green.
+Exit codes: 0 the run finished (survivors are printed); 2 bad call; 3 baseline not green;
+130 Ctrl+C; 143 SIGTERM.
 """
 from __future__ import annotations
 
@@ -48,6 +50,7 @@ import pathlib
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -137,6 +140,8 @@ def sites(source: str) -> list[Site]:
             add(node, f"bool({text_of(node.operand)})", "boolean")
         elif isinstance(node, ast.BinOp) and type(node.op) in _ARITH:
             add(node, f"({_paren(text_of(node.left))} {_ARITH[type(node.op)]} {_paren(text_of(node.right))})", "arith")
+        elif isinstance(node, ast.AugAssign) and type(node.op) in _ARITH:
+            add(node, f"{text_of(node.target)} {_ARITH[type(node.op)]}= {_paren(text_of(node.value))}", "arith")
         elif isinstance(node, ast.Constant):
             if isinstance(node.value, bool):
                 add(node, str(not node.value), "const")
@@ -196,6 +201,10 @@ _ENV = {"PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_TH
 # limit per line in, one exit code (or "timeout") per line out; the output goes to argv[1].
 _FORK_SERVER = """
 import os, signal, sys, time
+def stop(signum, frame):
+    raise SystemExit(128 + signum)
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
 for name in ("numpy", "torch"):
     try:
         __import__(name)
@@ -205,18 +214,25 @@ for line in iter(sys.stdin.readline, ""):
     pid = os.fork()
     if pid == 0:
         os.setsid()
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         out = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
         os.dup2(out, 1), os.dup2(out, 2), os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
         import unittest
         unittest.main(module=None, argv=["python -m unittest", "-f", *sys.argv[2:]])
     end, done = time.monotonic() + float(line), 0
-    while not done and time.monotonic() < end:
-        done, status = os.waitpid(pid, os.WNOHANG)
+    try:
+        while not done and time.monotonic() < end:
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if not done:
+                time.sleep(0.005)
+    finally:  # time limit, Ctrl+C or SIGTERM: the child leads its own group, nobody else stops it
         if not done:
-            time.sleep(0.005)
-    if not done:
-        os.killpg(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:  # it had not reached setsid yet
+                os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
     print(os.waitstatus_to_exitcode(status) if done else "timeout", flush=True)
 """
 
@@ -226,6 +242,8 @@ class Runner:
 
     def __init__(self, tree: pathlib.Path, tests: list[str], fresh: bool) -> None:
         self.tree, self.tests = tree, tests
+        self._stopped = False
+        self._process: subprocess.Popen | None = None  # the current run of a fresh interpreter
         self._server = None if fresh else subprocess.Popen(
             [sys.executable, "-c", _FORK_SERVER, str(tree / "output.txt"), *tests], cwd=tree / TOOLKIT,
             env={**os.environ, **_ENV}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -233,13 +251,17 @@ class Runner:
     def run(self, timeout: float) -> tuple[int | None, str]:
         """(exit code, output); exit code None = over the time limit."""
         if self._server is None:
-            try:
-                done = subprocess.run([sys.executable, "-m", "unittest", "-f", *self.tests], cwd=self.tree / TOOLKIT,
-                                      env={**os.environ, **_ENV}, timeout=timeout, stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            except subprocess.TimeoutExpired:
-                return None, ""
-            return done.returncode, done.stdout.decode("utf-8", "replace")
+            with subprocess.Popen([sys.executable, "-m", "unittest", "-f", *self.tests], cwd=self.tree / TOOLKIT,
+                                  env={**os.environ, **_ENV}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, start_new_session=True) as self._process:
+                if self._stopped:
+                    _kill_group(self._process)
+                try:
+                    output, _ = self._process.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    _kill_group(self._process)
+                    return None, ""
+                return self._process.returncode, output.decode("utf-8", "replace")
         assert self._server.stdin is not None and self._server.stdout is not None
         self._server.stdin.write(f"{timeout}\n")
         self._server.stdin.flush()
@@ -249,9 +271,28 @@ class Runner:
         output = (self.tree / "output.txt").read_text(encoding="utf-8", errors="replace")
         return (None if answer == "timeout" else int(answer)), output
 
+    def stop(self) -> None:
+        """End the current run from another thread; it then fails or reports a killed process."""
+        self._stopped = True
+        if self._server is not None:
+            self._server.terminate()  # the fork server stops its child on the way out
+        elif self._process is not None and self._process.poll() is None:
+            _kill_group(self._process)
+
     def close(self) -> None:
         if self._server is not None:
             self._server.communicate()
+
+
+def _kill_group(process: subprocess.Popen) -> None:
+    """Kill a process started with ``start_new_session`` and its children (Windows: only itself)."""
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # it ended by itself in the meantime
+    else:
+        process.kill()
 
 
 # The placeholder unittest runs when it cannot load a test module.
@@ -293,9 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     tests = args.tests or [f"test_{args.module}"]
     with tempfile.TemporaryDirectory(prefix="operator_mutants_") as folder:
         runners: queue.Queue[Runner] = queue.Queue()
-        for index in range(args.jobs):
-            _copy_repo(pathlib.Path(folder, str(index)))
-            runners.put(Runner(pathlib.Path(folder, str(index)), tests, args.fresh))
+        every: list[Runner] = []
 
         def run(site: Site | None, limit: float) -> tuple[int | None, str]:
             runner = runners.get()
@@ -307,18 +346,28 @@ def main(argv: list[str] | None = None) -> int:
                 runners.put(runner)
 
         try:
+            for index in range(args.jobs):
+                _copy_repo(pathlib.Path(folder, str(index)))
+                every.append(Runner(pathlib.Path(folder, str(index)), tests, args.fresh))
+                runners.put(every[-1])
             with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-                started = time.monotonic()
-                code, output = max(pool.map(run, [None] * args.jobs, [600.0] * args.jobs), key=lambda r: r[0] != 0)
-                if code != 0:
-                    print(output[-3000:])
-                    print("[OPERATOR-MUTANTS] baseline not green - no result is valid")
-                    return 3
-                limit = _LIMIT[0] + _LIMIT[1] * (time.monotonic() - started)
-                results = [judge(*r) for r in pool.map(run, found, [limit] * len(found))]
+                try:
+                    started = time.monotonic()
+                    code, output = max(pool.map(run, [None] * args.jobs, [600.0] * args.jobs), key=lambda r: r[0] != 0)
+                    if code != 0:
+                        print(output[-3000:])
+                        print("[OPERATOR-MUTANTS] baseline not green - no result is valid")
+                        return 3
+                    limit = _LIMIT[0] + _LIMIT[1] * (time.monotonic() - started)
+                    results = [judge(*r) for r in pool.map(run, found, [limit] * len(found))]
+                except BaseException:  # Ctrl+C or SIGTERM: do not wait for the mutants still queued or running
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    for runner in every:
+                        runner.stop()
+                    raise
         finally:
-            while not runners.empty():
-                runners.get().close()
+            for runner in every:
+                runner.close()
     rows = []
     for site, (status, by) in zip(found, results):
         original = source.encode("utf-8")[site.start:site.end].decode("utf-8")
@@ -337,5 +386,12 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _stop(signum: int, frame: object) -> None:
+    signal.signal(signum, signal.SIG_IGN)  # a second one does not disturb the way out
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     sys.exit(main())
