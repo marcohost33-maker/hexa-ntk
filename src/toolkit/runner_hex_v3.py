@@ -1625,8 +1625,8 @@ class HexTrainingRunner:
         or one inside a ``batch_sampler``) or to the batch sampler itself: those
         are collected too, each object once (``DataLoader(shuffle=True, generator=g)``
         hands its ``g`` to its RandomSampler), under ``<loader>.sampler``,
-        ``<loader>.batch_sampler`` (since 2026-12-24) and
-        ``<loader>.batch_sampler.sampler`` (Codex #94).
+        ``<loader>.batch_sampler.sampler`` (Codex #94) and
+        ``<loader>.batch_sampler`` (since 2026-12-24).
         """
         gens: Dict[str, torch.Generator] = {}
         seen: set = set()
@@ -1634,9 +1634,9 @@ class HexTrainingRunner:
             owners = (
                 (name, loader),
                 (f"{name}.sampler", getattr(loader, "sampler", None)),
-                (f"{name}.batch_sampler", getattr(loader, "batch_sampler", None)),
                 (f"{name}.batch_sampler.sampler",
                  getattr(getattr(loader, "batch_sampler", None), "sampler", None)),
+                (f"{name}.batch_sampler", getattr(loader, "batch_sampler", None)),  # last: older files name the others
             )
             for key, owner in owners:
                 gen = getattr(owner, "generator", None)

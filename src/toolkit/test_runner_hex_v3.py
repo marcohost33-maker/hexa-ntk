@@ -455,11 +455,15 @@ class TestRunnerConstruction(unittest.TestCase):
         batched = DataLoader(data, batch_sampler=BatchSampler(RandomSampler(data, generator=batch), 2, False))
         alone = generator()
         own = DataLoader(data, batch_sampler=type("Own", (list,), {"generator": alone})([[0, 1], [2, 3]]))
+        inner = BatchSampler(RandomSampler(data, generator=alone), 2, False)
+        inner.generator = alone  # held twice: under the name every checkpoint has used for it
+        both = DataLoader(data, batch_sampler=inner)
         plain = DataLoader(data, batch_size=2)
         with_own = DataLoader(data, batch_size=2, generator=val)
         for train, val_loader, want in (
                 (shuffled, plain, {"train": shared}), (sampled, plain, {"train.sampler": sampler}),
                 (batched, plain, {"train.batch_sampler.sampler": batch}),
+                (both, plain, {"train.batch_sampler.sampler": alone}),
                 (own, plain, {"train.batch_sampler": alone}), (plain, own, {"val.batch_sampler": alone}),
                 (shuffled, with_own, {"train": shared, "val": val}), (shuffled, shuffled, {"train": shared}),
                 (plain, plain, {}), ([], [], {})):

@@ -1879,7 +1879,8 @@ MUTANTS = (
     Mutant(RU, '            getattr(loader, "batch_sampler", None),\n            getattr(getattr(',
            "            getattr(getattr(", ME,
            expect=("test_a_batch_sampler_with_set_epoch_orders_every_epoch_anew",)),
-    Mutant(RU, '                (f"{name}.batch_sampler", getattr(loader, "batch_sampler", None)),\n', "", ME,
+    Mutant(RU, '                (f"{name}.batch_sampler", getattr(loader, "batch_sampler", None)),  # last: older '
+           'files name the others\n', "", ME,
            expect=("test_interrupted_equals_uninterrupted_with_a_batch_sampler_that_shuffles",)),
     Mutant(RU, "        if isinstance(self.scheduler, _lrs.ReduceLROnPlateau):", "        if False:",
            "test_runner_hex_v3.TestRunnerConstruction",
