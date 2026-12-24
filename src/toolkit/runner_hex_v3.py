@@ -32,7 +32,8 @@ Best practices applied:
 - Resume restores the EMA average and the best-metric state (full state)
 - val_nrmse is the pooled relative L2 error sqrt(sum|e|^2 / sum|y|^2)
 - set_to_none=True in zero_grad for memory efficiency
-- Moving median for spike detection (robust vs regime changes)
+- Moving median for spike detection (robust vs regime changes: it follows a lasting rise)
+- Warm-up scales the LR of the step only; the scheduler and every checkpoint see the unscaled one
 - Replay capsule includes model state_dict (not just batch)
 - OOM handler: del pred/loss → gc.collect → cuda.empty_cache → then rescue
 
@@ -52,6 +53,7 @@ __all__ = [
 ]
 
 import collections
+import contextlib
 import dataclasses
 import functools
 import gc
@@ -1029,6 +1031,18 @@ def _config_digest(config: "RunnerConfig") -> bytes:
     payload = json.dumps(fields, sort_keys=True, default=repr).encode("utf-8")
     return hashlib.sha256(payload).digest()
 
+
+def _require_target_shape(pred: torch.Tensor, target: torch.Tensor, where: str) -> None:
+    """Refuse a prediction that would be broadcast against the target.
+
+    (B, 1) against (B,) becomes (B, B): the loss and the nRMSE are then numbers about
+    every pair of samples, and nothing fails (PyTorch's own losses only warn).
+    """
+    if pred.shape != target.shape:
+        raise ValueError(f"{where}: the prediction has shape {tuple(pred.shape)}, the target {tuple(target.shape)}; "
+                         "the runner compares them entry by entry and does not broadcast")
+
+
 def _float_list(values: Any, name: str) -> List[float]:
     if not isinstance(values, (list, tuple)):
         raise ValueError(f"{name} must be a list of floats")
@@ -1157,6 +1171,11 @@ class TrainingAnomalyDetector:
     Detects:
     - NaN / Inf loss values
     - Loss spikes exceeding spike_multiplier * rolling median
+
+    Every finite loss enters the window, a spike too: the median ignores fewer
+    than half of the window, and after a lasting rise of the level it follows
+    within about half a window. (Until 2026-12-24 a spike stayed out, so after
+    such a rise every further step was reported, for ever.)
     """
 
     def __init__(
@@ -1175,31 +1194,56 @@ class TrainingAnomalyDetector:
         # call statistics.median([]) on the first loss (StatisticsError).
         self.min_history = max(1, window_size // 2)
         self.loss_history: collections.deque = collections.deque(maxlen=window_size)
+        # The last finite loss was a spike / the spike just reported follows one
+        # directly. Not in the resume record: a resume inside a run of spikes
+        # costs one more replay capsule, nothing else.
+        self._last_was_spike = False
+        self.spike_continues = False
 
     def check_loss(self, loss_val: float) -> Tuple[bool, str]:
         """
         Check a loss value for anomalies.
 
-        Returns (is_anomaly, reason_string).
+        Returns (is_anomaly, reason): "" if healthy, else the FailureSignature
+        kind, for a spike followed by a space and the numbers.
         """
         if not torch.isfinite(torch.tensor(loss_val)):
             return True, "NaN_or_Inf_Loss"
 
+        reason = ""
         if len(self.loss_history) >= self.min_history:
             median_loss = statistics.median(self.loss_history)
             if median_loss > 0 and loss_val > median_loss * self.spike_multiplier:
-                return (
-                    True,
-                    f"Loss_Spike (val={loss_val:.6f}, median={median_loss:.6f})",
-                )
-
+                reason = f"Loss_Spike (val={loss_val:.6f}, median={median_loss:.6f})"
         self.loss_history.append(loss_val)
-        return False, ""
+        spike = bool(reason)
+        self.spike_continues = spike and self._last_was_spike
+        self._last_was_spike = spike
+        return spike, reason
 
 
 # ------------------------------------------------------------------
 # Replay capsule
 # ------------------------------------------------------------------
+
+
+def _capsule_value(value: Any) -> Any:
+    """``value`` as torch.save can write and ``weights_only=True`` can read it: tensors on
+    the CPU, containers entry by entry, a dataclass (OperatorBatchContext) as the dict of its
+    fields, plain values as they are, everything else as text."""
+    if torch.is_tensor(value):
+        try:
+            return value.detach().cpu().clone()  # a view would be written with its whole storage
+        except Exception:
+            return f"<failed to copy: {type(value)}>"
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _capsule_value(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, dict):
+        return {k if type(k) in (str, int) else str(k): _capsule_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        entries = [_capsule_value(v) for v in value]
+        return entries if isinstance(value, list) else tuple(entries)
+    return value if value is None or type(value) in (bool, int, float, str) else str(value)
 
 
 def dump_replay_capsule_safe(
@@ -1211,7 +1255,10 @@ def dump_replay_capsule_safe(
     """
     Save batch inputs AND model weights for deterministic failure reproduction.
 
-    Saves to CPU to avoid OOM during rescue operations.
+    Saves to CPU to avoid OOM during rescue operations. The operator context
+    (an OperatorBatchContext) is saved as the dict of its fields; until
+    2026-12-24 it was its printed text, which leaves out most of a large tensor. No RNG state: a
+    forward that draws random numbers (dropout) draws others in a replay.
     """
     capsule_id = uuid.uuid4().hex[:8]
     capsule_path = output_dir / f"replay_capsule_step{step}_{capsule_id}.pt"
@@ -1219,19 +1266,9 @@ def dump_replay_capsule_safe(
 
     payload = {
         "step": step,
-        "batch_data": {},
+        "batch_data": {k: _capsule_value(v) for k, v in batch_data.items()},
         "model_state_dict": {},
     }
-
-    # Save batch tensors (CPU copies)
-    for k, v in batch_data.items():
-        if torch.is_tensor(v):
-            try:
-                payload["batch_data"][k] = v.detach().cpu()
-            except Exception:
-                payload["batch_data"][k] = f"<failed to copy: {type(v)}>"
-        else:
-            payload["batch_data"][k] = str(v)
 
     # Save model state (CPU copies)
     try:
@@ -1283,8 +1320,12 @@ class RunnerConfig:
     amp_dtype: str = "float16"  # "float16" or "bfloat16"
 
     # Learning rate warmup
+    # Step k < warmup_steps is taken with the group's LR times a factor that rises
+    # linearly from warmup_start_factor (k = 0) and would be 1 at k = warmup_steps.
+    # The group itself keeps the unscaled LR (_warmup_rates): the scheduler, the
+    # epoch report and every checkpoint see that one.
     warmup_steps: int = 0  # 0 = disabled; set to ~5% of total steps for AMP
-    warmup_start_factor: float = 0.01  # LR starts at base_lr * warmup_start_factor
+    warmup_start_factor: float = 0.01
 
     # Anomaly detection
     spike_multiplier: float = 3.0
@@ -1303,6 +1344,11 @@ class RunnerConfig:
     # loss-scale backoff leaves it unchanged, resume carries it
     # (spec/DDP_RUNNER_v1.md 3.7). 0 turns the limit off (skips never stop).
     max_consecutive_skips: int = 50
+    # Replay capsules (each holds the whole model) of skipped steps and loss
+    # spikes: none is written once the failure directory holds this many, the
+    # FailureSignature still is. The capsule of the stop above and of an OOM is
+    # always written. 0 turns the limit off.
+    max_replay_capsules: int = 20
 
     # DDP. distributed=True requires an initialized process group and a
     # DistributedDataParallel model; is_main_process must then be rank == 0.
@@ -1332,6 +1378,7 @@ class RunnerConfig:
         _int_at_least("warmup_steps", 0)
         _int_at_least("spike_window_size", 1)
         _int_at_least("max_consecutive_skips", 0)
+        _int_at_least("max_replay_capsules", 0)
         if math.isnan(self.grad_clip_max_norm) or self.grad_clip_max_norm <= 0:
             raise ValueError(
                 f"grad_clip_max_norm must be > 0 (inf disables clipping), "
@@ -1481,6 +1528,11 @@ class HexTrainingRunner:
             self._check_distributed_setup()
         if config.save_every_n_steps > 0:
             _refuse_persistent_workers(self.train_loader, "save_every_n_steps > 0")
+        if isinstance(self.scheduler, _lrs.ReduceLROnPlateau):  # failed after a whole epoch, before any checkpoint
+            raise ValueError(
+                f"scheduler {type(self.scheduler).__name__} needs a metric: the runner calls scheduler.step() "
+                "without one, at the end of every epoch and before its validation"
+            )
 
         # Output directory
         self.output_dir = Path(config.output_dir)
@@ -1556,6 +1608,7 @@ class HexTrainingRunner:
         # Skipped training steps in a row (RunnerConfig.max_consecutive_skips);
         # equal on every rank because every skip is agreed; resume restores it.
         self._consecutive_skips = 0
+        self._capsule_limit_logged = False
 
     # ------------------------------------------------------------------
     # Resume
@@ -1569,9 +1622,10 @@ class HexTrainingRunner:
         repeats the seed's first permutation instead of continuing the
         uninterrupted sequence (Codex PR #58 round 2). A generator can also
         belong to the sampler alone (``sampler=RandomSampler(ds, generator=g)``,
-        or one inside a ``batch_sampler``): those are collected too, each
-        object once (``DataLoader(shuffle=True, generator=g)`` hands its ``g``
-        to its RandomSampler), under ``<loader>.sampler`` and
+        or one inside a ``batch_sampler``) or to the batch sampler itself: those
+        are collected too, each object once (``DataLoader(shuffle=True, generator=g)``
+        hands its ``g`` to its RandomSampler), under ``<loader>.sampler``,
+        ``<loader>.batch_sampler`` (since 2026-12-24) and
         ``<loader>.batch_sampler.sampler`` (Codex #94).
         """
         gens: Dict[str, torch.Generator] = {}
@@ -1580,6 +1634,7 @@ class HexTrainingRunner:
             owners = (
                 (name, loader),
                 (f"{name}.sampler", getattr(loader, "sampler", None)),
+                (f"{name}.batch_sampler", getattr(loader, "batch_sampler", None)),
                 (f"{name}.batch_sampler.sampler",
                  getattr(getattr(loader, "batch_sampler", None), "sampler", None)),
             )
@@ -1758,6 +1813,18 @@ class HexTrainingRunner:
             metric_name=self.config.best_metric_name,
         )
         self._check_resumed_state_finite(resume_path)
+        for group in self.optimizer.param_groups:
+            # Written by the warm-up before 2026-12-24, which left its scaled LR in the
+            # group (_warmup_rates). A recursive scheduler went on from it, a closed-form
+            # one (LambdaLR) has since set the right LR: the file does not say which.
+            base = group.pop("_base_lr", group["lr"])
+            if group["lr"] != base:
+                raise ValueError(
+                    f"Resume checkpoint {resume_path} was written by an older runner, whose warm-up could leave the "
+                    f"learning rate scaled (lr={group['lr']}, before the warm-up {base}); the file does not say if "
+                    f"this is the rate your schedule gives after epoch {report['epoch']}. Set that rate in the "
+                    "checkpoint's optimizer param_groups and remove their _base_lr, or train again"
+                )
         if self.ema_model is not None and not report.get("ema_restored"):
             logger.warning(
                 "Resume checkpoint %s carries no EMA state; the EMA average "
@@ -1854,19 +1921,6 @@ class HexTrainingRunner:
         self.model.train()
         self.optimizer.zero_grad(set_to_none=True)
 
-        # Learning rate warmup (linear)
-        if (
-            self.config.warmup_steps > 0
-            and self.global_step < self.config.warmup_steps
-        ):
-            warmup_factor = self.config.warmup_start_factor + (
-                1.0 - self.config.warmup_start_factor
-            ) * (self.global_step / self.config.warmup_steps)
-            for pg in self.optimizer.param_groups:
-                if "_base_lr" not in pg:
-                    pg["_base_lr"] = pg["lr"]
-                pg["lr"] = pg["_base_lr"] * warmup_factor
-
         x = batch["input"].to(self.device)
         target = batch["target"].to(self.device)
 
@@ -1893,20 +1947,12 @@ class HexTrainingRunner:
             self.config.use_amp and self.device.type == "cuda"
         )
 
-        if use_autocast:
-            with torch.autocast(
-                device_type="cuda", dtype=self.amp_dtype
-            ):
-                if self.adapter is not None and ctx is not None:
-                    pred = self.adapter(x, ctx)
-                else:
-                    pred = self.model(x)
-                loss = self.loss_fn(pred, target)
-        else:
+        with torch.autocast(device_type="cuda", dtype=self.amp_dtype) if use_autocast else contextlib.nullcontext():
             if self.adapter is not None and ctx is not None:
                 pred = self.adapter(x, ctx)
             else:
                 pred = self.model(x)
+            _require_target_shape(pred, target, f"training step {self.global_step}")
             loss = self.loss_fn(pred, target)
 
         loss_val = loss.item()
@@ -1917,20 +1963,33 @@ class HexTrainingRunner:
             logger.error(
                 "Anomaly at step %d: %s", self.global_step, reason
             )
-            cap_path = dump_replay_capsule_safe(
-                batch, self.raw_model, self.failure_dir,
-                self.global_step,
-            )
+            kind, _, numbers = reason.partition(" ")
+            # A run of spikes is one event: only its first step gets a capsule.
+            wanted = kind != "Loss_Spike" or not self.anomaly_detector.spike_continues
             FailureSignature(
-                kind=reason,
+                kind=kind,
                 step=self.global_step,
                 locus="train_step_loss_check",
-                observable=f"loss={loss_val}",
-                replay_capsule=cap_path,
+                observable=f"loss={loss_val} {reason}" if numbers else f"loss={loss_val}",
+                replay_capsule=self._limited_capsule(batch) if wanted else None,
             ).register(self.failure_dir)
 
-        skip_update = is_anomaly and ("NaN" in reason or "Inf" in reason)
-        return pred, loss, loss_val, skip_update
+        return pred, loss, loss_val, is_anomaly and kind != "Loss_Spike"
+
+    def _limited_capsule(self, batch: Dict[str, Any]) -> Optional[str]:
+        """A replay capsule of this step, or None once max_replay_capsules of them exist.
+
+        Counted in the directory, so the limit also holds across a resume into it.
+        """
+        limit = self.config.max_replay_capsules
+        written = len(list(self.failure_dir.glob("replay_capsule_*.pt"))) if limit else 0
+        if limit and written >= limit:
+            if not self._capsule_limit_logged:
+                self._capsule_limit_logged = True
+                logger.warning("max_replay_capsules=%d reached in %s: later anomalies are recorded without one",
+                               limit, self.failure_dir)
+            return None
+        return dump_replay_capsule_safe(batch, self.raw_model, self.failure_dir, self.global_step)
 
     def _agreed_next(
         self, iterator: Any
@@ -2252,10 +2311,34 @@ class HexTrainingRunner:
 
     def _step_optimizer(self) -> None:
         """The optimizer step, through the GradScaler when there is one (after the agreement)."""
-        if self.grad_scaler is not None:
-            self.grad_scaler.step(self.optimizer)
-        else:
-            self.optimizer.step()
+        with self._warmup_rates():
+            if self.grad_scaler is not None:
+                self.grad_scaler.step(self.optimizer)
+            else:
+                self.optimizer.step()
+
+    @contextlib.contextmanager
+    def _warmup_rates(self) -> Iterator[None]:
+        """Scale every group's LR by the warm-up factor of this step, for the step only.
+
+        Until 2026-12-24 the scaled LR stayed in the group: nothing set it back when
+        the warm-up ended (warmup_steps=1 trained the whole run at
+        warmup_start_factor times the LR), and a scheduler that computes the next LR
+        from the current one (CosineAnnealingLR, ExponentialLR) went on from it.
+        """
+        steps, start = self.config.warmup_steps, self.config.warmup_start_factor
+        if self.global_step >= steps:
+            yield
+            return
+        factor = start + (1.0 - start) * (self.global_step / steps)
+        rates = [group["lr"] for group in self.optimizer.param_groups]
+        try:
+            for group, rate in zip(self.optimizer.param_groups, rates):
+                group["lr"] = rate * factor
+            yield
+        finally:
+            for group, rate in zip(self.optimizer.param_groups, rates):
+                group["lr"] = rate
 
     def _check_parameters_finite(self) -> None:
         """Raise NonFiniteParameterError if the step left a NaN/Inf parameter.
@@ -2388,7 +2471,7 @@ class HexTrainingRunner:
         reason = "NaN_or_Inf_Grad"
         logger.error("Anomaly at step %d: %s (loss=%s finite, grad_norm=%s); update skipped",
                      self.global_step, reason, loss_val, grad_norm_val)
-        cap_path = dump_replay_capsule_safe(batch, self.raw_model, self.failure_dir, self.global_step)
+        cap_path = self._limited_capsule(batch)
         FailureSignature(
             kind=reason,
             step=self.global_step,
@@ -2509,11 +2592,14 @@ class HexTrainingRunner:
 
         DistributedSampler shuffles with seed + epoch; without set_epoch every
         epoch repeats the first permutation. Its order is a function of the
-        epoch, so it also needs no generator state on resume.
+        epoch, so it also needs no generator state on resume. A batch sampler
+        with a ``set_epoch`` of its own (bucketing by length) gets the call too:
+        until 2026-12-24 it repeated its first order in every epoch.
         """
         seen = set()
         for sampler in (
             getattr(loader, "sampler", None),
+            getattr(loader, "batch_sampler", None),
             getattr(getattr(loader, "batch_sampler", None), "sampler", None),
         ):
             if sampler is None or id(sampler) in seen:
@@ -2800,6 +2886,7 @@ class HexTrainingRunner:
                 pred = eval_adapter(x, ctx)
             else:
                 pred = eval_module(x)
+            _require_target_shape(pred, target, "validation")
 
             loss = self.loss_fn(pred, target)
             val_losses.append(float(loss.item()))
@@ -3141,8 +3228,8 @@ class HexTrainingRunner:
             name: self.dist.all_gather_tensor(gens[name].get_state(), what=f"{name} loader generator")
             for name in names
         }
-        # Fixed length (window + 1): [count, values..., NaN padding]; the
-        # counts differ between ranks when a spike was kept out on one rank.
+        # Fixed length (window + 1): [count, values..., NaN padding]; the counts
+        # differ between ranks when a loss was non-finite on one rank only.
         history = list(self.anomaly_detector.loss_history)
         encoded = torch.full((self.anomaly_detector.window_size + 1,), math.nan, dtype=torch.float64)
         encoded[0] = len(history)

@@ -11,16 +11,19 @@ Focuses on testable units without requiring GPU or full model:
 """
 from __future__ import annotations
 
+import collections
+import dataclasses
 import json
 import math
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import BatchSampler, DataLoader, Dataset, RandomSampler
 
 from dataloader_utils_hex_v3 import make_reproducible_dataloader_kwargs
 from operator_adapter_hex_v3 import OperatorAdapterV3, OperatorBatchContext
@@ -34,6 +37,7 @@ from runner_hex_v3 import (
     RunnerConfig,
     TrainingAnomalyDetector,
     dump_replay_capsule_safe,
+    _config_digest,
     _norm_running_stats,
 )
 
@@ -65,6 +69,27 @@ class _NormModel(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.norm(self.lin(x)) + torch.where(torch.isinf(self.mask), 0.0, self.mask)
+
+
+class _ContextModel(nn.Module):
+    """A graph operator in the adapter's calling convention that remembers what it was given."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.bias = nn.Parameter(torch.zeros(()))
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        edge_index: torch.Tensor | None = None,
+        sdf: torch.Tensor | None = None,
+        boundary_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        self.last_edge_index = edge_index
+        self.last_sdf = sdf
+        self.last_boundary_mask = boundary_mask
+        return x + self.bias
 
 
 class _DictDataset(Dataset):
@@ -109,6 +134,14 @@ def _make_runner(output_dir: Path, config: RunnerConfig | None = None, **kwargs)
         device="cpu",
         **kwargs,
     )
+
+
+def _record_learning_rates(runner: HexTrainingRunner) -> list:
+    """The learning rate of the first parameter group at every optimizer step."""
+    taken: list = []
+    runner.optimizer.register_step_pre_hook(
+        lambda optimizer, args, kwargs: taken.append(optimizer.param_groups[0]["lr"]))
+    return taken
 
 
 # ------------------------------------------------------------------
@@ -363,6 +396,85 @@ class TestRunnerConstruction(unittest.TestCase):
             runner = _make_runner(Path(tmpdir), config=cfg)
             self.assertIsNone(runner.grad_scaler)
 
+    def test_a_scheduler_that_needs_a_metric_is_refused_before_the_first_step(self) -> None:
+        # Until 2026-12-24 the run trained a whole epoch, then ended with a TypeError and no checkpoint.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "run"
+            optimizer = torch.optim.SGD(_TinyModel().parameters(), lr=0.1)
+            with self.assertRaisesRegex(ValueError, "ReduceLROnPlateau needs a metric"):
+                _make_runner(out, scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer))
+            self.assertFalse(out.exists())
+
+    def test_the_ema_averages_buffers_too(self) -> None:
+        # Gap found by scripts/operator_mutants.py (2026-12-24): with copied instead of averaged running
+        # statistics the EMA model normalises its averaged weights with those of the last batch.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = _NormModel()
+            out = Path(tmpdir) / "not" / "there yet"
+            runner = HexTrainingRunner(RunnerConfig(output_dir=str(out), ema_decay=0.75), model,
+                                       torch.optim.SGD(model.parameters(), lr=0.1), *_make_loaders())
+            key = next(name for name in model.state_dict() if name.endswith("running_mean"))
+            seen = []
+            for batch in runner.train_loader:
+                self.assertTrue(runner._train_one_step(batch)[1])
+                seen.append(model.state_dict()[key].clone())
+            self.assertEqual(len(seen), 2)
+            self.assertFalse(torch.equal(*seen))
+            torch.testing.assert_close(runner.ema_model.module.state_dict()[key], 0.75 * seen[0] + 0.25 * seen[1])
+
+    def test_the_amp_mode_follows_the_config_and_the_gpu(self) -> None:
+        # Gap found by scripts/operator_mutants.py (2026-12-24): CI has no GPU, so no test built this. Only
+        # built here: no tensor moves to a GPU, and without one torch disables the GradScaler with a warning.
+        for wanted, supported, dtype, scaled in (("bfloat16", True, torch.bfloat16, False),
+                                                 ("bfloat16", False, torch.float16, True),
+                                                 ("float16", True, torch.float16, True)):
+            for use_amp in (True, False):
+                with self.subTest(wanted=wanted, supported=supported, use_amp=use_amp), \
+                        tempfile.TemporaryDirectory() as tmpdir, warnings.catch_warnings(), \
+                        mock.patch.object(torch.cuda, "is_bf16_supported", return_value=supported):
+                    warnings.simplefilter("ignore")
+                    model = _TinyModel()
+                    runner = HexTrainingRunner(
+                        RunnerConfig(output_dir=tmpdir, use_amp=use_amp, amp_dtype=wanted, use_ema=False), model,
+                        torch.optim.SGD(model.parameters(), lr=0.1), *_make_loaders(), device="cuda")
+                    self.assertEqual((runner.amp_dtype, runner.grad_scaler is not None),
+                                     (dtype, scaled) if use_amp else (torch.float16, False))
+                    self.assertEqual(runner._effective_amp(), f"autocast={use_amp}|dtype={runner.amp_dtype}|"
+                                                              f"grad_scaler={runner.grad_scaler is not None}")
+
+    def test_the_generators_of_a_loader_are_found_wherever_they_are_and_once(self) -> None:
+        data = _DictDataset(4, 4, 2)
+
+        def generator() -> torch.Generator:
+            return torch.Generator().manual_seed(1)
+
+        shared, sampler, batch, val = generator(), generator(), generator(), generator()
+        shuffled = DataLoader(data, batch_size=2, shuffle=True, generator=shared)
+        sampled = DataLoader(data, batch_size=2, sampler=RandomSampler(data, generator=sampler))
+        batched = DataLoader(data, batch_sampler=BatchSampler(RandomSampler(data, generator=batch), 2, False))
+        alone = generator()
+        own = DataLoader(data, batch_sampler=type("Own", (list,), {"generator": alone})([[0, 1], [2, 3]]))
+        plain = DataLoader(data, batch_size=2)
+        with_own = DataLoader(data, batch_size=2, generator=val)
+        for train, val_loader, want in (
+                (shuffled, plain, {"train": shared}), (sampled, plain, {"train.sampler": sampler}),
+                (batched, plain, {"train.batch_sampler.sampler": batch}),
+                (own, plain, {"train.batch_sampler": alone}), (plain, own, {"val.batch_sampler": alone}),
+                (shuffled, with_own, {"train": shared, "val": val}), (shuffled, shuffled, {"train": shared}),
+                (plain, plain, {}), ([], [], {})):
+            with self.subTest(want=sorted(want)), tempfile.TemporaryDirectory() as tmpdir:
+                runner = _make_runner(Path(tmpdir))
+                runner.train_loader, runner.val_loader = train, val_loader
+                found = runner._loader_generators()
+                self.assertEqual({name: id(g) for name, g in found.items()}, {name: id(g) for name, g in want.items()})
+                payload = runner._loader_generator_payload()
+                if want:
+                    self.assertEqual(set(payload), {"generator_states"})
+                    self.assertEqual({n: v.tolist() for n, v in payload["generator_states"].items()},
+                                     {n: g.get_state().tolist() for n, g in want.items()})
+                else:
+                    self.assertIsNone(payload)
+
 
 # ------------------------------------------------------------------
 # Tests: single training step
@@ -381,6 +493,53 @@ class TestTrainOneStep(unittest.TestCase):
             self.assertIsNotNone(grad_norm)
             self.assertGreaterEqual(grad_norm, 0.0)
             self.assertTrue(torch.isfinite(torch.tensor(loss_val)))
+
+    def test_a_step_trains_in_training_mode_and_leaves_an_unused_branch_alone(self) -> None:
+        # Operator mutants 2026-12-24. zero_grad(set_to_none=False) keeps a zero gradient, and momentum then
+        # moves (weight decay shrinks) a parameter that no longer takes part in the loss.
+        class Branches(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.a, self.b, self.use_b = nn.Linear(4, 2), nn.Linear(4, 2), True
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.a(x) + self.b(x) if self.use_b else self.a(x)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = Branches()
+            runner = HexTrainingRunner(RunnerConfig(output_dir=tmpdir), model,
+                                       torch.optim.SGD(model.parameters(), lr=0.1, momentum=0.9), [], [])
+            model.eval()
+            self.assertTrue(runner._train_one_step(self._batch())[1])
+            self.assertTrue(model.training)
+            model.use_b = False
+            a, b = model.a.weight.detach().clone(), model.b.weight.detach().clone()
+            self.assertTrue(runner._train_one_step(self._batch())[1])
+            self.assertFalse(torch.equal(model.a.weight, a))
+            self.assertTrue(torch.equal(model.b.weight, b))
+
+    def test_autocast_only_with_amp_on_a_gpu(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for use_amp in (False, True):
+                runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, use_amp=use_amp))
+                self.assertEqual(runner.device.type, "cpu")
+                with mock.patch.object(torch, "autocast") as autocast:
+                    self.assertTrue(runner._train_one_step(self._batch())[1])
+                autocast.assert_not_called()
+
+    def test_the_adapter_gets_the_context_of_a_batch_that_has_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model = _ContextModel()
+            context = OperatorBatchContext(edge_index=torch.tensor([[0, 1, 2], [1, 2, 0]]),
+                                           extra={"sdf": torch.randn(3, 1), "boundary_mask": torch.zeros(3, 1)})
+            runner = HexTrainingRunner(RunnerConfig(output_dir=tmpdir, use_ema=False), model,
+                                       torch.optim.SGD(model.parameters(), lr=0.1), [], [], device="cpu",
+                                       adapter=OperatorAdapterV3(model, "graph_operator_v3"))
+            batch = {"input": torch.randn(2, 3, 2), "target": torch.randn(2, 3, 2)}
+            self.assertTrue(runner._train_one_step({**batch, "context": context})[1])
+            self.assertIs(model.last_sdf, context.extra["sdf"])
+            self.assertTrue(runner._train_one_step(batch)[1])  # none: the model itself
+            self.assertIsNone(model.last_sdf)
 
     def test_nan_loss_skips_update_and_dumps_capsule(self) -> None:
         """NaN loss must NOT backprop/step (protect optimizer) and must dump a
@@ -468,8 +627,8 @@ class TestTrainOneStep(unittest.TestCase):
             self.assertFalse((out / "failures").exists())
 
     def test_warmup_scales_learning_rate(self) -> None:
-        """During warmup (global_step < warmup_steps) the LR is scaled down from
-        the base LR by the linear warmup factor."""
+        """During warmup (global_step < warmup_steps) the step is taken with the base LR
+        times the linear warmup factor; the group itself keeps the base LR."""
         with tempfile.TemporaryDirectory() as tmpdir:
             out = Path(tmpdir)
             cfg = RunnerConfig(
@@ -477,11 +636,12 @@ class TestTrainOneStep(unittest.TestCase):
             )
             runner = _make_runner(out, config=cfg)
             runner.global_step = 0
+            taken = _record_learning_rates(runner)
             runner._train_one_step(self._batch())
             # base lr 0.1, factor at step 0 = 0.5 -> lr == 0.05
-            lr = runner.optimizer.param_groups[0]["lr"]
-            self.assertAlmostEqual(lr, 0.05, places=6)
-            self.assertEqual(runner.optimizer.param_groups[0]["_base_lr"], 0.1)
+            self.assertEqual(taken, [0.05])
+            self.assertEqual(runner.optimizer.param_groups[0]["lr"], 0.1)
+            self.assertNotIn("_base_lr", runner.optimizer.param_groups[0])
 
 
 # ------------------------------------------------------------------
@@ -552,24 +712,6 @@ class TestEpochAndValidation(unittest.TestCase):
             self.assertTrue(math.isnan(report["val_nrmse"]))
 
     def test_validate_uses_canonical_adapter_path(self) -> None:
-        class _ContextModel(nn.Module):
-            def __init__(self) -> None:
-                super().__init__()
-                self.bias = nn.Parameter(torch.zeros(()))
-
-            def forward(
-                self,
-                x: torch.Tensor,
-                *,
-                edge_index: torch.Tensor,
-                sdf: torch.Tensor,
-                boundary_mask: torch.Tensor,
-            ) -> torch.Tensor:
-                self.last_edge_index = edge_index
-                self.last_sdf = sdf
-                self.last_boundary_mask = boundary_mask
-                return x + self.bias
-
         with tempfile.TemporaryDirectory() as tmpdir:
             out = Path(tmpdir)
             model = _ContextModel()
@@ -813,7 +955,7 @@ class TestResume(unittest.TestCase):
             with self.assertRaises(Exception) as ctx:
                 runner.maybe_resume()
             self.assertIsInstance(ctx.exception, FileNotFoundError)
-            self.assertIn("does_not_exist.pt", str(ctx.exception))
+            self.assertRegex(str(ctx.exception), "^resume_from is set but the checkpoint .*does_not_exist.pt")
             self.assertEqual(runner.start_epoch, 0)
             self.assertEqual(runner.global_step, 0)
 
@@ -986,6 +1128,58 @@ def _seeded_runner(out: Path, cfg: RunnerConfig, *, val_n: int = 6) -> HexTraini
     )
 
 
+class TestResumeRecordParts(unittest.TestCase):
+    """What a resume says and restores besides weights (operator mutants, 2026-12-24)."""
+
+    def _resumed(self, out: Path, change=None, **kw) -> tuple:
+        path = out / "checkpoints" / "resume_last.pt"
+        if not path.exists():
+            _make_runner(out, config=RunnerConfig(output_dir=str(out), num_epochs=2, log_every_n_steps=0)).run()
+        if change is not None:
+            payload = torch.load(path, weights_only=False)
+            change(payload)
+            path = out / "changed.pt"
+            torch.save(payload, path)
+        runner = _make_runner(out, config=RunnerConfig(output_dir=str(out), num_epochs=3, log_every_n_steps=0,
+                                                       resume_from=str(path), resume_trusted=True, **kw))
+        with self.assertLogs("runner_hex_v3", level="INFO") as logs:
+            report = runner.maybe_resume()
+        return runner, report, " ".join(logs.output)
+
+    def test_a_missing_ema_state_is_said_and_only_then(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir)
+            _, report, said = self._resumed(out)
+            self.assertTrue(report["ema_restored"])
+            self.assertNotIn("carries no EMA state", said)
+            self.assertIn("Resumed from epoch 2, step 4", said)
+
+            def without_ema(payload: dict) -> None:
+                payload.pop("ema_state_dict")
+
+            self.assertIn("carries no EMA state", self._resumed(out, without_ema)[2])
+            self.assertNotIn("carries no EMA state", self._resumed(out, without_ema, use_ema=False)[2])
+
+    def test_the_loss_history_and_the_skip_count_are_replaced_not_extended(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir)
+            runner, report, _ = self._resumed(out)
+            history = list(runner.anomaly_detector.loss_history)
+            self.assertEqual((len(history), history), (4, report["extra"]["anomaly_history"]))
+            runner._consecutive_skips = 5
+            runner.maybe_resume()
+            self.assertEqual(list(runner.anomaly_detector.loss_history), history)
+            self.assertEqual(runner._consecutive_skips, 0)
+
+            def older(payload: dict) -> None:
+                del payload["extra"]["consecutive_skips"]
+
+            self.assertEqual(self._resumed(out, older)[0]._consecutive_skips, 0)
+            for bad in (True, 1.0, -1, "3"):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "consecutive_skips .* is not an int"):
+                    self._resumed(out, lambda payload: payload["extra"].update(consecutive_skips=bad))
+
+
 class TestDetectorContract(unittest.TestCase):
     def test_small_windows_do_not_crash(self) -> None:
         # window_size=1 called statistics.median([]) on the first loss.
@@ -1000,6 +1194,25 @@ class TestDetectorContract(unittest.TestCase):
             with self.subTest(window=window):
                 with self.assertRaises(ValueError):
                     TrainingAnomalyDetector(window_size=window)
+
+    def test_defaults_and_limits(self) -> None:
+        # Gaps found by scripts/operator_mutants.py (2026-12-24)
+        det = TrainingAnomalyDetector()
+        self.assertEqual((det.spike_multiplier, det.window_size, det.min_history, det.loss_history.maxlen,
+                          det.spike_continues), (3.0, 50, 25, 50, False))
+        with self.assertRaises(ValueError):
+            TrainingAnomalyDetector(spike_multiplier=1.0)
+        above = math.nextafter(1.0, 2.0)
+        self.assertEqual(TrainingAnomalyDetector(spike_multiplier=above, window_size=1).spike_multiplier, above)
+        det = TrainingAnomalyDetector(spike_multiplier=2.0, window_size=2)
+        det.check_loss(1.0)
+        self.assertEqual(det.check_loss(2.0), (False, ""))  # exactly the limit is no spike
+        det = TrainingAnomalyDetector(spike_multiplier=2.0, window_size=2)
+        det.check_loss(0.0)
+        self.assertEqual(det.check_loss(5.0), (False, ""))  # a median of 0 has no multiple
+        self.assertEqual(det.check_loss(5.0), (False, ""))  # median 2.5
+        self.assertEqual(det.check_loss(float("-inf")), (True, "NaN_or_Inf_Loss"))
+        self.assertEqual(det.check_loss(11.0), (True, "Loss_Spike (val=11.000000, median=5.000000)"))
 
     def test_non_finite_spike_multiplier_rejected(self) -> None:
         for mult in (float("nan"), float("inf")):
@@ -1016,6 +1229,8 @@ class TestRunnerConfigContract(unittest.TestCase):
             ("num_epochs", 2.0),
             ("log_every_n_steps", -1),
             ("warmup_steps", -5),
+            ("max_replay_capsules", -1),
+            ("max_replay_capsules", True),
             ("spike_window_size", 0),
             ("grad_clip_max_norm", float("nan")),
             ("grad_clip_max_norm", 0.0),
@@ -1031,6 +1246,56 @@ class TestRunnerConfigContract(unittest.TestCase):
 
     def test_inf_clip_norm_allowed(self) -> None:
         self.assertEqual(RunnerConfig(grad_clip_max_norm=float("inf")).grad_clip_max_norm, float("inf"))
+
+    # Gaps found by scripts/operator_mutants.py (2026-12-24)
+
+    def test_the_defaults_written_out(self) -> None:
+        self.assertEqual(dataclasses.asdict(RunnerConfig()), {
+            "output_dir": "./runs/hex_v3", "num_epochs": 100, "grad_clip_max_norm": 1.0, "log_every_n_steps": 10,
+            "save_every_n_epochs": 1, "save_every_n_steps": 0, "best_metric_name": "val_nrmse",
+            "best_metric_mode": "min", "best_metric_min_delta": 1e-4, "use_ema": True, "ema_decay": 0.9999,
+            "use_amp": False, "amp_dtype": "float16", "warmup_steps": 0, "warmup_start_factor": 0.01,
+            "spike_multiplier": 3.0, "spike_window_size": 50, "check_finite_params": True,
+            "max_consecutive_skips": 50, "max_replay_capsules": 20, "is_main_process": True, "distributed": False,
+            "resume_from": None, "resume_trusted": False})
+
+    def test_every_limit_from_both_sides(self) -> None:
+        for name, least in (("num_epochs", 0), ("log_every_n_steps", 0), ("save_every_n_epochs", 1),
+                            ("save_every_n_steps", 0), ("warmup_steps", 0), ("spike_window_size", 1),
+                            ("max_consecutive_skips", 0), ("max_replay_capsules", 0)):
+            self.assertEqual(getattr(RunnerConfig(**{name: least}), name), least)
+            for value in (least - 1, True, 1.0, None):
+                with self.subTest(name=name, value=value), \
+                        self.assertRaisesRegex(ValueError, f"{name} must be an int >= {least}, got {value!r}"):
+                    RunnerConfig(**{name: value})
+        tiny = math.ulp(0.0)
+        for name, inside, outside in (
+                ("grad_clip_max_norm", (tiny, math.inf), (0.0, -1.0, math.nan)),
+                ("warmup_start_factor", (tiny, 1.0), (0.0, math.nextafter(1.0, 2.0), math.nan)),
+                ("ema_decay", (0.0, 1.0), (-tiny, math.nextafter(1.0, 2.0), math.nan, math.inf)),
+                ("amp_dtype", ("float16", "bfloat16"), ("float32",)),
+                ("distributed", (True, False), (1, None)), ("check_finite_params", (True, False), (1, None)),
+                ("is_main_process", (True, False), (1, None))):
+            for value in inside:
+                self.assertEqual(getattr(RunnerConfig(**{name: value}), name), value)
+            for value in outside:
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
+                    RunnerConfig(**{name: value})
+
+    def test_the_digest_leaves_out_only_what_may_differ_between_ranks(self) -> None:
+        same = {"is_main_process": False, "output_dir": "elsewhere"}
+        self.assertEqual(_config_digest(RunnerConfig(**same)), _config_digest(RunnerConfig()))
+        self.assertEqual(_config_digest(RunnerConfig(resume_from="a.pt")),
+                         _config_digest(RunnerConfig(resume_from="b.pt")))
+        other = {"num_epochs": 3, "grad_clip_max_norm": 2.0, "log_every_n_steps": 3, "save_every_n_epochs": 3,
+                 "save_every_n_steps": 3, "best_metric_name": "val_loss", "best_metric_mode": "max",
+                 "best_metric_min_delta": 0.0, "use_ema": False, "ema_decay": 0.5, "use_amp": True,
+                 "amp_dtype": "bfloat16", "warmup_steps": 3, "warmup_start_factor": 0.5, "spike_multiplier": 2.0,
+                 "spike_window_size": 3, "check_finite_params": False, "max_consecutive_skips": 3,
+                 "max_replay_capsules": 3, "distributed": True, "resume_from": "a.pt", "resume_trusted": True}
+        self.assertEqual(set(other) | set(same), {f.name for f in dataclasses.fields(RunnerConfig)})
+        digests = {_config_digest(RunnerConfig(**{name: value})) for name, value in other.items()}
+        self.assertEqual(len(digests | {_config_digest(RunnerConfig())}), len(other) + 1)
 
 
 class TestEmptyValidationAndTrainEpoch(unittest.TestCase):
@@ -2050,6 +2315,307 @@ class TestResumeStateFinite(unittest.TestCase):
             runner.ema_model.module.register_parameter("empty", nn.Parameter(torch.zeros(0)))
             runner.optimizer.state[runner.raw_model.lin.bias]["empty"] = torch.zeros(0)
             runner._check_resumed_state_finite(path)
+
+
+
+# ------------------------------------------------------------------
+# 2026-12-24: warmup, spike baseline, replay capsules, shape of the prediction
+# ------------------------------------------------------------------
+
+
+class TestWarmup(unittest.TestCase):
+    """Red on 942e790: the last warm-up value stayed in the optimizer, warmup_steps=1 trained at 1 % for ever."""
+
+    def _rates(self, out: Path, *, epochs: int = 5, scheduler=None, **cfg):
+        """(learning rate of every step, the runner after run()); 4 steps per epoch, base 0.05."""
+        runner = _seeded_runner(out, RunnerConfig(output_dir=str(out), num_epochs=epochs, log_every_n_steps=0, **cfg))
+        if scheduler is not None:
+            runner.scheduler = scheduler(runner.optimizer)
+        taken = _record_learning_rates(runner)
+        summary = runner.run()
+        return taken, runner, [report["lr"] for report in summary["history"]["train"]]
+
+    def _same(self, taken: list, expected: list) -> None:
+        self.assertEqual(len(taken), len(expected))
+        for step, (rate, want) in enumerate(zip(taken, expected)):
+            self.assertAlmostEqual(rate, want, delta=1e-15, msg=f"step {step}")
+
+    def test_the_full_rate_is_reached_and_kept(self) -> None:
+        for warmup in (1, 2, 4, 7):
+            with self.subTest(warmup_steps=warmup), tempfile.TemporaryDirectory() as tmpdir:
+                taken, _, reported = self._rates(Path(tmpdir), epochs=3, warmup_steps=warmup, warmup_start_factor=0.2)
+                expected = [0.05 * (0.2 + 0.8 * step / warmup) for step in range(warmup)] + [0.05] * (12 - warmup)
+                self._same(taken, expected)
+                self.assertEqual(reported, [0.05] * 3)
+
+    def test_the_scheduler_computes_on_the_unscaled_rate(self) -> None:
+        # chained (recursive) and closed-form schedules, with the warm-up ending
+        # inside an epoch (3), at its end (4) and in a later epoch (6)
+        schedulers = {
+            "cosine": lambda o: torch.optim.lr_scheduler.CosineAnnealingLR(o, T_max=5, eta_min=0.001),
+            "exponential": lambda o: torch.optim.lr_scheduler.ExponentialLR(o, gamma=0.5),
+            "lambda": lambda o: torch.optim.lr_scheduler.LambdaLR(o, lambda epoch: 1.0 / (1 + epoch)),
+        }
+        for name, scheduler in schedulers.items():
+            with tempfile.TemporaryDirectory() as tmpdir:
+                plain, _, reported = self._rates(Path(tmpdir), scheduler=scheduler)
+            self.assertEqual(len(set(plain)), 5)
+            for warmup in (3, 4, 6):
+                with self.subTest(scheduler=name, warmup_steps=warmup), tempfile.TemporaryDirectory() as tmpdir:
+                    taken, _, warm_reported = self._rates(Path(tmpdir), scheduler=scheduler, warmup_steps=warmup)
+                    factors = [0.01 + 0.99 * step / warmup for step in range(warmup)] + [1.0] * (20 - warmup)
+                    self._same(taken, [rate * factor for rate, factor in zip(plain, factors)])
+                    self.assertEqual(warm_reported, reported)
+
+    def test_every_parameter_group_keeps_its_own_rate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, warmup_steps=2))
+            lin = runner.raw_model.lin
+            groups = [{"params": [lin.weight], "lr": 0.4}, {"params": [lin.bias], "lr": 0.02}]
+            runner.optimizer = torch.optim.SGD(groups)
+            seen: list = []
+            runner.optimizer.register_step_pre_hook(lambda o, a, k: seen.append([g["lr"] for g in o.param_groups]))
+            runner.global_step = 1
+            runner._train_one_step({"input": torch.randn(2, 4), "target": torch.randn(2, 2)})
+            self.assertEqual(seen, [[0.4 * 0.505, 0.02 * 0.505]])
+            self.assertEqual([g["lr"] for g in runner.optimizer.param_groups], [0.4, 0.02])
+
+    def test_a_failing_step_leaves_the_unscaled_rate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, warmup_steps=5))
+            with mock.patch.object(runner.optimizer, "step", side_effect=ValueError("injected")):
+                with self.assertRaisesRegex(ValueError, "injected"):
+                    runner._train_one_step({"input": torch.randn(2, 4), "target": torch.randn(2, 2)})
+            self.assertEqual(runner.optimizer.param_groups[0]["lr"], 0.1)
+
+    def test_the_grad_scaler_steps_at_the_warmup_rate(self) -> None:
+        # The config recommends the warm-up for AMP; with a scaler, scaler.step takes the step.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, warmup_steps=2))
+            runner.grad_scaler = torch.amp.GradScaler("cpu", init_scale=8.0)
+            taken = _record_learning_rates(runner)
+            for step in range(3):
+                runner.global_step = step
+                runner._train_one_step({"input": torch.randn(2, 4), "target": torch.randn(2, 2)})
+                self.assertEqual(runner.optimizer.param_groups[0]["lr"], 0.1)
+            self._same(taken, [0.1 * 0.01, 0.1 * 0.505, 0.1])
+
+    def test_resume_inside_the_warmup_continues_it(self) -> None:
+        def scheduler(o):
+            return torch.optim.lr_scheduler.CosineAnnealingLR(o, T_max=5)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            full, whole, _ = self._rates(root / "full", scheduler=scheduler, warmup_steps=6)
+            first, _, _ = self._rates(root / "part", epochs=1, scheduler=scheduler, warmup_steps=6)
+            rest, resumed, _ = self._rates(root / "rest", scheduler=scheduler, warmup_steps=6,
+                                           resume_from=str(root / "part" / "checkpoints" / "resume_last.pt"),
+                                           resume_trusted=True)
+            self.assertEqual(first + rest, full)
+            self.assertTrue(torch.equal(whole.raw_model.lin.weight, resumed.raw_model.lin.weight))
+
+    def test_a_checkpoint_with_a_scaled_rate_is_refused(self) -> None:
+        # What the old warm-up wrote: "_base_lr", and an "lr" that may be scaled or, after a
+        # closed-form schedule, right again. The file does not say which.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            self._rates(root / "a", epochs=1)
+            path = root / "a" / "checkpoints" / "resume_last.pt"
+            payload = torch.load(path, weights_only=False)
+            for base, refused in ((0.05, False), (0.5, True)):
+                for group in payload["optimizer_state_dict"]["param_groups"]:
+                    group["_base_lr"] = base
+                torch.save(payload, path)
+                runner = _seeded_runner(root / "b", RunnerConfig(output_dir=str(root / "b"), resume_from=str(path),
+                                                                 resume_trusted=True))
+                with self.subTest(base=base):
+                    if refused:
+                        with self.assertRaisesRegex(
+                                ValueError, r"resume_last\.pt.*warm-up could leave.*lr=0\.05, before the warm-up 0\.5"
+                                            r".*does not say if.*after epoch 0"):
+                            runner.maybe_resume()
+                    else:
+                        runner.maybe_resume()
+                        self.assertNotIn("_base_lr", runner.optimizer.param_groups[0])
+
+
+class TestSpikeBaseline(unittest.TestCase):
+    """Red on 942e790: spikes never entered the window, so after a lasting rise every step was one."""
+
+    def test_the_baseline_follows_a_lasting_rise(self) -> None:
+        det = TrainingAnomalyDetector(spike_multiplier=3.0, window_size=10)
+        flags = [det.check_loss(loss)[0] for loss in [1.0] * 10 + [4.0] * 20]
+        # the median of 5 x 1.0 and 5 x 4.0 is 2.5: 4.0 is no spike against it
+        self.assertEqual(flags, [False] * 10 + [True] * 5 + [False] * 15)
+
+    def test_single_spikes_stay_visible(self) -> None:
+        # the median ignores fewer than half of the window
+        det = TrainingAnomalyDetector(spike_multiplier=3.0, window_size=10)
+        flags = [det.check_loss(9.0 if step % 3 == 2 else 1.0)[0] for step in range(60)]
+        self.assertEqual(flags[5:], [step % 3 == 2 for step in range(5, 60)])
+
+    def test_non_finite_losses_stay_out_of_the_window(self) -> None:
+        det = TrainingAnomalyDetector(window_size=4)
+        for loss in (1.0, float("nan"), float("inf"), -float("inf"), 50.0, 2.0):
+            det.check_loss(loss)
+        self.assertEqual(list(det.loss_history), [1.0, 50.0, 2.0])
+
+    def test_continues_a_run_of_spikes(self) -> None:
+        det = TrainingAnomalyDetector(spike_multiplier=3.0, window_size=10)
+        seen = []
+        for loss in [1.0] * 10 + [9.0, 9.0, float("nan"), 9.0, 1.0, 9.0]:
+            kind = det.check_loss(loss)[1].partition(" ")[0]
+            seen.append((kind, det.spike_continues))
+        self.assertEqual(seen[9:], [("", False), ("Loss_Spike", False), ("Loss_Spike", True),
+                                    ("NaN_or_Inf_Loss", True), ("Loss_Spike", True), ("", False),
+                                    ("Loss_Spike", False)])
+
+    def test_one_capsule_per_run_of_spikes_and_the_canonical_kind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = _make_runner(Path(tmpdir), config=RunnerConfig(output_dir=tmpdir, spike_window_size=10),
+                                  loss_fn=lambda pred, target: pred.sum() * 0.0 + levels[runner.global_step])
+            levels = [1.0] * 10 + [4.0] * 20
+            for _ in levels:
+                _, healthy, _ = runner._train_one_step({"input": torch.randn(2, 4), "target": torch.randn(2, 2)})
+                self.assertTrue(healthy)
+                runner.global_step += 1
+            names = sorted(path.name for path in runner.failure_dir.glob("failure_*.json"))
+            self.assertEqual(names, [f"failure_step{step}_Loss_Spike.json" for step in range(10, 15)])
+            records = [json.loads((runner.failure_dir / name).read_text(encoding="utf-8")) for name in names]
+            self.assertEqual({record["kind"] for record in records}, {"Loss_Spike"})
+            self.assertEqual(records[0]["observable"], "loss=4.0 Loss_Spike (val=4.000000, median=1.000000)")
+            capsules = list(runner.failure_dir.glob("replay_capsule_*.pt"))
+            self.assertEqual([str(path) for path in capsules], [records[0]["replay_capsule"]])
+            self.assertEqual([record["replay_capsule"] for record in records[1:]], [None] * 4)
+
+
+class TestReplayCapsuleBudget(unittest.TestCase):
+    """Red on 942e790: a data set with NaN samples wrote the whole model on each of them, without a limit."""
+
+    def _run(self, out: Path, steps: int, *, loss=lambda pred, step: pred.sum() * float("nan"), **cfg):
+        runner = _make_runner(out, config=RunnerConfig(output_dir=str(out), **cfg),
+                              loss_fn=lambda pred, target: loss(pred, runner.global_step))
+        for _ in range(steps):
+            runner._train_one_step({"input": torch.randn(2, 4), "target": torch.randn(2, 2)})
+            runner.global_step += 1
+        return runner, len(list(runner.failure_dir.glob("replay_capsule_*.pt")))
+
+    def test_capsules_are_limited_and_records_are_not(self) -> None:
+        def every_other(pred, step):
+            return pred.sum() * (float("nan") if step % 2 else 1.0)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertLogs("runner_hex_v3", "WARNING") as logs:
+                runner, capsules = self._run(Path(tmpdir), 60, loss=every_other)
+            self.assertEqual(capsules, 20)
+            records = [json.loads(path.read_text(encoding="utf-8")) for path in
+                       runner.failure_dir.glob("failure_*_NaN_or_Inf_Loss.json")]
+            self.assertEqual([r["step"] for r in sorted(records, key=lambda r: r["step"]) if r["replay_capsule"]],
+                             list(range(1, 40, 2)))
+            self.assertEqual(len(records), 30)
+            self.assertEqual(sum("max_replay_capsules=20" in line for line in logs.output), 1)
+
+    def test_the_limit_counts_the_files_of_an_earlier_run_and_0_turns_it_off(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.assertEqual(self._run(Path(tmpdir), 2, max_replay_capsules=3)[1], 2)
+            self.assertEqual(self._run(Path(tmpdir), 5, max_replay_capsules=3)[1], 3)
+            self.assertEqual(self._run(Path(tmpdir), 22, max_replay_capsules=0)[1], 25)
+
+    def test_the_stop_and_an_oom_always_get_their_capsule(self) -> None:
+        def oom(pred, step):
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory (injected)")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaises(ConsecutiveSkipsError):
+                self._run(Path(tmpdir), 4, max_replay_capsules=1, max_consecutive_skips=4)
+            record = json.loads((Path(tmpdir) / "failures" / "failure_step3_Consecutive_Skips_Exceeded.json")
+                                .read_text(encoding="utf-8"))
+            self.assertTrue(Path(record["replay_capsule"]).is_file())
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                self._run(Path(tmpdir), 1, max_replay_capsules=1, loss=oom)
+            self.assertEqual(len(list((Path(tmpdir) / "failures").glob("replay_capsule_*.pt"))), 3)
+
+    def test_the_context_survives_as_data(self) -> None:
+        # Red on 942e790: str(context), i.e. printed tensors with "..." in them. The context of
+        # an adapter run is the next test; this is what a caller's own batch may hold.
+        context = {"pos": torch.arange(3000.0).reshape(1000, 3), "dt": 0.5, "names": ["a", ("b", 2)], "flag": None,
+                   "nested": {"mask": torch.ones(4, dtype=torch.bool)}, "other": Path("x")}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = dump_replay_capsule_safe({"input": torch.ones(2), "context": context, 3: 4}, _TinyModel(),
+                                            Path(tmpdir), step=1)
+            saved = torch.load(path, weights_only=True)["batch_data"]
+        self.assertTrue(torch.equal(saved["context"]["pos"], context["pos"]))
+        self.assertTrue(torch.equal(saved["context"]["nested"]["mask"], context["nested"]["mask"]))
+        self.assertEqual({k: v for k, v in saved["context"].items() if k not in ("pos", "nested")},
+                         {"dt": 0.5, "names": ["a", ("b", 2)], "flag": None, "other": "x"})
+        self.assertEqual(saved[3], 4)
+
+    def test_the_context_of_an_adapter_run_survives_as_data(self) -> None:
+        # Review 2026-12-24: the first fix knew plain dicts only, and the adapter accepts no dict.
+        coords = torch.randn(3000, 2)
+        extra = collections.OrderedDict(sdf=torch.ones(3000), size=torch.Size([3, 2]), of=OperatorBatchContext())
+        context = OperatorBatchContext(coords=coords, edge_index=torch.randint(0, 3000, (2, 9000)),
+                                       dt=torch.tensor(0.1), extra=extra)
+
+        class Model(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.lin = nn.Linear(2, 2)
+
+            def forward(self, x, *args, **kwargs):
+                return self.lin(x) * math.nan
+
+        model = Model()
+        batch = {"input": torch.randn(1, 3000, 2), "target": torch.randn(1, 3000, 2), "context": context}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = HexTrainingRunner(
+                RunnerConfig(output_dir=tmpdir), model, torch.optim.SGD(model.parameters(), lr=0.1),
+                [batch], [batch], device="cpu", adapter=OperatorAdapterV3(model, "graph_operator_v3"))
+            self.assertFalse(runner._train_one_step(batch)[1])
+            path, = (Path(tmpdir) / "failures").glob("replay_capsule_*.pt")
+            saved = torch.load(path, weights_only=True)["batch_data"]["context"]
+        self.assertEqual(list(saved), ["coords", "edge_index", "dt", "extra"])
+        self.assertTrue(torch.equal(saved["coords"], coords))
+        self.assertTrue(torch.equal(saved["edge_index"], context.edge_index))
+        self.assertEqual(saved["dt"], context.dt)
+        self.assertTrue(torch.equal(saved["extra"]["sdf"], extra["sdf"]))
+        self.assertEqual(saved["extra"]["size"], (3, 2))
+        self.assertEqual(saved["extra"]["of"], {"coords": None, "edge_index": None, "dt": None, "extra": {}})
+
+    def test_a_view_is_saved_without_the_rest_of_its_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(dump_replay_capsule_safe({"input": torch.randn(2000, 1000)[:2]}, _TinyModel(),
+                                                 Path(tmpdir), step=1))
+            self.assertLess(path.stat().st_size, 100_000)  # the whole tensor has 8 MB
+
+
+class TestPredictionShape(unittest.TestCase):
+    """Red on 942e790: (B, 1) against (B,) broadcast to (B, B); the loss and the nRMSE were wrong without an error."""
+
+    class _Data(Dataset):
+        def __len__(self) -> int:
+            return 8
+
+        def __getitem__(self, idx: int):
+            x = torch.randn(4, generator=torch.Generator().manual_seed(idx))
+            return {"input": x, "target": x.sum()}
+
+    def _runner(self, out: Path) -> HexTrainingRunner:
+        model = _TinyModel(4, 1)
+        loader = DataLoader(self._Data(), batch_size=4)
+        return HexTrainingRunner(RunnerConfig(output_dir=str(out), num_epochs=1), model,
+                                 torch.optim.SGD(model.parameters(), lr=0.1), loader, loader, device="cpu")
+
+    def test_training_and_validation_refuse_a_broadcast(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            runner = self._runner(Path(tmpdir))
+            before = runner.raw_model.lin.weight.detach().clone()
+            message = r"prediction has shape \(4, 1\), the target \(4,\)"
+            with self.assertRaisesRegex(ValueError, "training step 0: the " + message):
+                runner.run()
+            self.assertTrue(torch.equal(runner.raw_model.lin.weight, before))
+            with self.assertRaisesRegex(ValueError, "validation: the " + message):
+                runner._validate(0)
 
 
 if __name__ == "__main__":

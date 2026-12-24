@@ -1,7 +1,10 @@
 # MID_EPOCH_RESUME_v1 — resume the training runner inside an epoch
 
 **Version:** 1.0 (2026-10-30); 1.1 (2026-12-18, issue #133 / Codex P2 on PR #135): finite
-normalisation statistics in the rank buffers (section 3).
+normalisation statistics in the rank buffers (section 3); 1.2 (2026-12-24,
+`spec/DDP_RUNNER_v1.md` v1.10): the recorded optimizer state holds the unscaled learning
+rate inside a warm-up too, the loss history every finite loss, and the generators include
+one that belongs to the batch sampler itself (section 2).
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(save_every_n_steps=n > 0)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no learning
 claim. Single process and distributed (`spec/DDP_RUNNER_v1.md`).
@@ -22,7 +25,8 @@ the same weights, EMA, epoch reports (`mean_loss`, `mean_grad_norm`, `n_batches`
 `n_anomalies`, `lr`), validation reports and anomaly-detector history as the run that was
 never interrupted, bit for bit, on the same machine and software (the tests compare with
 `==`). Shown for: shuffling through an explicit `torch.Generator` (the loader's, or one owned
-only by its `RandomSampler`, also inside a `BatchSampler` and with `batch_size=None`) and
+only by its `RandomSampler`, also inside a `BatchSampler` and with `batch_size=None`, or by a
+batch sampler of its own), a batch sampler that orders by the epoch it is told, and
 through the global torch RNG (no generator), dropout, loss weights drawn from the Python and NumPy streams,
 a step skipped (NaN) before the save, `num_workers=2` with a dataset transform that draws
 from the worker RNG, and 2 DDP ranks with BatchNorm, dropout and rank-specific seeds, and
@@ -43,7 +47,7 @@ file as the epoch-boundary save, the newest wins) is rewritten with the full res
 | `world_size` | ranks that wrote it |
 | `losses`, `grad_norms` | per rank: the healthy losses and gradient norms so far (the epoch means are then summed in the same order as without the interruption) |
 | `n_anomalies` | skipped steps so far (agreed across ranks, one value) |
-| `epoch_start` | per rank: the global torch RNG state and the state of every explicit generator *at the start of the epoch*: the loader's (`train`, `val`) and one owned only by its sampler (`train.sampler`) or by its batch sampler's sampler (`train.batch_sampler.sampler`), each object once |
+| `epoch_start` | per rank: the global torch RNG state and the state of every explicit generator *at the start of the epoch*: the loader's (`train`, `val`) and one owned only by its sampler (`train.sampler`), its batch sampler (`train.batch_sampler`, since 1.2) or that one's sampler (`train.batch_sampler.sampler`), each object once |
 | `train_loader` | per rank: `[batches per epoch, batch size, dataset length]` of the train loader (-1 where undefined, e.g. an unsized stream) |
 | `rank_buffers` | distributed with `broadcast_buffers=False` only: per rank, every persistent buffer of the model |
 
@@ -52,6 +56,8 @@ loss history: single process in `extra["anomaly_history"]`, distributed every ra
 `extra["rank_rng_states"]` together with every rank's current RNG and generator states
 (`spec/DDP_RUNNER_v1.md` section 6). Distributed, the per-rank fields are all-gathered
 (fixed-length tensors, names checked equal first) and the save is one `run_agreed`.
+Whether the last loss was a spike is not recorded: a resume inside a run of spikes writes
+one more replay capsule and changes nothing else.
 
 **Buffers.** They are *not* synchronised before a mid-epoch save: where a training forward
 reads a buffer, a sync would make the save cadence change the run. EMA buffers never feed

@@ -114,6 +114,11 @@ The recipe is a frozen dataclass with one digest (SHA-256 of its canonical JSON,
 | `warmup_steps` | 0 | not named |
 | `shuffle` | True (`drop_last` is always False) | not named |
 
+Note of 2026-12-24 (no version change, the recipe's defaults and its digest are as before): with
+`warmup_steps > 0` the runner used to leave the learning rate at the last warm-up value for the
+rest of the run (`spec/DDP_RUNNER_v1.md` v1.10). A recipe with a warm-up therefore names another
+training since then than before; no run with one is recorded in `results/`.
+
 The integer settings (`epochs`, `batch_size`, `seed`, `warmup_steps`) accept any
 `numbers.Integral` except `bool` and are stored as Python `int` (since 1.5). Before, a NumPy
 integer passed the check and gave the digest of the Python int, but the build refused it
