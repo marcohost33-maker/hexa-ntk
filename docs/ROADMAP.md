@@ -22,6 +22,15 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **AdamW nach `torch.compile` wurde im verteilten Lauf faelschlich abgelehnt (2026-12-24).** `torch.compile` setzt
+  seinen Wrapper per `setattr` auf `_init_group` jeder Optimizer-Klasse. In torch 2.12.1 erbt `AdamW` die Methode von
+  `Adam`; der neue Eintrag galt als fremde Aenderung (`AdamW._init_group (added)`). In torch 2.6.0 (CI-Pin) hat jede
+  Klasse die Methode selbst, deshalb blieb es dort unsichtbar. Gefunden beim ersten Lauf der Suite unter Windows.
+  Jetzt ist ein neuer Eintrag zulaessig, wenn er torchs Wrapper um genau die Methode ist, die die Klasse beim Import
+  geerbt hat (`spec/DDP_RUNNER_v1.md` v1.11). Ein Wrapper um eine fremde oder ueberschriebene Funktion bleibt abgelehnt.
+  _Evidenz:_ `results/2026-12-24_adamw-inherited-wrapper.log`: Tests rot mit dem alten, gruen mit dem neuen Runner unter
+  beiden Versionen, 4 von 4 neuen Mutanten getoetet. Die volle Mutationsprobe (617) wurde nicht wiederholt.
+
 - [x] **Operator-Mutanten, zweiter Teil: elf Fehler in Runner, Checkpoint und Referenzfall behoben, Werkzeug mit Testauswahl
   (2026-12-24).** Durchsicht der am 2026-12-24 als offen genannten Module. Anders als im ersten Teil war der Code hier
   mehrfach falsch; jeder Fehler ist am Stand 942e790 rot reproduziert.
