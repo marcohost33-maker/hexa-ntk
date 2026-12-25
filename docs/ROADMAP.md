@@ -1462,9 +1462,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   steht, der Runner lehnt GINO unter jeder Version ab. Neu ist nur: Wer GINO dort ohne Runner in DDP huellt, bekommt keinen
   Fehler mehr. _Evidenz:_ `results/2026-12-25_gino_ddp_gloo_torch212.json`, Spec Abschnitt 8a.
 
-- [ ] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hat hier Blob e17cd75, in
+- [x] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hat hier Blob e17cd75, in
   coworker-dde noch c22affb. Dieselben Bytes dorthin uebernehmen (Issue #74), danach den Blob-Stand in `AGENTS.md` nachtragen. Eigenes
-  Repo, eigener PR, eigener Entscheid. _Stand 2026-12-25:_ coworker-dde #60 liegt vor. Neu dort: ein Test, der die gespiegelte Engine startet
+  Repo, eigener PR, eigener Entscheid. **Erledigt 2026-12-25:** coworker-dde #60 ist gemergt (7777d0c),
+  beide `main` tragen Blob e17cd75. Neu dort: ein Test, der die gespiegelte Engine startet
   und Bytes, Groesse und Hashes gegen `src/MANIFEST.md` und den Herkunftsnachweis prueft, und `tools/check_src_bundle.py --upstream`, das
   hexa-ntk selbst fragt. Neu hier: `TestDocsContract.test_the_recorded_engine_mirror_state_is_current` haelt die Zeile „Engine-Spiegel“
   in `AGENTS.md` und diese Aufgabe am Stand der Datei fest. _Evidenz:_ `results/2026-12-25_engine-mirror_local-gate.log`.

@@ -21,4 +21,10 @@ C. Red first
  AGENTS.md without the line: "AGENTS.md: 0 mirror lines instead of 1".
  One byte appended to src/hexantk_v3.py: "AGENTS.md records blob e17cd75..., the engine is ...".
  The ROADMAP task closed while the blobs differ: "coworker-dde holds another blob and the ROADMAP has no open task to mirror the engine".
+
+D. After the merge of coworker-dde #60 (7777d0c, 2026-12-25)
+ git ls-tree origin/main src/hexantk_v3.py in both repositories: blob e17cd75903408f053ca4b1c7c1434fb2299c15a3
+ (hexa-ntk 0c75b34, coworker-dde 7777d0c). AGENTS.md line updated, ROADMAP task closed.
+ Order checked: with the task closed first and the line not yet updated the test was red ("coworker-dde holds another blob and the
+ ROADMAP has no open task to mirror the engine"); with both it is green.
 Not run: Windows, CUDA.
