@@ -1,0 +1,3379 @@
+{
+ "script": "scripts/operator_mutants.py --explain",
+ "script_blob": "1ab723f8f9d34dc1e3a418b9b0fd71bf1062246a",
+ "date": "2026-12-25",
+ "python": "3.12.3",
+ "torch": "2.6.0+cu124",
+ "numpy": "2.5.3",
+ "received": {
+  "other": "a test received another value from the module and passed",
+  "same": "every value that left the module was the same in every test",
+  "null": "never executed in the test process, or the tests do not pass with it in their whole order"
+ },
+ "modules": {
+  "abstain_gate_hex_v3": {
+   "module_blob": "327794f37cf761b556d067d8bc7b108ae3fe4e23",
+   "tests": [
+    "test_abstain_gate_hex_v3"
+   ],
+   "mutants": 806,
+   "counts": {
+    "KILLED": 779,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 27
+   },
+   "received": {
+    "other": 0,
+    "same": 27,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 91,
+     "column": 23,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 91,
+     "column": 28,
+     "kind": "const",
+     "original": "16",
+     "mutated": "17",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 144,
+     "column": 45,
+     "kind": "compare",
+     "original": "0.0 < float(alpha) < 1.0",
+     "mutated": "(0.0 < (float(alpha)) <= 1.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 144,
+     "column": 66,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 195,
+     "column": 62,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 203,
+     "column": 16,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 240,
+     "column": 62,
+     "kind": "const",
+     "original": "5000",
+     "mutated": "5001",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 276,
+     "column": 57,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 291,
+     "column": 41,
+     "kind": "arith",
+     "original": "depth - 1",
+     "mutated": "(depth + 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 302,
+     "column": 39,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 312,
+     "column": 42,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 350,
+     "column": 21,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 351,
+     "column": 23,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 368,
+     "column": 20,
+     "kind": "compare",
+     "original": "lo < hi",
+     "mutated": "(lo <= hi)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 373,
+     "column": 55,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 441,
+     "column": 16,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 461,
+     "column": 42,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 595,
+     "column": 28,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 684,
+     "column": 41,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1197,
+     "column": 8,
+     "kind": "compare",
+     "original": "peak <= np.finfo(float).max / (2 * values.size)",
+     "mutated": "(peak < (np.finfo(float).max / (2 * values.size)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1197,
+     "column": 39,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1199,
+     "column": 23,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1212,
+     "column": 8,
+     "kind": "compare",
+     "original": "sorted_loss.max() > np.finfo(float).max / (2 * sorted_loss.size)",
+     "mutated": "((sorted_loss.max()) >= (np.finfo(float).max / (2 * sorted_loss.size)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1212,
+     "column": 51,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1236,
+     "column": 8,
+     "kind": "compare",
+     "original": "peak > np.finfo(float).max / (2 * n)",
+     "mutated": "(peak >= (np.finfo(float).max / (2 * n)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1236,
+     "column": 38,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1238,
+     "column": 27,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "benchmark_hex_v3": {
+   "module_blob": "ebebb045d3d759d44ac7491c0e32cbd8111794e3",
+   "tests": [
+    "test_benchmark_hex_v3"
+   ],
+   "mutants": 379,
+   "counts": {
+    "KILLED": 372,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 7
+   },
+   "received": {
+    "other": 0,
+    "same": 7,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 146,
+     "column": 19,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 432,
+     "column": 77,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 450,
+     "column": 77,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 569,
+     "column": 22,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 579,
+     "column": 32,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 585,
+     "column": 32,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 631,
+     "column": 5,
+     "kind": "call",
+     "original": "_validate_nonnegative_metric_vector(values, name=\"values\")",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "checkpoint_integration_hex_v3": {
+   "module_blob": "7de4c35b27465ffcb57831b3ba452d10041378e6",
+   "tests": [
+    "test_checkpoint_integration_hex_v3"
+   ],
+   "mutants": 334,
+   "counts": {
+    "KILLED": 321,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 13
+   },
+   "received": {
+    "other": 1,
+    "same": 12,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 111,
+     "column": 83,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 112,
+     "column": 42,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 126,
+     "column": 37,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 126,
+     "column": 42,
+     "kind": "const",
+     "original": "20",
+     "mutated": "21",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 126,
+     "column": 46,
+     "kind": "arith",
+     "original": "max_bytes + 1 - total",
+     "mutated": "((max_bytes + 1) + total)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 126,
+     "column": 58,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 306,
+     "column": 77,
+     "kind": "compare",
+     "original": "os.name == \"posix\"",
+     "mutated": "(os.name != (\"posix\"))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 362,
+     "column": 17,
+     "kind": "call",
+     "original": "f.flush()",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 365,
+     "column": 21,
+     "kind": "call",
+     "original": "f.seek(0)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 368,
+     "column": 54,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 368,
+     "column": 59,
+     "kind": "const",
+     "original": "20",
+     "mutated": "21",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 548,
+     "column": 39,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "other",
+     "difference": "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps.test_every_manifest_field_is_checked_on_its_own: _parse_generation_manifest returned [\"builtins.dict\", \"items\", [[\"files\", [\"builtins.dict\", \"items\", [[\"best.pt\", [\"builtins.dict\", \"items\", [[\"sha256\", \"fdfbb182393673a1ce021dba4ad6b7752906235..., with the mutant [\"builtins.dict\", \"items\", [[\"format\", \"hexantk.checkpoint_generation\"], [\"version\", 1], [\"generation_id\", \"b41efebd399f45a38ce798048d1d5880\"], [\"run_id\", \"f..."
+    },
+    {
+     "line": 548,
+     "column": 52,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "dataset_split_hex_v3": {
+   "module_blob": "37166e9d144f982cc47e9c971693e79d9b65dc5d",
+   "tests": [
+    "test_dataset_split_hex_v3"
+   ],
+   "mutants": 164,
+   "counts": {
+    "KILLED": 161,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 3
+   },
+   "received": {
+    "other": 0,
+    "same": 0,
+    "none": 3
+   },
+   "survivors": [
+    {
+     "line": 503,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ValueError(\"Training split would be empty\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 518,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ValueError(\"Training subset has zero samples\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 520,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ValueError(\"Validation subset has zero samples\")",
+     "mutated": "pass",
+     "executed": false
+    }
+   ]
+  },
+  "ddp_hex_v3": {
+   "module_blob": "cc7a0313d56959da9c8166bfa5c2f10159dbd2ac",
+   "tests": [
+    "test_ddp_hex_v3.TestExactDistributedEvalSampler",
+    "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+    "test_ddp_hex_v3.TestWorldSizeOne",
+    "test_ddp_hex_v3.TestTwoRanks",
+    "test_ddp_hex_v3.TestThreeRanks"
+   ],
+   "mutants": 169,
+   "counts": {
+    "KILLED": 168,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "received": {
+    "other": 0,
+    "same": 1,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 344,
+     "column": 28,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "gino_adapter_hex_v3": {
+   "module_blob": "10260a6f3bf61006a78594fe40b29f5299634a1f",
+   "tests": [
+    "test_gino_adapter_hex_v3"
+   ],
+   "mutants": 293,
+   "counts": {
+    "KILLED": 285,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 8
+   },
+   "received": {
+    "other": 0,
+    "same": 8,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 56,
+     "column": 23,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 56,
+     "column": 28,
+     "kind": "const",
+     "original": "21",
+     "mutated": "22",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 82,
+     "column": 17,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 82,
+     "column": 57,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 87,
+     "column": 38,
+     "kind": "compare",
+     "original": "np.abs(dist - radius) <= band",
+     "mutated": "((np.abs(dist - radius)) < band)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 137,
+     "column": 12,
+     "kind": "compare",
+     "original": "spectral_bytes > _MAX_SPECTRAL_WEIGHT_BYTES",
+     "mutated": "(spectral_bytes >= _MAX_SPECTRAL_WEIGHT_BYTES)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 180,
+     "column": 26,
+     "kind": "arith",
+     "original": "(n - 1) * (n - 2) // 2",
+     "mutated": "(((n - 1) * (n - 2)) / 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 238,
+     "column": 8,
+     "kind": "boolean",
+     "original": "raw.is_floating_point() and raw.dtype != dtype",
+     "mutated": "((raw.is_floating_point()) or (raw.dtype != dtype))",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "gino_training_hex_v3": {
+   "module_blob": "7b0b6d614a5a1c3e342219c555543d2a048a4f6f",
+   "tests": [
+    "test_gino_training_hex_v3"
+   ],
+   "mutants": 223,
+   "counts": {
+    "KILLED": 220,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 3
+   },
+   "received": {
+    "other": 0,
+    "same": 3,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 157,
+     "column": 9,
+     "kind": "call",
+     "original": "super()._save_to_state_dict(destination, prefix, keep_vars)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 240,
+     "column": 91,
+     "kind": "const",
+     "original": "100",
+     "mutated": "101",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 367,
+     "column": 97,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "heat_operator_task_hex_v3": {
+   "module_blob": "da8fb798410bd519517a1f528ca266dcc560a696",
+   "tests": [
+    "test_heat_operator_task_hex_v3"
+   ],
+   "mutants": 292,
+   "counts": {
+    "KILLED": 270,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 22
+   },
+   "received": {
+    "other": 1,
+    "same": 21,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 76,
+     "column": 5,
+     "kind": "return",
+     "original": "return result",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 122,
+     "column": 30,
+     "kind": "const",
+     "original": "32",
+     "mutated": "33",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 129,
+     "column": 45,
+     "kind": "const",
+     "original": "9.0",
+     "mutated": "18.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 129,
+     "column": 52,
+     "kind": "arith",
+     "original": "16.0 * math.pi**2",
+     "mutated": "(16.0 / (math.pi**2))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 129,
+     "column": 59,
+     "kind": "arith",
+     "original": "math.pi**2",
+     "mutated": "(math.pi * 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 129,
+     "column": 76,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 130,
+     "column": 35,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 131,
+     "column": 39,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 138,
+     "column": 21,
+     "kind": "arith",
+     "original": "math.sqrt(cutoff) / (2.0 * math.pi)",
+     "mutated": "((math.sqrt(cutoff)) * (2.0 * math.pi))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 138,
+     "column": 42,
+     "kind": "arith",
+     "original": "2.0 * math.pi",
+     "mutated": "(2.0 / math.pi)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 138,
+     "column": 60,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 139,
+     "column": 35,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 140,
+     "column": 29,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 140,
+     "column": 40,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 140,
+     "column": 40,
+     "kind": "arith",
+     "original": "2 * bound + 1",
+     "mutated": "((2 * bound) - 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 140,
+     "column": 52,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 304,
+     "column": 32,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 305,
+     "column": 19,
+     "kind": "compare",
+     "original": "neighbors >= lattice.num_nodes",
+     "mutated": "(neighbors > lattice.num_nodes)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 404,
+     "column": 25,
+     "kind": "compare",
+     "original": "worst <= _REPRODUCIBILITY_RTOL",
+     "mutated": "(worst < _REPRODUCIBILITY_RTOL)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 509,
+     "column": 17,
+     "kind": "arith",
+     "original": "64.0 * np.finfo(np.float64).eps * np.maximum(1.0, np.abs(values))",
+     "mutated": "((64.0 * np.finfo(np.float64).eps) / (np.maximum(1.0, np.abs(values))))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 510,
+     "column": 15,
+     "kind": "compare",
+     "original": "values < -tolerance",
+     "mutated": "(values <= (-tolerance))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 543,
+     "column": 96,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12",
+     "executed": true,
+     "received": "other",
+     "difference": "test_heat_operator_task_hex_v3.TestMechanisticBaseline.test_second_order_in_space_and_time: mechanistic_baseline returned at [0] [\"numpy.ndarray\", \"float64\", [465], \"eef8fe4d4c62ef0b\"], with the mutant [\"numpy.ndarray\", \"float64\", [465], \"2d8cdf0135466fed\"]"
+    }
+   ]
+  },
+  "hex_fv_solver_hex_v3": {
+   "module_blob": "9ee1435f737b56f23d1cd58511f1f1c2165cff5b",
+   "tests": [
+    "test_hex_fv_solver_hex_v3"
+   ],
+   "mutants": 576,
+   "counts": {
+    "KILLED": 536,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 40
+   },
+   "received": {
+    "other": 0,
+    "same": 37,
+    "none": 3
+   },
+   "survivors": [
+    {
+     "line": 65,
+     "column": 103,
+     "kind": "const",
+     "original": "6",
+     "mutated": "7",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 111,
+     "column": 9,
+     "kind": "call",
+     "original": "super().__init__(message)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 117,
+     "column": 30,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 121,
+     "column": 8,
+     "kind": "boolean",
+     "original": "spec is None or spec.loader is None",
+     "mutated": "((spec is None) and (spec.loader is None))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 122,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ImportError(f\"cannot load engine from {_ENGINE_PATH}\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 187,
+     "column": 26,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 187,
+     "column": 33,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 187,
+     "column": 38,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 189,
+     "column": 23,
+     "kind": "arith",
+     "original": "n - 1",
+     "mutated": "(n + 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 201,
+     "column": 45,
+     "kind": "arith",
+     "original": "ni + nj",
+     "mutated": "(ni - nj)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 201,
+     "column": 56,
+     "kind": "arith",
+     "original": "n - 1",
+     "mutated": "(n + 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 202,
+     "column": 67,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 202,
+     "column": 86,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 221,
+     "column": 32,
+     "kind": "arith",
+     "original": "ni + n // 2",
+     "mutated": "(ni - (n // 2))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 221,
+     "column": 37,
+     "kind": "arith",
+     "original": "n // 2",
+     "mutated": "(n / 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 222,
+     "column": 33,
+     "kind": "arith",
+     "original": "ni - n // 2",
+     "mutated": "(ni + (n // 2))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 222,
+     "column": 38,
+     "kind": "arith",
+     "original": "n // 2",
+     "mutated": "(n / 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 229,
+     "column": 30,
+     "kind": "const",
+     "original": "8",
+     "mutated": "9",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 281,
+     "column": 84,
+     "kind": "arith",
+     "original": "n - 1",
+     "mutated": "(n + 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 290,
+     "column": 30,
+     "kind": "const",
+     "original": "16",
+     "mutated": "17",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 297,
+     "column": 31,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 297,
+     "column": 43,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 297,
+     "column": 48,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 302,
+     "column": 8,
+     "kind": "boolean",
+     "original": "np.any(index < 0) or not np.array_equal(fine.coords[index], coarse.coords)",
+     "mutated": "((np.any(index < 0)) and (not np.array_equal(fine.coords[index], coarse.coords)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 303,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ValueError(  # pragma: no cover - would mean a platform that breaks IEEE scaling\n            f\"nested_node_index: the {domain} nodes of n={coarse_n} are not bitwise nodes of n={fine_n}\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 411,
+     "column": 42,
+     "kind": "arith",
+     "original": "slot + 3",
+     "mutated": "(slot - 3)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 430,
+     "column": 79,
+     "kind": "arith",
+     "original": "slot + 3",
+     "mutated": "(slot - 3)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 511,
+     "column": 11,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 511,
+     "column": 11,
+     "kind": "arith",
+     "original": "1.0 - dt * largest",
+     "mutated": "(1.0 + (dt * largest))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 511,
+     "column": 17,
+     "kind": "arith",
+     "original": "dt * largest",
+     "mutated": "(dt / largest)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 512,
+     "column": 37,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": false
+    },
+    {
+     "line": 579,
+     "column": 31,
+     "kind": "const",
+     "original": "900",
+     "mutated": "901",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 587,
+     "column": 8,
+     "kind": "compare",
+     "original": "squared >= _CG_SAFE_SQUARED_NORM",
+     "mutated": "(squared > _CG_SAFE_SQUARED_NORM)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 590,
+     "column": 16,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 739,
+     "column": 50,
+     "kind": "compare",
+     "original": "best_relative <= terms[\"tol_eff\"]",
+     "mutated": "(best_relative < (terms[\"tol_eff\"]))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 769,
+     "column": 12,
+     "kind": "compare",
+     "original": "_norm2(r, rr_new) > rtol * b_norm",
+     "mutated": "((_norm2(r, rr_new)) >= (rtol * b_norm))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 782,
+     "column": 12,
+     "kind": "compare",
+     "original": "relative <= rtol",
+     "mutated": "(relative < rtol)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 803,
+     "column": 8,
+     "kind": "boolean",
+     "original": "v2 and math.isfinite(rr_end)",
+     "mutated": "(v2 or (math.isfinite(rr_end)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 805,
+     "column": 12,
+     "kind": "compare",
+     "original": "relative_end <= rtol",
+     "mutated": "(relative_end < rtol)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 807,
+     "column": 12,
+     "kind": "compare",
+     "original": "relative_end < best_relative",
+     "mutated": "(relative_end <= best_relative)",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "linear_baseline_hex_v3": {
+   "module_blob": "3d8dec7ff78f9d67b23c5d40c756ef1d819735d9",
+   "tests": [
+    "test_linear_baseline_hex_v3"
+   ],
+   "mutants": 185,
+   "counts": {
+    "KILLED": 184,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "received": {
+    "other": 1,
+    "same": 0,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 129,
+     "column": 61,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "other",
+     "difference": "test_linear_baseline_hex_v3.TestCodexFollowup76.test_unrepresentable_ridge_alpha_is_never_stored_as_inf: PODRidgeBaseline.fit returned at ._fitted[\"p_in\"] [\"numpy.ndarray\", \"float64\", [105, 15], \"fedc5d0855740821\"], with the mutant [\"numpy.ndarray\", \"float64\", [105, 15], \"93a8ab5fefcc6419\"]"
+    }
+   ]
+  },
+  "ntk_trajectory_hex_v3": {
+   "module_blob": "385136bcd88f3dadc7ea5aef409c395e4e5c7c2a",
+   "tests": [
+    "test_ntk_trajectory_hex_v3"
+   ],
+   "mutants": 389,
+   "counts": {
+    "KILLED": 382,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 7
+   },
+   "received": {
+    "other": 1,
+    "same": 6,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 250,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 282,
+     "column": 8,
+     "kind": "compare",
+     "original": "budget[1] > _METADATA_MAX_BYTES",
+     "mutated": "((budget[1]) >= _METADATA_MAX_BYTES)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 300,
+     "column": 22,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 301,
+     "column": 72,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 451,
+     "column": 25,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 536,
+     "column": 12,
+     "kind": "arith",
+     "original": "c / scale",
+     "mutated": "(c * scale)",
+     "executed": true,
+     "received": "other",
+     "difference": "test_ntk_trajectory_hex_v3.TestClosedForms.test_product_model_drifts_in_magnitude_not_direction: ntk_trajectory returned at .entries[0].target_alignment 0.9999999999999999, with the mutant 1.0"
+    },
+    {
+     "line": 713,
+     "column": 47,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "operator_adapter_hex_v3": {
+   "module_blob": "01a18fba116ddcbc569c4b1a8dc6dd8eea2f596d",
+   "tests": [
+    "test_operator_adapter_hex_v3"
+   ],
+   "mutants": 121,
+   "counts": {
+    "KILLED": 119,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 2
+   },
+   "received": {
+    "other": 0,
+    "same": 0,
+    "none": 2
+   },
+   "survivors": [
+    {
+     "line": 107,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise RuntimeError(f\"Unreachable model_type branch: {self.model_type}\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 133,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise RuntimeError(f\"Unreachable model_type branch: {self.model_type}\")",
+     "mutated": "pass",
+     "executed": false
+    }
+   ]
+  },
+  "param_ntk_hex_v3": {
+   "module_blob": "286411bb62366d4b78905a85f82246543d23a8b4",
+   "tests": [
+    "test_param_ntk_hex_v3"
+   ],
+   "mutants": 119,
+   "counts": {
+    "KILLED": 114,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 5
+   },
+   "received": {
+    "other": 1,
+    "same": 4,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 108,
+     "column": 12,
+     "kind": "compare",
+     "original": "np.max(np.abs(gram - np.eye(phi.shape[1]))) <= MODE_ORTHONORMAL_TOL",
+     "mutated": "((np.max(np.abs(gram - np.eye(phi.shape[1])))) < MODE_ORTHONORMAL_TOL)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 126,
+     "column": 88,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 169,
+     "column": 89,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "other",
+     "difference": "test_param_ntk_hex_v3.TestOperatorMutantGaps.test_zero_parameters_still_get_a_step: param_ntk returned at .fd_relative_error 3.8430368313573925e-13, with the mutant 1.538038358096184e-12"
+    },
+    {
+     "line": 181,
+     "column": 63,
+     "kind": "const",
+     "original": "1e-300",
+     "mutated": "2e-300",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 223,
+     "column": 12,
+     "kind": "compare",
+     "original": "fd_error <= tol",
+     "mutated": "(fd_error < tol)",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "phase1_envelope_hex_v3": {
+   "module_blob": "4ede157824432c6fa7b82b362ad72372ced890d7",
+   "tests": [
+    "test_phase1_envelope_hex_v3"
+   ],
+   "mutants": 153,
+   "counts": {
+    "KILLED": 148,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 5
+   },
+   "received": {
+    "other": 0,
+    "same": 4,
+    "none": 1
+   },
+   "survivors": [
+    {
+     "line": 154,
+     "column": 12,
+     "kind": "boolean",
+     "original": "not math.isfinite(total) or total <= 0",
+     "mutated": "((not math.isfinite(total)) and (total <= 0))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 154,
+     "column": 40,
+     "kind": "compare",
+     "original": "total <= 0",
+     "mutated": "(total < 0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 154,
+     "column": 49,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 155,
+     "column": 13,
+     "kind": "raise",
+     "original": "raise EvidenceError(\"invalid projected time\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 209,
+     "column": 22,
+     "kind": "const",
+     "original": "65537",
+     "mutated": "65538",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "phase1_protocol_hex_v3": {
+   "module_blob": "999966d4ef9bffd5be3b107adbcaa2b3bb13094e",
+   "tests": [
+    "test_phase1_protocol_hex_v3"
+   ],
+   "mutants": 1345,
+   "counts": {
+    "KILLED": 1306,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 39
+   },
+   "received": {
+    "other": 1,
+    "same": 36,
+    "none": 2
+   },
+   "survivors": [
+    {
+     "line": 301,
+     "column": 13,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 301,
+     "column": 26,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 301,
+     "column": 52,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 380,
+     "column": 17,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 380,
+     "column": 20,
+     "kind": "const",
+     "original": "2_000_000",
+     "mutated": "2000001",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 664,
+     "column": 78,
+     "kind": "arith",
+     "original": "k // 2",
+     "mutated": "(k / 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 664,
+     "column": 101,
+     "kind": "arith",
+     "original": "k // 2",
+     "mutated": "(k / 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 674,
+     "column": 28,
+     "kind": "arith",
+     "original": "k // 2",
+     "mutated": "(k / 2)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 761,
+     "column": 23,
+     "kind": "compare",
+     "original": "singular > max(phi.shape) * np.finfo(np.float64).eps * singular[0]",
+     "mutated": "(singular >= (max(phi.shape) * np.finfo(np.float64).eps * singular[0]))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 761,
+     "column": 87,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1031,
+     "column": 51,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1032,
+     "column": 8,
+     "kind": "boolean",
+     "original": "top == 0.0 or not math.isfinite(top)",
+     "mutated": "((top == 0.0) and (not math.isfinite(top)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1032,
+     "column": 15,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1078,
+     "column": 13,
+     "kind": "raise",
+     "original": "raise ValueError(\"no finite replacement inputs (unreachable: the halved branch is finite)\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 1083,
+     "column": 5,
+     "kind": "raise",
+     "original": "raise ValueError(\"no replacement inputs disjoint from the training rows (unreachable by counting)\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 1206,
+     "column": 36,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1206,
+     "column": 47,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1206,
+     "column": 70,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1214,
+     "column": 40,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1216,
+     "column": 36,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "other",
+     "difference": "test_phase1_protocol_hex_v3.TestComparatorSplitProbe.test_a_path_that_ignores_the_given_targets_turns_the_target_relation_red: comparator_split_probe returned at .relations[2].detail \"LeakageError: 1 scored samples repeat a training input under another id, e.g. [1006] (content match after -0.0 -> 0.0)\", with the mutant \"LeakageError: 1 scored samples repeat a training input under another id, e.g. [1007] (content match after -0.0 -> 0.0)\""
+    },
+    {
+     "line": 1222,
+     "column": 19,
+     "kind": "arith",
+     "original": "fresh + 1",
+     "mutated": "(fresh - 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1222,
+     "column": 19,
+     "kind": "arith",
+     "original": "fresh + 1 + i",
+     "mutated": "((fresh + 1) - i)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1222,
+     "column": 27,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1439,
+     "column": 9,
+     "kind": "return",
+     "original": "return _sample_id_list(sample_ids, name=\"sample_ids\", length=n_samples)",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1453,
+     "column": 5,
+     "kind": "return",
+     "original": "return first",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1495,
+     "column": 27,
+     "kind": "const",
+     "original": "4_000_000",
+     "mutated": "4000001",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1522,
+     "column": 17,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2411,
+     "column": 21,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2446,
+     "column": 68,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2464,
+     "column": 10,
+     "kind": "compare",
+     "original": "upper >= fe[0]",
+     "mutated": "(upper > (fe[0]))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2487,
+     "column": 55,
+     "kind": "compare",
+     "original": "low <= k <= high",
+     "mutated": "(low < k <= high)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2487,
+     "column": 55,
+     "kind": "compare",
+     "original": "low <= k <= high",
+     "mutated": "(low <= k < high)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2489,
+     "column": 16,
+     "kind": "boolean",
+     "original": "a is not None and b is not None",
+     "mutated": "((a is not None) or (b is not None))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2491,
+     "column": 17,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2522,
+     "column": 36,
+     "kind": "compare",
+     "original": "r > 1.0 + _LIFT_ROUNDING_FLOOR",
+     "mutated": "(r >= (1.0 + _LIFT_ROUNDING_FLOOR))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2569,
+     "column": 76,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2713,
+     "column": 38,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2849,
+     "column": 42,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2909,
+     "column": 8,
+     "kind": "compare",
+     "original": "inner <= 0.0",
+     "mutated": "(inner < 0.0)",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "preapproval_budget_hex_v3": {
+   "module_blob": "2cd4b75d7c1e550033d0ea8ff87288f9726293e5",
+   "tests": [
+    "test_preapproval_budget_hex_v3",
+    "test_preapproval_pr91_contract_v2"
+   ],
+   "mutants": 387,
+   "counts": {
+    "KILLED": 370,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 17
+   },
+   "received": {
+    "other": 0,
+    "same": 16,
+    "none": 1
+   },
+   "survivors": [
+    {
+     "line": 78,
+     "column": 46,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 103,
+     "column": 41,
+     "kind": "const",
+     "original": "3600.0",
+     "mutated": "7200.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 148,
+     "column": 55,
+     "kind": "const",
+     "original": "1e-11",
+     "mutated": "2e-11",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 148,
+     "column": 70,
+     "kind": "const",
+     "original": "1e-8",
+     "mutated": "2e-08",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 156,
+     "column": 56,
+     "kind": "const",
+     "original": "1e-11",
+     "mutated": "2e-11",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 156,
+     "column": 71,
+     "kind": "const",
+     "original": "1e-8",
+     "mutated": "2e-08",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 336,
+     "column": 22,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 357,
+     "column": 54,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 357,
+     "column": 69,
+     "kind": "const",
+     "original": "1e-9",
+     "mutated": "2e-09",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 379,
+     "column": 38,
+     "kind": "compare",
+     "original": "len(raw) > MAX_SOURCE_BYTES",
+     "mutated": "((len(raw)) >= MAX_SOURCE_BYTES)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 408,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise EvidenceError(\"positive control invalid\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 420,
+     "column": 66,
+     "kind": "const",
+     "original": "1e-10",
+     "mutated": "2e-10",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 420,
+     "column": 81,
+     "kind": "const",
+     "original": "1e-10",
+     "mutated": "2e-10",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 460,
+     "column": 27,
+     "kind": "arith",
+     "original": "MAX_SOURCE_BYTES + 1",
+     "mutated": "(MAX_SOURCE_BYTES - 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 460,
+     "column": 46,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 464,
+     "column": 34,
+     "kind": "arith",
+     "original": "MAX_SOURCE_BYTES + 1",
+     "mutated": "(MAX_SOURCE_BYTES - 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 464,
+     "column": 53,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "reference_case_hex_v3": {
+   "module_blob": "0c6c383b2c85c1317eb4ab256f63796a2c07f8b7",
+   "tests": [
+    "test_reference_case_hex_v3",
+    "test_heat_operator_task_hex_v3"
+   ],
+   "mutants": 760,
+   "counts": {
+    "KILLED": 734,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 26
+   },
+   "received": {
+    "other": 8,
+    "same": 18,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 171,
+     "column": 21,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_heat_tri_study returned at [\"levels\"][0][\"eigen_residual_max\"] 8.075145865454085e-15, with the mutant 1.2058609881519777e-14"
+    },
+    {
+     "line": 171,
+     "column": 44,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_heat_tri_study returned at [\"levels\"][0][\"eigen_residual_max\"] 8.075145865454085e-15, with the mutant 1.110863895049298e-14"
+    },
+    {
+     "line": 337,
+     "column": 24,
+     "kind": "compare",
+     "original": "quotient < 0.0",
+     "mutated": "(quotient <= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 338,
+     "column": 22,
+     "kind": "compare",
+     "original": "abs(quotient) < 1.0",
+     "mutated": "((abs(quotient)) <= 1.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 433,
+     "column": 17,
+     "kind": "compare",
+     "original": "abs(celik_fine[\"observed_order\"] - celik_coarse[\"observed_order\"]) <= _ASYMPTOTIC_TOL",
+     "mutated": "((abs(celik_fine[\"observed_order\"] - celik_coarse[\"observed_order\"])) < _ASYMPTOTIC_TOL)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 453,
+     "column": 12,
+     "kind": "compare",
+     "original": "scale > 1e-12",
+     "mutated": "(scale >= (1e-12))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 453,
+     "column": 20,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 461,
+     "column": 36,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 468,
+     "column": 85,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 474,
+     "column": 31,
+     "kind": "const",
+     "original": "20261007",
+     "mutated": "20261008",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_heat_torus_study returned at [\"levels\"][0][\"conservation_residual\"] 1.258612808948724e-16, with the mutant 2.5964604895025278e-17"
+    },
+    {
+     "line": 531,
+     "column": 13,
+     "kind": "compare",
+     "original": "abs(level[\"lambda_rq\"] - level[\"lambda_h_closed_form\"]) <= _RAYLEIGH_TOL * level[\"lambda_h_closed_form\"]",
+     "mutated": "((abs(level[\"lambda_rq\"] - level[\"lambda_h_closed_form\"])) < (_RAYLEIGH_TOL * level[\"lambda_h_closed_form\"]))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 832,
+     "column": 31,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 832,
+     "column": 49,
+     "kind": "arith",
+     "original": "n + 1 - j",
+     "mutated": "((n + 1) + j)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 838,
+     "column": 33,
+     "kind": "const",
+     "original": "60",
+     "mutated": "61",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_mms_tri_study returned at [\"oracle\"][\"source_rel_error_vs_fd\"] 2.425000255806544e-13, with the mutant 3.290783030620729e-13"
+    },
+    {
+     "line": 841,
+     "column": 16,
+     "kind": "arith",
+     "original": "rng.random(2) * np.array([1.0, _SQRT3 / 2.0])",
+     "mutated": "((rng.random(2)) / (np.array([1.0, _SQRT3 / 2.0])))",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_mms_tri_study returned at [\"oracle\"][\"source_rel_error_vs_fd\"] 2.425000255806544e-13, with the mutant 3.7797123285560756e-13"
+    },
+    {
+     "line": 841,
+     "column": 42,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_mms_tri_study returned at [\"oracle\"][\"source_rel_error_vs_fd\"] 2.425000255806544e-13, with the mutant 3.5992349877412146e-13"
+    },
+    {
+     "line": 841,
+     "column": 47,
+     "kind": "arith",
+     "original": "_SQRT3 / 2.0",
+     "mutated": "(_SQRT3 * 2.0)",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_mms_tri_study returned at [\"oracle\"][\"source_rel_error_vs_fd\"] 2.425000255806544e-13, with the mutant 2.9798216396168776e-13"
+    },
+    {
+     "line": 841,
+     "column": 56,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0",
+     "executed": true,
+     "received": "other",
+     "difference": "outside the tests: run_hex_mms_tri_study returned at [\"oracle\"][\"source_rel_error_vs_fd\"] 2.425000255806544e-13, with the mutant 2.928679520924691e-13"
+    },
+    {
+     "line": 843,
+     "column": 12,
+     "kind": "compare",
+     "original": "min(distances) >= 0.05",
+     "mutated": "((min(distances)) > 0.05)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 850,
+     "column": 30,
+     "kind": "compare",
+     "original": "np.abs(lattice.coords - target) <= lattice.h / 4.0",
+     "mutated": "((np.abs(lattice.coords - target)) < (lattice.h / 4.0))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 850,
+     "column": 77,
+     "kind": "const",
+     "original": "4.0",
+     "mutated": "8.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 881,
+     "column": 92,
+     "kind": "arith",
+     "original": "slot + 3",
+     "mutated": "(slot - 3)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 883,
+     "column": 33,
+     "kind": "compare",
+     "original": "lattice.neighbors[:, slot] >= 0",
+     "mutated": "((lattice.neighbors[:, slot]) > 0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 883,
+     "column": 63,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 967,
+     "column": 29,
+     "kind": "compare",
+     "original": "boundary_ratio <= _MMS_BOUNDARY_TOL",
+     "mutated": "(boundary_ratio < _MMS_BOUNDARY_TOL)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 968,
+     "column": 46,
+     "kind": "compare",
+     "original": "source_error <= _MMS_SOURCE_TOL",
+     "mutated": "(source_error < _MMS_SOURCE_TOL)",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "reference_spec_hex_v3": {
+   "module_blob": "4178889f182d4a235a4e648be446e93898ed9c43",
+   "tests": [
+    "test_reference_spec_hex_v3"
+   ],
+   "mutants": 206,
+   "counts": {
+    "KILLED": 201,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 5
+   },
+   "received": {
+    "other": 0,
+    "same": 5,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 158,
+     "column": 58,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 165,
+     "column": 37,
+     "kind": "compare",
+     "original": "d21 > 0.0",
+     "mutated": "(d21 >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 165,
+     "column": 52,
+     "kind": "compare",
+     "original": "d32 > 0.0",
+     "mutated": "(d32 >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 233,
+     "column": 25,
+     "kind": "const",
+     "original": "1e-12",
+     "mutated": "2e-12",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 394,
+     "column": 13,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "resume_utils_hex_v3": {
+   "module_blob": "997a8975d1408daca9c18349ca7299ca7a1e70dc",
+   "tests": [
+    "test_resume_utils_hex_v3",
+    "test_resume_utils_cov_hex_v3"
+   ],
+   "mutants": 149,
+   "counts": {
+    "KILLED": 148,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "received": {
+    "other": 0,
+    "same": 1,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 64,
+     "column": 8,
+     "kind": "boolean",
+     "original": "callable(item) and getattr(value, \"shape\", None) is not None",
+     "mutated": "((callable(item)) or (getattr(value, \"shape\", None) is not None))",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "runner_hex_v3": {
+   "module_blob": "67bc52008fc1ea8b0999604d6df0be22ea0f15b0",
+   "tests": [
+    "test_runner_hex_v3",
+    "test_mid_epoch_resume_hex_v3",
+    "test_ddp_hex_v3.TestRunnerWithoutProcessGroup",
+    "test_ddp_hex_v3.TestResumeStateDigest",
+    "test_ddp_hex_v3.TestComparableState",
+    "test_ddp_hex_v3.TestBehaviourGuardR12",
+    "test_ddp_hex_v3.TestCarriersWP3",
+    "test_ddp_hex_v3.TestWorldSizeOne",
+    "test_gino_training_hex_v3"
+   ],
+   "mutants": 1315,
+   "counts": {
+    "KILLED": 1252,
+    "UNLOADED": 41,
+    "TIMEOUT": 1,
+    "SURVIVED": 21
+   },
+   "received": {
+    "other": 3,
+    "same": 12,
+    "none": 6
+   },
+   "survivors": [
+    {
+     "line": 208,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 241,
+     "column": 52,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": false
+    },
+    {
+     "line": 263,
+     "column": 44,
+     "kind": "boolean",
+     "original": "isinstance(t, type) and issubclass(t, np.generic)",
+     "mutated": "((isinstance(t, type)) or (issubclass(t, np.generic)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 341,
+     "column": 52,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": false
+    },
+    {
+     "line": 671,
+     "column": 76,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 775,
+     "column": 17,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": false
+    },
+    {
+     "line": 1124,
+     "column": 29,
+     "kind": "compare",
+     "original": "fields[\"resume_from\"] is not None",
+     "mutated": "((fields[\"resume_from\"]) is None)",
+     "executed": true,
+     "received": "other",
+     "difference": "test_runner_hex_v3.TestRunnerConfigContract.test_the_digest_leaves_out_only_what_may_differ_between_ranks: _config_digest returned [\"builtins.bytes\", \"d782cd49791592bbcf579d579c0682e1150c22ea827b911e823ef97aaa35925e\"], with the mutant [\"builtins.bytes\", \"a1f0bc10b6ba04d8fd7727fb6117cda9dccbf5dcf7c292ddb6981b1d2644724f\"]"
+    },
+    {
+     "line": 1125,
+     "column": 44,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "other",
+     "difference": "test_runner_hex_v3.TestRunnerConfigContract.test_the_digest_leaves_out_only_what_may_differ_between_ranks: _config_digest returned [\"builtins.bytes\", \"d782cd49791592bbcf579d579c0682e1150c22ea827b911e823ef97aaa35925e\"], with the mutant [\"builtins.bytes\", \"0b5549177077b10bcd5b388d3258c0d8f8e5cf638b9314fa21cb625626462332\"]"
+    },
+    {
+     "line": 1357,
+     "column": 36,
+     "kind": "const",
+     "original": "8",
+     "mutated": "9",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1642,
+     "column": 9,
+     "kind": "call",
+     "original": "self.output_dir.mkdir(parents=True, exist_ok=True)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1707,
+     "column": 35,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "other",
+     "difference": "test_runner_hex_v3.TestCheckpointSchedule.test_best_is_evaluated_every_epoch: HexTrainingRunner.run left its argument self._grad_skip_pending as false, with the mutant true"
+    },
+    {
+     "line": 2088,
+     "column": 89,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2266,
+     "column": 17,
+     "kind": "raise",
+     "original": "raise",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2308,
+     "column": 56,
+     "kind": "branch",
+     "original": "torch.is_tensor(grad_norm)",
+     "mutated": "(not (torch.is_tensor(grad_norm)))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2412,
+     "column": 50,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 2775,
+     "column": 9,
+     "kind": "call",
+     "original": "self.model.train()",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 3265,
+     "column": 61,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": false
+    },
+    {
+     "line": 3323,
+     "column": 53,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": false
+    },
+    {
+     "line": 3354,
+     "column": 67,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": false
+    },
+    {
+     "line": 3397,
+     "column": 28,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 3417,
+     "column": 40,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "scripts/ci_local": {
+   "module_blob": "ff545c913668c39bcc12d953d9ce3181c3f99d42",
+   "tests": [
+    "test_ci_parity"
+   ],
+   "mutants": 602,
+   "counts": {
+    "KILLED": 572,
+    "UNLOADED": 3,
+    "TIMEOUT": 16,
+    "SURVIVED": 11
+   },
+   "received": {
+    "other": 0,
+    "same": 11,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 86,
+     "column": 27,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 98,
+     "column": 26,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 267,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 326,
+     "column": 28,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 342,
+     "column": 45,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 347,
+     "column": 37,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 375,
+     "column": 49,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 380,
+     "column": 25,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 758,
+     "column": 31,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 758,
+     "column": 48,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 815,
+     "column": 30,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "scripts/engine_gate": {
+   "module_blob": "d3702ce48bcbb542204e5b0a56246f1069a8bde1",
+   "tests": [
+    "test_engine_hex_v3.TestEngineGate"
+   ],
+   "mutants": 17,
+   "counts": {
+    "KILLED": 15,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 2
+   },
+   "received": {
+    "other": 0,
+    "same": 0,
+    "none": 2
+   },
+   "survivors": [
+    {
+     "line": 26,
+     "column": 21,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": false
+    },
+    {
+     "line": 29,
+     "column": 54,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": false
+    }
+   ]
+  },
+  "scripts/verify_action_pins": {
+   "module_blob": "3f3e5c71dcef1ed81cd6d72fe6dac7d45e29d21e",
+   "tests": [
+    "test_actions_supply_chain"
+   ],
+   "mutants": 102,
+   "counts": {
+    "KILLED": 96,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 6
+   },
+   "received": {
+    "other": 0,
+    "same": 4,
+    "none": 2
+   },
+   "survivors": [
+    {
+     "line": 67,
+     "column": 19,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 112,
+     "column": 35,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 148,
+     "column": 16,
+     "kind": "boolean",
+     "original": "remote is not None and check.tag is not None and check.pinned is not None",
+     "mutated": "((remote is not None) or (check.tag is not None) or (check.pinned is not None))",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 170,
+     "column": 71,
+     "kind": "const",
+     "original": "60",
+     "mutated": "61",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 195,
+     "column": 70,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": false
+    },
+    {
+     "line": 195,
+     "column": 73,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": false
+    }
+   ]
+  },
+  "scripts/verify_sources": {
+   "module_blob": "7fb2701c5e4a63ba8f1d3747707e119f371572c9",
+   "tests": [
+    "test_verify_sources_gate"
+   ],
+   "mutants": 117,
+   "counts": {
+    "KILLED": 112,
+    "UNLOADED": 2,
+    "TIMEOUT": 0,
+    "SURVIVED": 3
+   },
+   "received": {
+    "other": 0,
+    "same": 3,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 70,
+     "column": 60,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 199,
+     "column": 31,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 206,
+     "column": 21,
+     "kind": "call",
+     "original": "dirnames.remove(d)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "spectral_audit_hex_v3": {
+   "module_blob": "32d9ee2a5969b90ad30870b500badc222894e095",
+   "tests": [
+    "test_spectral_audit_hex_v3",
+    "test_spectral_audit_oracles_hex_v3",
+    "test_linear_baseline_hex_v3"
+   ],
+   "mutants": 463,
+   "counts": {
+    "KILLED": 442,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 21
+   },
+   "received": {
+    "other": 0,
+    "same": 21,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 242,
+     "column": 73,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 247,
+     "column": 12,
+     "kind": "compare",
+     "original": "defect <= tol",
+     "mutated": "(defect < tol)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 377,
+     "column": 5,
+     "kind": "call",
+     "original": "budget.require(2 * k + 1)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 377,
+     "column": 20,
+     "kind": "arith",
+     "original": "2 * k",
+     "mutated": "(2 / k)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 377,
+     "column": 20,
+     "kind": "arith",
+     "original": "2 * k + 1",
+     "mutated": "((2 * k) - 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 377,
+     "column": 28,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 438,
+     "column": 9,
+     "kind": "call",
+     "original": "budget.require(k)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 448,
+     "column": 5,
+     "kind": "call",
+     "original": "budget.require(k + 1)",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 448,
+     "column": 20,
+     "kind": "arith",
+     "original": "k + 1",
+     "mutated": "(k - 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 448,
+     "column": 24,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 471,
+     "column": 56,
+     "kind": "compare",
+     "original": "denom > 0.0",
+     "mutated": "(denom >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 471,
+     "column": 76,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 479,
+     "column": 21,
+     "kind": "compare",
+     "original": "scale > 0.0",
+     "mutated": "(scale >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 479,
+     "column": 41,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 480,
+     "column": 21,
+     "kind": "compare",
+     "original": "scale > 0.0",
+     "mutated": "(scale >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 549,
+     "column": 12,
+     "kind": "compare",
+     "original": "defect <= tol",
+     "mutated": "(defect < tol)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 586,
+     "column": 36,
+     "kind": "compare",
+     "original": "den > 0.0",
+     "mutated": "(den >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 586,
+     "column": 62,
+     "kind": "compare",
+     "original": "den > 0.0",
+     "mutated": "(den >= 0.0)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 586,
+     "column": 78,
+     "kind": "const",
+     "original": "1.0",
+     "mutated": "2.0",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 594,
+     "column": 51,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 595,
+     "column": 56,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "src/hexantk_v3": {
+   "module_blob": "e17cd75903408f053ca4b1c7c1434fb2299c15a3",
+   "tests": [
+    "test_engine_hex_v3",
+    "test_hex_timestep_contract.TestUnrepresentableBoundsRejected",
+    "test_hex_timestep_contract.TestBoundsRoundTowardZero",
+    "test_hex_timestep_contract.TestExactFromGivenReal",
+    "test_hex_timestep_contract.TestExactOperandsBeyondBinary64",
+    "test_hex_timestep_contract.TestEngineNanGates"
+   ],
+   "mutants": 385,
+   "counts": {
+    "KILLED": 377,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 8
+   },
+   "received": {
+    "other": 0,
+    "same": 7,
+    "none": 1
+   },
+   "survivors": [
+    {
+     "line": 175,
+     "column": 47,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 323,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 327,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 885,
+     "column": 13,
+     "kind": "call",
+     "original": "gc.collect()",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 900,
+     "column": 13,
+     "kind": "call",
+     "original": "gc.collect()",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1230,
+     "column": 54,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1238,
+     "column": 42,
+     "kind": "compare",
+     "original": "n_points > 1",
+     "mutated": "(n_points >= 1)",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 1253,
+     "column": 25,
+     "kind": "raise",
+     "original": "raise ValueError(\n                            f\"GAOT: largest ball radius {max_radius_abs} \"\n                            f\"exceeds domain diameter {diam}\"\n                        )",
+     "mutated": "pass",
+     "executed": false
+    }
+   ]
+  },
+  "stress_hex_v3": {
+   "module_blob": "0d1a68fa316aa59086347816872995c533985d60",
+   "tests": [
+    "test_stress_hex_v3"
+   ],
+   "mutants": 169,
+   "counts": {
+    "KILLED": 165,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 4
+   },
+   "received": {
+    "other": 0,
+    "same": 3,
+    "none": 1
+   },
+   "survivors": [
+    {
+     "line": 123,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise TypeError(\"metadata must be a mapping\")",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 126,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise TypeError(\"metadata must be a mapping\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 412,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ValueError(\"error_metric_name must be a non-empty string\")",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    },
+    {
+     "line": 414,
+     "column": 9,
+     "kind": "raise",
+     "original": "raise ValueError(\"baseline_case_id must be a non-empty string\")",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  },
+  "warmstart_utils_hex_v3": {
+   "module_blob": "370603f815c0cd9efb9787e9bcd4bdd021ed23d7",
+   "tests": [
+    "test_warmstart_utils_hex_v3",
+    "test_warmstart_utils_cov_hex_v3"
+   ],
+   "mutants": 63,
+   "counts": {
+    "KILLED": 62,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 1
+   },
+   "received": {
+    "other": 0,
+    "same": 1,
+    "none": 0
+   },
+   "survivors": [
+    {
+     "line": 174,
+     "column": 5,
+     "kind": "call",
+     "original": "origins.clear()",
+     "mutated": "pass",
+     "executed": true,
+     "received": "same"
+    }
+   ]
+  }
+ },
+ "total": {
+  "mutants": 10283,
+  "SURVIVED": 309,
+  "other": 17,
+  "same": 268,
+  "none": 24
+ }
+}

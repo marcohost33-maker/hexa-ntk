@@ -60,7 +60,8 @@ B. What the round changes
  B2 save_resume_raw checks checkpoint_semantics on every rank (it was checked on the main rank only).
  B3 load_raw(path, expected_semantics) has no default any more; None is the explicit waiver.
  B4 OperatorContext.validate: edge_index must be (2, E), of an integer dtype, with values in [0, N); boundary_mask must be bool, 1D or 2D.
- Callers: neither the toolkit nor the runner uses the _raw methods or load_raw (they write torch files). An outside caller that
+ Callers: neither the toolkit nor the runner uses the _raw methods or load_raw (they write torch files), and a code search over the
+ owner's repositories (default branches, 2026-12-25) finds only the mirror of this file in coworker-dde. An outside caller that
  passed tensors gets an error where it got an unusable file; one that called load_raw(path) has to name the kind.
 
 C. Checks

@@ -22,6 +22,21 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Ueberlebende Mutanten gemessen statt nur gelesen (`operator_mutants.py --explain`), lokale CI-Kette selbst getestet
+  (2026-12-25).** Kritische Durchsicht des eigenen Berichts zu #143. Dessen Satz, kein Ueberlebender verdecke eine fehlende Pruefung, war gelesen,
+  nicht gemessen, und in Einzelfaellen falsch.
+  _Werkzeug:_ `--explain` zeichnet auf, was die Tests aus dem Modul zurueckbekommen (Wert, Ausnahme, Argumente), mit und ohne Mutant, und
+  trennt "ein Test sah einen anderen Wert und blieb gruen" von "kein Test sah einen Unterschied". Grenzen im Docstring; zwei
+  unabhaengige Reviews (25 Befunde) eingearbeitet.
+  _Gefunden:_ (1) `scripts/ci_local.py`, erstmals gemessen: 137 von 602 Mutanten lebten, weil kein Test `run_chain` ausfuehrte; die Kette
+  haette mit einem roten Schritt gruen melden koennen. Jetzt 11, alle ohne anderes Verhalten. (2) Ein Unterlauf-Ausgang des CG-Loesers und
+  die zweite Zustandspruefung von `ntk_trajectory` waren ungetestet. Der Code war in allen drei Faellen richtig.
+  _Stand:_ 28 Dateien, 10 283 Mutanten, 309 leben: 17 mal sah ein Test einen anderen Wert (gelesen: Rundung, Startwerte von
+  Selbstpruefungen, Werte, die nur auf allen Raengen gleich sein muessen), 268 mal sah keiner einen Unterschied (nicht als
+  gleichwertig bewiesen), 24 mal lief die Stelle nicht im Testprozess. Der Runner ist mit allen seinen Tests gemessen (21 von 1315).
+  _Evidenz:_ `results/2026-12-25_operator-mutants-explain_local-gate.log`, `results/2026-12-25_operator-mutants-4.json` (alle
+  Ueberlebenden mit Messwert).
+
 - [x] **Engine-Runde: `_raw`-Checkpoints, `load_raw`, `OperatorContext` (2026-12-25).** Die beiden offenen Engine-Punkte
   (Befund 2026-12-25 und NR-Sweep 2026-11-10) sind umgesetzt; der Merge ist der Owner-Entscheid dazu.
   _Speichern:_ `save_best_model_checkpoint_raw`, `save_last_model_raw` und `save_resume_raw` schrieben mit `default=str`: ein Tensor wurde zu
@@ -57,7 +72,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Neu ist `src/toolkit/test_engine_hex_v3.py`; dabei zwei Fehler der Engine gefunden, behoben in der Engine-Runde (oben).
   _Geprueft und in Ordnung:_ `SOURCES.md` wurde auf main in der ganzen Historie nur verlaengert. Das Gate prueft das nicht selbst; es
   braeuchte dafuer die Historie, die der flache CI-Klon nicht hat.
-  _Nicht gemessen:_ `scripts/ci_local.py` (604 Mutanten). CUDA, NCCL und Windows nicht gelaufen.
+  `scripts/ci_local.py` ist im Eintrag darueber gemessen. CUDA, NCCL und Windows nicht gelaufen.
   _Evidenz:_ `results/2026-12-25_torch212-engine-gates_local-gate.log`, `results/2026-12-25_operator-mutants-3.json`.
 
 - [x] **AdamW nach `torch.compile` wurde im verteilten Lauf faelschlich abgelehnt (2026-12-24).** `torch.compile` setzt
