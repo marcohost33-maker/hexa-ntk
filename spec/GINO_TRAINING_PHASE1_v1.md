@@ -1,6 +1,7 @@
 # GINO_TRAINING_PHASE1_v1 — the pinned GINO through the training runner
 
-**Version:** 1.5 (2026-11-29; 1.0 of 2026-11-19, 1.1 added section 8a, 1.2 sharpened 8a: mechanism at
+**Version:** 1.6 (2026-12-25: the premise of section 8a holds for torch 2.6.0, the pin, and no longer
+for torch 2.12.1; the owner decision is unchanged; 1.5 of 2026-11-29; 1.0 of 2026-11-19, 1.1 added section 8a, 1.2 sharpened 8a: mechanism at
 source level, rounding control, emulated `init_sync=False`; 1.3 added option 4 of 8a, real views inside
 DDP's reducer, measured, not adopted; 1.4 records the owner decision on question 7: GINO is never trained
 data-parallel, and the runner refuses it with a typed error, section 8a; 1.5 after two Codex P2 findings
@@ -212,8 +213,8 @@ does not, and DDP's construction sync (`_sync_module_states` -> `_broadcast_coal
 complex parameters to the backend as they are. gloo's dtype dispatch has no complex case and
 raises "Invalid scalar type". The `gate` job confirms the premise with the official CPU wheel
 torch 2.6.0+cpu (the local measurements used the PyPI wheel 2.6.0+cu124 on the CPU). Already one rank reproduces it,
-so `TestRealBackend.test_ddp_on_gloo_refuses_the_complex_spectral_weights` pins the premise
-in the `gate` job (with a negative control: the same module with the complex parameters
+so `TestRealBackend.test_ddp_takes_the_complex_spectral_weights_only_if_gloo_broadcasts_them`
+pins the premise in the `gate` job (with a negative control: the same module with the complex parameters
 excluded from DDP is accepted). The same error with a complex `nn.Parameter` under DDP is
 reported by other users (PyTorch forum, "Error in DistributedDataParallel when parameters are
 torch.cfloat"; pytorch/pytorch#55375). NCCL was not run.
@@ -222,6 +223,16 @@ torch.cfloat"; pytorch/pytorch#55375). NCCL was not run.
 is not possible with the runner as it is. Phase 1 (D5: one CPU machine, one process) is not
 affected. Until version 1.3 the runner's `distributed=True` path was unchanged; since 1.4 it
 refuses GINO (next paragraph).
+
+**Another torch (measured 2026-12-25: torch 2.12.1+cu130 on the CPU, Python 3.12.3, neuraloperator 2.0.0;
+`results/2026-12-25_gino_ddp_gloo_torch212.json`, the same oracle, which therefore exits 1).** The premise is
+gone there: gloo broadcasts `complex64`, `DistributedDataParallel(GinoRunnerModule(...))` constructs on both
+ranks, and the backward pass runs through DDP's own reducer (part E). Parts B, C, D and F come out as before;
+the runner refuses GINO on every rank. Which release changed it was not determined, and a whole GINO training
+under plain DDP was not measured. So the technical reason for the decision below applies to torch 2.6.0 only;
+the decision stands until the owner takes it again. What changes at once under torch 2.12.1: a caller who
+wraps GINO in DDP without the runner no longer meets an error, so there only a call of
+`refuse_data_parallel` protects the decision.
 
 **Owner decision (2026-11-27, owner question 7 = (a)).** GINO is never trained data-parallel.
 Option 4 below stays documented as a measurement and is not implemented; options 1-3 likewise.
@@ -240,7 +251,7 @@ Implemented as a typed refusal instead of the backend's raw error:
   section 2, so a peer rank raises `PeerRankError` instead of hanging); with `distributed=False`
   and a DDP-wrapped model instead of the `ValueError` of that case.
 - The toolkit never builds `DistributedDataParallel` itself. `DistributedDataParallel(GinoRunnerModule(...))`
-  in a caller's code still meets gloo's `RuntimeError: Invalid scalar type` first; a caller that
+  in a caller's code still meets gloo's `RuntimeError: Invalid scalar type` first (torch 2.6.0); a caller that
   calls `ddp_hex_v3.refuse_data_parallel(model, what=...)` before wrapping gets the typed refusal
   instead. The premise test above stays as it is: it pins the backend behaviour, not the refusal.
 - Limit: the mark is on the instance `build_gino` returns and on `GinoRunnerModule`. A GINO

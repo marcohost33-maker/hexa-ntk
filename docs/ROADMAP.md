@@ -22,6 +22,59 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Ueberlebende Mutanten gemessen statt nur gelesen (`operator_mutants.py --explain`), lokale CI-Kette selbst getestet
+  (2026-12-25).** Kritische Durchsicht des eigenen Berichts zu #143. Dessen Satz, kein Ueberlebender verdecke eine fehlende Pruefung, war gelesen,
+  nicht gemessen, und in Einzelfaellen falsch.
+  _Werkzeug:_ `--explain` zeichnet auf, was die Tests aus dem Modul zurueckbekommen (Wert, Ausnahme, Argumente), mit und ohne Mutant, und
+  trennt "ein Test sah einen anderen Wert und blieb gruen" von "kein Test sah einen Unterschied". Grenzen im Docstring; zwei
+  unabhaengige Reviews (25 Befunde) eingearbeitet.
+  _Gefunden:_ (1) `scripts/ci_local.py`, erstmals gemessen: 137 von 602 Mutanten lebten, weil kein Test `run_chain` ausfuehrte; die Kette
+  haette mit einem roten Schritt gruen melden koennen. Jetzt 11, alle ohne anderes Verhalten. (2) Ein Unterlauf-Ausgang des CG-Loesers und
+  die zweite Zustandspruefung von `ntk_trajectory` waren ungetestet. Der Code war in allen drei Faellen richtig.
+  _Stand:_ 28 Dateien, 10 283 Mutanten, 309 leben: 17 mal sah ein Test einen anderen Wert (gelesen: Rundung, Startwerte von
+  Selbstpruefungen, Werte, die nur auf allen Raengen gleich sein muessen), 268 mal sah keiner einen Unterschied (nicht als
+  gleichwertig bewiesen), 24 mal lief die Stelle nicht im Testprozess. Der Runner ist mit allen seinen Tests gemessen (21 von 1315).
+  _Evidenz:_ `results/2026-12-25_operator-mutants-explain_local-gate.log`, `results/2026-12-25_operator-mutants-4.json` (alle
+  Ueberlebenden mit Messwert).
+
+- [x] **Engine-Runde: `_raw`-Checkpoints, `load_raw`, `OperatorContext` (2026-12-25).** Die beiden offenen Engine-Punkte
+  (Befund 2026-12-25 und NR-Sweep 2026-11-10) sind umgesetzt; der Merge ist der Owner-Entscheid dazu.
+  _Speichern:_ `save_best_model_checkpoint_raw`, `save_last_model_raw` und `save_resume_raw` schrieben mit `default=str`: ein Tensor wurde zu
+  seinem gedruckten Text (433 Zeichen statt 2000 Gewichte), der Bericht sagte `saved: True`. Bei der Arbeit daran gefunden und
+  schwerwiegender: JSON macht aus den Parameternummern eines Optimizer-Zustands Strings; torch laedt ihn dann ohne Fehler, aber
+  ohne Momentum. Jetzt `TypeError` mit der Stelle im Zustand, auf jedem Rang, bevor etwas gemerkt oder geschrieben wird.
+  `save_resume_raw` prueft auch die Semantik auf jedem Rang.
+  _Laden:_ `load_raw` hat keine Vorgabe fuer `expected_semantics` mehr; `None` ist der ausdrueckliche Verzicht (Muster SF-R46-01).
+  _`OperatorContext.validate`:_ `boundary_mask` muss `bool` und 1D oder 2D sein, `edge_index` (2, E), ganzzahlig und in `[0, N)`; ein
+  Index -1 haette still den letzten Punkt genommen.
+  Runner und Toolkit benutzen diese Methoden nicht. _Evidenz:_ `results/2026-12-25_engine-round_local-gate.log` (jeder Fall vorher und
+  nachher), Engine-Gate 51/51 und 26/26, 10 von 10 neuen Mutanten getoetet.
+
+- [x] **Runner unter torch 2.12.1, Lauf mit jedem eingebauten Optimizer, Messung von Engine, Gate-Skripten und
+  `phase1_protocol` (2026-12-25).** Kritische Durchsicht des Standes nach #141; gestapelt auf #142.
+  _Runner (`spec/DDP_RUNNER_v1.md` v1.12), jeder Fehler unter torch 2.6.0 und 2.12.1 rot reproduziert:_ (1) `torch.compile` vor dem Import
+  des Runners liess ihn jeden Optimizer, Scheduler und `GradScaler` ablehnen (0 von 43 Klassen zugelassen, jetzt 43). (2) Schon
+  `torch.compiler.set_stance("default")` liess jeden weiteren Schritt ablehnen; umgekehrt fiel eine nachtraeglich veraenderte Stance nicht
+  auf. (3) Zwei Luecken der Verhaltenspruefung: der Dynamo-Cache eines zugelassenen Wrappers und `param_groups` oder `state` in
+  einer eigenen Container-Klasse. (4) `LBFGS` und `SparseAdam` stehen auf der Liste der zugelassenen Optimizer, brachen aber immer im
+  ersten Schritt ab; ein Sparse-Gradient tat das mit jedem Optimizer. Alle drei werden jetzt mit Grund abgelehnt, die ersten beiden schon
+  beim Bauen. Die uebrigen 12 eingebauten Optimizer trainieren, jetzt je Klasse getestet.
+  _Testreihe unter torch 2.12.1:_ auf main zwei rote Tests (AdamW, behoben in #142; Praemisse "gloo nimmt keine komplexen
+  Tensoren", gilt nur fuer 2.6.0), jetzt gruen.
+  _Gates:_ `scripts/engine_gate.py` meldete unter `python -O` und `-OO` PASS, obwohl dann alle `assert` der Selftests und bei `-OO` auch
+  die Doctests fehlen (0/0); jetzt rot. In `scripts/verify_sources.py` eine tote Funktion entfernt.
+  _Gemessen mit `scripts/operator_mutants.py`, das jetzt auch Dateien ausserhalb des Toolkits nimmt (Ueberlebende vorher -> nachher):_
+  `verify_action_pins` 30 -> 6 von 102, `verify_sources` 30 -> 3 von 117, Engine 14 der ersten 50 -> 9 von 346 (alles vor ihren eigenen
+  Selftests), `phase1_protocol` 116 der ersten 939 -> 40 von 1345. Die uebrigen sind einzeln gelesen: ein Schalter, Grenzwert oder Hilfetext ohne
+  Pruefwirkung, kein beobachtbarer Unterschied oder eine exakte Gleitkommagrenze.
+  Der Code von `phase1_protocol` war richtig. Haeufigste Luecke: Tests verlangten bei einer Ablehnung nur die Fehlerklasse, so
+  dass der zufaellige Fehler einer spaeteren Zeile genuegte und die Pruefung selbst fehlen durfte. Sie verlangen jetzt den Grund.
+  Neu ist `src/toolkit/test_engine_hex_v3.py`; dabei zwei Fehler der Engine gefunden, behoben in der Engine-Runde (oben).
+  _Geprueft und in Ordnung:_ `SOURCES.md` wurde auf main in der ganzen Historie nur verlaengert. Das Gate prueft das nicht selbst; es
+  braeuchte dafuer die Historie, die der flache CI-Klon nicht hat.
+  `scripts/ci_local.py` ist im Eintrag darueber gemessen. CUDA, NCCL und Windows nicht gelaufen.
+  _Evidenz:_ `results/2026-12-25_torch212-engine-gates_local-gate.log`, `results/2026-12-25_operator-mutants-3.json`.
+
 - [x] **AdamW nach `torch.compile` wurde im verteilten Lauf faelschlich abgelehnt (2026-12-24).** `torch.compile` setzt
   seinen Wrapper per `setattr` auf `_init_group` jeder Optimizer-Klasse. In torch 2.12.1 erbt `AdamW` die Methode von
   `Adam`; der neue Eintrag galt als fremde Aenderung (`AdamW._init_group (added)`). In torch 2.6.0 (CI-Pin) hat jede
@@ -66,7 +119,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   nur ein Test, der die Antwort der Gegenseite vorgibt.
   _Negativ-Befund:_ Aequivalente Mutanten am Bytecode zu erkennen (Trivial Compiler Equivalence, in C 7 %) bringt in Python nichts: 0 von
   9024 Mutanten aus 26 Modulen uebersetzen in denselben Bytecode. Nicht eingebaut.
-  _Offen:_ `phase1_protocol` (1345 Mutanten; seine Testdatei braucht 75 s je Lauf) ist nicht gemessen. CUDA, Windows und NCCL nicht gelaufen.
+  _Offen (erledigt 2026-12-25, Eintrag oben):_ `phase1_protocol` (1345 Mutanten; seine Testdatei braucht 75 s je Lauf) ist nicht gemessen. CUDA, Windows und NCCL nicht gelaufen.
   _Evidenz:_ `results/2026-12-24_operator-mutants-2_local-gate.log`, `results/2026-12-24_operator-mutants-2.json`.
 
 - [x] **Systematische Operator-Mutanten und sechs Luecken der Mutationsprobe (2026-12-24, Lehre aus Digi PR #67-72 "Eigene
@@ -1344,21 +1397,24 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   (siehe oben): `numpy==2.5.3` im Testjob, wie in den Evidence-Lanes; inline wie `torch==2.6.0`,
   weil `requirements-dev.txt` laut Kopf nur Dev-Tools pinnt.
 
-- [ ] **Sparse-Gradienten im Runner (Befund 2026-11-10, vorbestehend).** Ein Modell mit
+- [x] ~~**Sparse-Gradienten im Runner.**~~ Entschieden und umgesetzt 2026-12-25 (Auftrag des Owners, offene Punkte
+  abzuarbeiten; klare Ablehnung statt eigener Norm, `spec/DDP_RUNNER_v1.md` v1.12, Eintrag unter Erledigt). Befund vom
+  2026-11-10: Ein Modell mit
   `nn.Embedding(sparse=True)` (von DDP unterstuetzt) bricht im ersten Schritt ab: `clip_grad_norm_`
   (torch 2.6.0) kennt `linalg_vector_norm` fuer `SparseCPU` nicht (`runner_hex_v3.py` `_apply_update`), und der
   Runner ruft es in jedem Schritt auf, auch mit `grad_clip_max_norm=inf`. Optionen: Norm ueber
   `grad.coalesce().values()` selbst berechnen, oder Sparse-Gradienten bei der Konstruktion klar ablehnen.
-  Owner-Entscheid; Phase 1 (GINO) braucht keine Sparse-Gradienten.
+  Phase 1 (GINO) braucht keine Sparse-Gradienten.
 
 - [x] **GINO unter DDP auf gloo nicht lauffaehig (entschieden 2026-11-27: GINO wird nie datenparallel trainiert, siehe unten; Befund 2026-11-23, Linux-Container, Python 3.12.3,
   torch 2.6.0, neuraloperator 2.0.0; `spec/GINO_TRAINING_PHASE1_v1.md` Abschnitt 8a).** Die Spec v1.0 fuehrte
   "DDP mit dem echten GINO" als nicht gelaufen und nahm an, es gehe, weil das Modul keinen Kollektiv-Aufruf
-  hinzufuegt. Gemessen: `DistributedDataParallel(GinoRunnerModule(...))` wirft auf jedem Rank schon bei der
+  hinzufuegt. Gemessen (torch 2.6.0; unter 2.12.1 gilt es nicht mehr, siehe Nachtrag 2026-12-25 am Ende dieses Punkts): `DistributedDataParallel(GinoRunnerModule(...))` wirft auf jedem Rank schon bei der
   Konstruktion `RuntimeError: Invalid scalar type` -- die zwei Spektralgewichte sind `complex64`-Parameter,
   DDP broadcastet bei der Konstruktion jeden Parameter, und gloo (torch 2.6.0) broadcastet keine komplexen
   Tensoren (All-Reduce geht). Schon 1 Rank reproduziert es: Praemissen-Test
-  `TestRealBackend.test_ddp_on_gloo_refuses_the_complex_spectral_weights` (mit Negativkontrolle) laeuft im
+  `TestRealBackend.test_ddp_on_gloo_refuses_the_complex_spectral_weights` (seit 2026-12-25
+  `test_ddp_takes_the_complex_spectral_weights_only_if_gloo_broadcasts_them`; mit Negativkontrolle) laeuft im
   `gate`-Job. Phase 1 ist nicht betroffen (D5: eine CPU-Maschine, ein Prozess). Gemessene Optionen fuer den
   Owner, keine uebernommen: (1) Gewicht per `parametrize` reell halten -- scheitert an tltorchs
   `FactorizedTensor`; (2) komplexe Gewichte aus DDP ausnehmen, einmal als reelle Sicht broadcasten,
@@ -1401,11 +1457,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   (`HEXANTK-DDP-REFUSED`) -- mit `distributed=True` (ohne und mit Prozessgruppe) und bei einem DDP-Modell mit
   `distributed=False`. Optionen 1-4 bleiben dokumentiert, keine umgesetzt. Offen bleibt nur: `DDP(...)` im
   Aufrufer-Code trifft weiter zuerst gloo; `ddp_hex_v3.refuse_data_parallel` davor aufrufen.
+  _Nachtrag 2026-12-25 (torch 2.12.1, CPU):_ Der technische Grund gilt nur fuer torch 2.6.0. Unter 2.12.1 konstruiert
+  `DDP(GinoRunnerModule)` auf zwei gloo-Ranks, und die Rueckwaertsrechnung laeuft durch DDPs eigenen Reducer. Der Entscheid
+  steht, der Runner lehnt GINO unter jeder Version ab. Neu ist nur: Wer GINO dort ohne Runner in DDP huellt, bekommt keinen
+  Fehler mehr. _Evidenz:_ `results/2026-12-25_gino_ddp_gloo_torch212.json`, Spec Abschnitt 8a.
 
-- [ ] **Engine `load_raw(expected_semantics=None)` ueberspringt die Semantik-Pruefung (NR-Sweep
-  2026-11-10).** Gleiches Muster wie SF-R46-01 (Typverwechslung last/best/resume nur geprueft, wenn der
-  Aufrufer es verlangt). Nicht geaendert: `src/hexantk_v3.py` ist kanonisch und wird nach coworker-dde
-  gespiegelt (Issue #74); eine Aenderung braucht den Spiegel-Lauf. Owner-Entscheid.
+- [ ] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hat hier Blob e17cd75, in
+  coworker-dde noch c22affb. Dieselben Bytes dorthin uebernehmen (Issue #74), danach den Blob-Stand in `AGENTS.md` nachtragen. Eigenes
+  Repo, eigener PR, eigener Entscheid.
 
 ## Zurueckgestellt (bewusst, mit Begruendung)
 

@@ -789,6 +789,7 @@ class TestMetricSpecV4(unittest.TestCase):
         forecast_only = evaluate_rollout_v4(
             pred, target, spec=MetricSpecV4(exclude_initial_state=False))
         self.assertGreater(forecast_only["aggregated_mean_nrmse"], 0.0)
+        self.assertEqual(forecast_only["num_timesteps"], 3)  # the time axis (3), not the batch (2)
 
     def test_semantics_label_follows_aggregation(self) -> None:
         x = torch.ones((3, 2, 4, 1), dtype=torch.float64)

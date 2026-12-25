@@ -190,6 +190,12 @@ class TestCodexFollowup76(unittest.TestCase):
         self.assertGreater(np.abs(result.kernel).max(), 0.0)
         self.assertAlmostEqual(result.float32_relative_deviation, 1.0, places=12)
 
+    def test_the_directions_of_the_difference_check_come_from_seed_zero_unless_asked(self) -> None:
+        model = Tanh(RNG.standard_normal((M, 4)))
+        default, zero, one = (_run(model, **kw).fd_relative_error for kw in ({}, {"seed": 0}, {"seed": 1}))
+        self.assertEqual(default, zero)
+        self.assertNotEqual(default, one)
+
     def test_relative_deviation_contract(self) -> None:
         ref = np.array([[2.0, 1.0], [1.0, 3.0]])
         self.assertEqual(pn._relative_deviation(ref, ref), 0.0)

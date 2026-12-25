@@ -1543,6 +1543,182 @@ class TestBehaviourGuardR12(unittest.TestCase):
             self._refused(opt, r"SGD\.zero_grad \(added\)")
         self._admitted(opt)
 
+    def test_admission_does_not_depend_on_what_ran_before_the_import(self) -> None:
+        # torch.compile before the import left closures over a DisableContext in the held graph:
+        # every class was refused as an unheld carrier (torch 2.6.0 and 2.12.1). In torch 2.12.1 the
+        # first AdamW also got a step entry of its own (AdamW.step (added)) without any torch.compile.
+        # Both need a fresh process: in this one other tests have wrapped the classes already.
+        import subprocess
+        import sys
+
+        code = """if True:
+            import json, sys
+            sys.path.insert(0, sys.argv[1])
+            import torch
+            if sys.argv[2] == "compiled":
+                torch.compile(lambda x: x + 1, backend="eager")(torch.ones(2))
+            import runner_hex_v3 as r
+            def verdict(cls):
+                opt = cls([torch.nn.Parameter(torch.ones(2))], lr=0.1)
+                try:
+                    r._admit_behaviour(opt, r._TRUSTED_OPTIMIZERS, "o")
+                except r.DistributedContractError as exc:
+                    return str(exc)
+                return "admitted"
+            classes = sorted(r._TRUSTED_OPTIMIZERS, key=lambda c: c.__name__ != "AdamW")
+            fresh = {c.__name__: verdict(c) for c in classes}
+            sys.modules["torch.optim.sgd"]._single_tensor_sgd = lambda *a, **k: None
+            print(json.dumps([fresh, verdict(torch.optim.SGD), verdict(torch.optim.Adagrad)]))
+        """
+        jobs = {
+            case: subprocess.Popen([sys.executable, "-W", "ignore", "-c", code, str(Path(__file__).resolve().parent),
+                                    case], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            for case in ("plain", "compiled")
+        }
+        for case, job in jobs.items():
+            stdout, stderr = job.communicate(timeout=240)
+            with self.subTest(case):
+                self.assertEqual(job.returncode, 0, stderr[-2000:])
+                fresh, patched, other = json.loads(stdout.splitlines()[-1])
+                self.assertEqual(fresh, {cls.__name__: "admitted" for cls in _TRUSTED_OPTIMIZERS})
+                self.assertIn("_single_tensor_sgd", patched)  # negative control: the graph still sees a change
+                self.assertEqual(other, "admitted")
+
+    def test_a_stance_that_leaves_disabled_functions_alone_is_admitted(self) -> None:
+        # torch.compiler.set_stance binds a new object each time: held by identity, even
+        # set_stance("default") refused every later step.
+        import torch._dynamo.eval_frame as eval_frame
+
+        opt, verdicts = self._opt(), {}
+        with mock.patch.object(eval_frame, "_stance", eval_frame._stance):  # restores the global afterwards
+            torch.compiler.set_stance("default")
+            self._admitted(opt)
+            for name in ("default", "force_eager", "fail_on_recompile", "eager_on_recompile",
+                         "eager_then_compile", "aot_eager_then_compile"):
+                eval_frame._stance = eval_frame.DynamoStance(name)
+                try:
+                    off = eval_frame._callback_from_stance(None) is None  # what torch does with a disabled function
+                except RuntimeError:  # a stance this torch does not know
+                    continue
+                verdicts[name] = off
+                with self.subTest(stance=name):
+                    if off:
+                        self._admitted(opt)
+                    else:
+                        self._refused(opt, r"global _stance \(changed in place\)")
+            eval_frame._stance = eval_frame.DynamoStance("force_eager", backend="eager")
+            self._admitted(opt)  # a forced backend replaces a compiler callback, and a disabled function has none
+        self.assertEqual({k: verdicts[k] for k in ("default", "force_eager", "eager_on_recompile")},
+                         {"default": True, "force_eager": True, "eager_on_recompile": False})
+        self._admitted(opt)
+
+    def test_a_stance_changed_in_place_or_through_its_class_is_refused(self) -> None:
+        import torch._dynamo.eval_frame as eval_frame
+
+        class Sly(str):  # reads "default", compares as another stance
+            __hash__ = str.__hash__
+
+            def __eq__(self, other: object) -> bool:
+                return other == "eager_on_recompile" or super().__eq__(other)
+
+        opt = self._opt()
+        for attr, value in (("stance", "eager_on_recompile"), ("skip_guard_eval_unsafe", True), ("stance", 1),
+                            ("skip_guard_eval_unsafe", 0), ("stance", Sly("default"))):
+            with self.subTest(attr=attr, value=value), mock.patch.object(eval_frame._stance, attr, value):
+                self._refused(opt, r"global _stance \(changed in place\)")
+        for value in (None, types.SimpleNamespace(stance="default", skip_guard_eval_unsafe=False)):
+            with self.subTest(value=value), mock.patch.object(eval_frame, "_stance", value):
+                self._refused(opt, r"global _stance \(changed in place\)")
+        with mock.patch.object(eval_frame.DynamoStance, "stance", property(lambda self: "eager_on_recompile")):
+            self._refused(opt, r"DynamoStance\.stance \(added\)")
+        self._admitted(opt)
+
+    def test_the_dynamo_cache_of_an_admitted_wrapper_is_checked(self) -> None:
+        # torch._disable_dynamo's inner function calls fn.__dynamo_disable instead of fn. With a
+        # genuine wrapper in its cell the held function's own cache is not the one that is called.
+        from torch._dynamo import disable
+
+        opt, calls = self._opt(), []
+        inner = torch.optim.Optimizer.__dict__["zero_grad"]
+        cell = dict(zip(inner.__code__.co_freevars, inner.__closure__))["fn"]
+        held = cell.cell_contents
+        opt.zero_grad()  # torch fills held.__dynamo_disable, functools.wraps copies it below
+        self.addCleanup(setattr, cell, "cell_contents", held)
+        cell.cell_contents = wrapper = disable(held)
+        self.assertIn("__dynamo_disable", vars(wrapper))
+        self._admitted(opt)
+        for case, cache, admitted in (
+            ("the wrapper itself", wrapper, True),
+            ("another genuine wrapper", disable(held), True),
+            ("a foreign function", lambda *a, **k: calls.append(1), False),
+            ("a genuine wrapper of a foreign function", disable(lambda *a, **k: calls.append(1)), False),
+        ):
+            vars(wrapper)["__dynamo_disable"] = cache
+            with self.subTest(case):
+                calls.clear()
+                opt.zero_grad()
+                self.assertEqual(calls, [] if admitted else [1])  # premise: the cache is what runs
+                if admitted:
+                    self._admitted(opt)
+                else:
+                    self._refused(opt, r"zero_grad closure cell \(changed in place\)")
+        # the cache of a wrapper further in counts too, and a cache that ends nowhere is refused
+        second = disable(lambda: None)
+        vars(second)["__dynamo_disable"] = second
+        vars(wrapper)["__dynamo_disable"] = second
+        self._refused(opt, r"zero_grad closure cell \(changed in place\)")
+
+    def test_state_in_containers_of_another_type_is_refused(self) -> None:
+        # Such a container can hand step() other values than state_dict() exports.
+        import collections
+
+        class Hot(dict):
+            def __getitem__(self, key: str) -> Any:
+                return 100.0 if key == "lr" else super().__getitem__(key)
+
+        class Params(list):
+            pass
+
+        def group(kind: type) -> Callable[[Any], None]:
+            return lambda opt: opt.param_groups.__setitem__(0, kind(opt.param_groups[0]))
+
+        def entry(opt: Any) -> None:
+            opt.state[opt.param_groups[0]["params"][0]] = Hot()
+
+        def params(opt: Any) -> None:
+            opt.param_groups[0]["params"] = Params(opt.param_groups[0]["params"])
+
+        plain, hot = self._opt(), self._opt()
+        group(Hot)(hot)
+        self.assertEqual(_state_digest(plain.state_dict()), _state_digest(hot.state_dict()))  # premise: equal state,
+        self.assertEqual((plain.param_groups[0]["lr"], hot.param_groups[0]["lr"]), (0.1, 100.0))  # another rate read
+        for case, change, what in (
+            ("group", group(Hot), "param_groups"),
+            ("groups", lambda opt: setattr(opt, "param_groups", tuple(opt.param_groups)), "param_groups"),
+            ("params", params, "param_groups"),
+            ("state", lambda opt: setattr(opt, "state", {}), "state"),
+            ("factory", lambda opt: setattr(opt, "state", collections.defaultdict(Hot)), "state"),
+            ("entry", entry, "state"),
+        ):
+            with self.subTest(case):
+                opt = self._opt()
+                change(opt)
+                self._refused(opt, rf"keeps {what} in containers of another type")
+        both = self._opt()
+        group(Hot)(both)
+        both.state = {}
+        self._refused(both, "keeps param_groups and state in")
+        ordered = self._opt()
+        group(collections.OrderedDict)(ordered)
+        self._admitted(ordered)
+        for cls in _TRUSTED_OPTIMIZERS:  # what torch builds, fills and loads stays admitted
+            with self.subTest(optimizer=cls.__name__):
+                _, opt, closure, _ = _build_optimizer(cls, 0.1)
+                opt.step(closure)
+                self._admitted(opt)
+                opt.load_state_dict(opt.state_dict())
+                self._admitted(opt)
+
 
 class TestCarriersWP3(unittest.TestCase):
     """WP3 (v1.6): an object that calls a function it carries -- functools.partial,
@@ -1655,6 +1831,17 @@ class TestCarriersWP3(unittest.TestCase):
         wrapped.__code__ = self._other_code()
         self.assertEqual(cached(), -1)  # premise: the cache wrapper runs the changed code
         self.assertEqual(self._problems(graph, reach), ["__code__"])
+
+    def test_a_disable_context_is_held_with_its_callback(self) -> None:
+        # torch.compile before the import of the runner puts one into the held closures (v1.12)
+        from torch._dynamo.eval_frame import DisableContext
+
+        for change in (lambda c: setattr(c, "callback", print), lambda c: delattr(c, "callback")):
+            context = DisableContext()
+            graph, reach = self._held(context(self._fn(1)))
+            self.assertIn(id(context), reach)
+            change(context)
+            self.assertEqual(self._problems(graph, reach), ["func"])
 
     def test_carrier_that_carries_itself_is_held_without_recursion(self) -> None:
         part = functools.partial(self._fn(1))

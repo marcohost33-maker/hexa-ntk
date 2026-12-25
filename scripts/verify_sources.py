@@ -109,11 +109,6 @@ def parse_rows(text: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def parse_toolkit_rows(text: str) -> dict[str, str]:
-    """filename -> erwarteter SHA16 (nur src/toolkit-Zeilen; Rueckwaerts-API)."""
-    return parse_rows(text)["src/toolkit"]
-
-
 def _git(root: pathlib.Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     # stdin=DEVNULL: an inherited, invalid stdin handle (e.g. under pytest on
     # Windows) otherwise makes Popen fail with OSError before git even runs.

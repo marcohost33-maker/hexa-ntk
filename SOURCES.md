@@ -1326,3 +1326,25 @@
 | CCF532F44FD694C8 | 2026-12-24 20:43 | scripts | 618 mutants (+5): torch's wrapper on a class that inherits the method: mutation_probe.py |
 | 118AD8759AE78AC2 | 2026-12-24 20:43 | src/toolkit | AdamW after torch.compile no longer refused (torch 2.12.1 adds _init_group to a class that inherits it): runner_hex_v3.py |
 | 973BB50B5BA08BA6 | 2026-12-24 20:43 | src/toolkit | wrapper of the inherited method admitted, of a foreign or overridden function refused; every optimizer after torch.compile: test_ddp_hex_v3.py |
+| AE6A0FE2AE9080DB | 2026-12-25 08:06 | scripts | refuses python -O and an empty doctest run (the selftests are assert statements): engine_gate.py |
+| 0160DC8F0BE8AEE8 | 2026-12-25 12:57 | scripts | 715 mutants (+97): runner v1.12, gate scripts, engine, phase1_protocol, operator_mutants --explain, local chain: mutation_probe.py |
+| 239470CB1F3732AE | 2026-12-25 12:30 | scripts | takes any file of the repository by its path from the root; --explain measures what the tests received from each survivor (values and arguments, noise masked part by part): operator_mutants.py |
+| A5FDD597D5E58737 | 2026-12-25 07:59 | scripts | parse_toolkit_rows removed (no caller): verify_sources.py |
+| 363D7C7CF49C1DA4 | 2026-12-25 08:01 | spec | v1.12: compile before import, stance held by effect, dynamo cache and containers checked, LBFGS, SparseAdam and sparse gradients refused: DDP_RUNNER_v1.md |
+| 7F13F0111ADCA28B | 2026-12-25 08:03 | spec | v1.6: under torch 2.12.1 gloo takes the complex weights; decision unchanged: GINO_TRAINING_PHASE1_v1.md |
+| 873C7ADDDFDA8C7A | 2026-12-25 07:48 | src/toolkit | v1.12: compile before import, stance held by effect, dynamo cache and containers checked, LBFGS, SparseAdam and sparse gradients refused: runner_hex_v3.py |
+| 10541F070FA34583 | 2026-12-25 09:27 | src/toolkit | survivors of operator_mutants in verify_action_pins: test_actions_supply_chain.py |
+| C11241A6CD4F3062 | 2026-12-25 10:47 | src/toolkit | --explain: the number of timesteps of a forecast-only run is asserted: test_benchmark_hex_v3.py |
+| 952D41CC22C04BEF | 2026-12-25 12:48 | src/toolkit | the local chain is run by a test for the first time (exit code, selection, environment), each refusal of the workflow reader by its own reason: test_ci_parity.py |
+| C96C2B7B1822A7B9 | 2026-12-25 07:52 | src/toolkit | compile before import, stances, foreign dynamo cache, foreign containers: test_ddp_hex_v3.py |
+| 699D9250AF899A53 | 2026-12-25 12:34 | src/toolkit | new: tests of the engine, of what its _raw checkpoints refuse and of its gate under python -O: test_engine_hex_v3.py |
+| 3F9A93150C7E1F68 | 2026-12-25 07:50 | src/toolkit | the gloo premise is asked of the installed torch instead of assumed: test_gino_training_hex_v3.py |
+| 989606E568555BA9 | 2026-12-25 12:55 | src/toolkit | --explain: stagnation after fifty checks, one scale for both residual checks, zero iterations at x0, an underflow only the true residual sees: test_hex_fv_solver_hex_v3.py |
+| 186CE0A29D5701D9 | 2026-12-25 12:47 | src/toolkit | --explain: a state that changed after the check is refused for its dtype: test_ntk_trajectory_hex_v3.py |
+| 89725813017B84BD | 2026-12-25 12:30 | src/toolkit | files outside the toolkit, refused paths, --explain (values and arguments compared part by part, order, state left behind, control run): test_operator_mutants.py |
+| 3009955CB03FFB39 | 2026-12-25 10:47 | src/toolkit | --explain: the default seed of the difference check: test_param_ntk_hex_v3.py |
+| A9102D32A552FAB6 | 2026-12-25 10:33 | src/toolkit | survivors of operator_mutants: each refusal by its own reason, provenance against a second computation, limits, git state; all classes run when the file is started directly: test_phase1_protocol_hex_v3.py |
+| 028A5D5CFD01AD3C | 2026-12-25 10:47 | src/toolkit | --explain: both ends of the allowed range of default_flips_total: test_preapproval_pr91_contract_v2.py |
+| D8D8B03ABEBA3326 | 2026-12-25 10:52 | src/toolkit | --explain: _i1_level_holds answers True or False, never None: test_reference_case_hex_v3.py |
+| 452E52DF6624D225 | 2026-12-25 07:55 | src/toolkit | every built-in optimizer trains or is refused at construction, sparse gradients name the parameter: test_runner_hex_v3.py |
+| 418734677E9C88B3 | 2026-12-25 07:58 | src/toolkit | survivors of operator_mutants in verify_sources: test_verify_sources_gate.py |

@@ -392,6 +392,46 @@ class BestCheckpointPolicy:
 # ============================================================================
 
 
+def _require_json_state(value: Any, where: str) -> None:
+    """Raise TypeError unless a JSON file gives ``value`` back as it is.
+
+    The ``_raw`` checkpoints once wrote ``str(value)`` for everything JSON has
+    no word for: a tensor became its printed text, shortened to "..." above
+    about 1000 values, and the report said ``saved: True``. A key that is not a
+    string becomes one: the state of a torch optimizer (keys 0, 1, ...) then
+    loads without an error and without its momentum. A tuple comes back as a
+    list, the one conversion that is accepted.
+
+    >>> _require_json_state({"w": [1.0, None, (True, "a")]}, "state")
+    >>> _require_json_state({"state": {0: 1.0}}, "state")
+    Traceback (most recent call last):
+        ...
+    TypeError: state['state'] has the key 0 (int); JSON would give back '0'
+    """
+    if value is None or isinstance(value, (str, int, float)):  # bool is an int
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(
+                    f"{where} has the key {key!r} ({type(key).__name__}); "
+                    f"JSON would give back {str(key)!r}"
+                )
+            _require_json_state(item, f"{where}[{key!r}]")
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            # numbers first: the path is text that only an error needs
+            if not isinstance(item, (int, float)):
+                _require_json_state(item, f"{where}[{index}]")
+    else:
+        raise TypeError(
+            f"{where} is a {type(value).__module__}.{type(value).__qualname__}; "
+            f"a _raw checkpoint is JSON and cannot give it back. Convert it "
+            f"(e.g. .tolist()) or use AtomicCheckpointWriter."
+            f"save_torch_payload_atomic"
+        )
+
+
 class CheckpointIntegrationManager:
     """Canonical checkpoint manager merging Doc1 (class + BestPolicy) and
     Doc2 (EMA, FailureSignature, DDP guard).
@@ -442,7 +482,8 @@ class CheckpointIntegrationManager:
         ema_state_dict: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Save best model if metric improved. "raw" variant: no torch
-        dependency -- saves via JSON bytes for portability.
+        dependency -- saves via JSON bytes for portability. The states may
+        hold only what JSON gives back (see ``_require_json_state``).
 
         Returns a report dict with 'saved': bool, 'path': str (or None),
         'is_improvement': bool, 'best_metric': float.
@@ -450,7 +491,11 @@ class CheckpointIntegrationManager:
         Raises ValueError on every rank, before any state change, if
         ``metric_value`` is not a finite real number (issue #129): a NaN
         first observation became the best and then blocked every later one.
+        TypeError, likewise on every rank, if a state is not JSON.
         """
+        _require_json_state(model_state_dict, "model_state_dict")
+        _require_json_state(extra, "extra")
+        _require_json_state(ema_state_dict, "ema_state_dict")
         metric_value = _finite_metric_value(metric_value)
         if not self.is_main_process:
             return {"saved": False, "path": None, "is_improvement": False,
@@ -477,7 +522,7 @@ class CheckpointIntegrationManager:
             payload["ema_state_dict"] = ema_state_dict
         # serialize + atomic write
         target = self.output_dir / f"best_{metric_name}.json"
-        blob = json.dumps(payload, default=str).encode("utf-8")
+        blob = json.dumps(payload).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         self._best_metric[metric_name] = float(metric_value)
         self._best_epoch[metric_name] = int(epoch)
@@ -487,7 +532,11 @@ class CheckpointIntegrationManager:
     def save_last_model_raw(
         self, *, model_state_dict: Dict[str, Any], epoch: int,
     ) -> Dict[str, Any]:
-        """Save the latest model (overwrite); semantically distinct from resume."""
+        """Save the latest model (overwrite); semantically distinct from resume.
+
+        TypeError on every rank if the state is not JSON.
+        """
+        _require_json_state(model_state_dict, "model_state_dict")
         if not self.is_main_process:
             return {"saved": False, "reason": "not_main"}
         payload = {
@@ -499,32 +548,42 @@ class CheckpointIntegrationManager:
             "model_state_dict": model_state_dict,
         }
         target = self.output_dir / "last.json"
-        blob = json.dumps(payload, default=str).encode("utf-8")
+        blob = json.dumps(payload).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         return {"saved": True, "path": str(target)}
 
     def save_resume_raw(
         self, *, resume_payload: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Save a pre-built resume payload. Must have correct semantics tag."""
-        if not self.is_main_process:
-            return {"saved": False, "reason": "not_main"}
+        """Save a pre-built resume payload. Must have correct semantics tag.
+
+        Both refusals (tag, content that is not JSON) come on every rank: one
+        rank that raises alone leaves the others waiting for it.
+        """
         sem = resume_payload.get("checkpoint_semantics")
         if sem != "resume_full":
             raise ValueError(
                 f"save_resume_raw: payload has semantics {sem!r}, must be "
                 f"'resume_full' (use build_resume_payload)"
             )
+        _require_json_state(resume_payload, "resume_payload")
+        if not self.is_main_process:
+            return {"saved": False, "reason": "not_main"}
         target = self.output_dir / "resume_last.json"
-        blob = json.dumps(resume_payload, default=str).encode("utf-8")
+        blob = json.dumps(resume_payload).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         return {"saved": True, "path": str(target)}
 
     def load_raw(
         self, checkpoint_path: Union[str, Path],
-        expected_semantics: Optional[str] = None,
+        expected_semantics: Optional[str],
     ) -> Dict[str, Any]:
-        """Load a JSON checkpoint and validate semantics."""
+        """Load a JSON checkpoint and validate semantics.
+
+        ``expected_semantics`` has no default: a caller that leaves it out
+        would skip the check without knowing. ``None`` is the explicit waiver
+        (to look at a file of unknown kind).
+        """
         with open(checkpoint_path, "r") as f:
             payload = json.load(f)
         sem = payload.get("checkpoint_semantics")
@@ -1077,9 +1136,10 @@ class OperatorContext:
     Shapes / constraints:
       - x: (batch, n_points, d_in)
       - coords: (batch, n_points, d_space) OR (n_points, d_space) if shared
-      - edge_index: optional (2, n_edges) int tensor for graph ops
+      - edge_index: optional (2, n_edges) int tensor for graph ops, values
+        in [0, n_points)
       - sdf: optional (batch, n_query_points) or (n_query_points,)
-      - boundary_mask: optional same shape as coords
+      - boundary_mask: optional bool, (batch, n_points) or (n_points,)
       - shared_geometry: True if geometry is constant across batch
     """
     x: NDArray
@@ -1146,6 +1206,18 @@ class OperatorContext:
         # GNO specific: require edge_index
         if operator_type == OperatorType.GNO and self.edge_index is None:
             raise ValueError("GNO requires edge_index")
+        if self.edge_index is not None:
+            edges = self.edge_index
+            if edges.ndim != 2 or edges.shape[0] != 2:
+                raise ValueError(f"edge_index must be (2, E), got shape {edges.shape}")
+            if not np.issubdtype(edges.dtype, np.integer):
+                raise ValueError(f"edge_index must have an integer dtype, got {edges.dtype}")
+            # a negative index would silently take a point from the end
+            if edges.size and (edges.min() < 0 or edges.max() >= n_points):
+                raise ValueError(
+                    f"edge_index must lie in [0, {n_points}), got "
+                    f"[{edges.min()}, {edges.max()}]"
+                )
         # GAOT specific: require gaot_config and sensible radii for this domain
         if operator_type == OperatorType.GAOT:
             if self.gaot_config is None:
@@ -1206,8 +1278,14 @@ class OperatorContext:
                     )
             else:
                 raise ValueError(f"sdf must be 1D or 2D, got {self.sdf.ndim}D")
-        # boundary_mask shape check
+        # boundary_mask dtype and shape check
         if self.boundary_mask is not None:
+            # 0/1 as integers would select points 0 and 1 instead of masking
+            if self.boundary_mask.dtype != np.bool_:
+                raise ValueError(
+                    f"boundary_mask must have dtype bool, got "
+                    f"{self.boundary_mask.dtype}"
+                )
             if self.boundary_mask.ndim == 1:
                 if self.boundary_mask.shape[0] != n_points:
                     raise ValueError(
@@ -1220,6 +1298,11 @@ class OperatorContext:
                         f"boundary_mask 2D shape must be (B, N), got "
                         f"{self.boundary_mask.shape}"
                     )
+            else:
+                raise ValueError(
+                    f"boundary_mask must be 1D or 2D, got "
+                    f"{self.boundary_mask.ndim}D"
+                )
 
 
 # ============================================================================

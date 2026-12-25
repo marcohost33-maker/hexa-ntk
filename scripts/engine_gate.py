@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """engine_gate.py — exit-korrektes Gate fuer die v3-Engine.
 
-Hintergrund: `python src/hexantk_v3.py` exitet IMMER mit 0, weil der
-__main__-Block den Rueckgabewert von run_all_tests() nicht auswertet. Fuer ein
-echtes CI-Gate (Exit != 0 bei Fehlern) wird die Engine hier als Modul importiert
-und Doctests + Selftests werden ausgewertet — ohne die Engine-Datei zu
-editieren (AGENTS.md §Project: Pflegeort der Engine offen, Issue #74).
+Importiert die Engine als Modul und wertet Doctests und Selftests aus, ohne die
+Engine-Datei zu editieren (Spiegel-Regel, AGENTS.md §Project). Seit #77 beendet
+sich auch ``python src/hexantk_v3.py`` bei einem Fehler mit != 0; dieses Gate
+prueft zusaetzlich, dass ueberhaupt etwas geprueft wurde: ``python -O`` entfernt
+jedes ``assert`` der Selftests und ``-OO`` auch die Doctests, beide Laeufe
+meldeten bis 2026-12-25 PASS (0/0 Doctests).
 
 Lauf: python scripts/engine_gate.py   (aus dem Repo-Root)
 """
@@ -16,19 +17,26 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "src"))
 
-import hexantk_v3 as engine  # noqa: E402  (Pfad muss vor dem Import gesetzt sein)
 
-doctest_result = doctest.testmod(engine, verbose=False)
-selftests_ok = engine.run_all_tests()
-doctests_ok = doctest_result.failed == 0
-overall_ok = selftests_ok and doctests_ok
+def main() -> int:
+    if sys.flags.optimize:
+        print("[ENGINE-GATE] python -O/PYTHONOPTIMIZE strips the asserts the selftests consist of | overall=FAIL")
+        return 1
+    sys.path.insert(0, str(ROOT / "src"))
+    import hexantk_v3 as engine  # der Pfad muss vor dem Import gesetzt sein
 
-attempted = doctest_result.attempted
-passed = attempted - doctest_result.failed
-print(
-    f"\n[ENGINE-GATE] doctests {passed}/{attempted} | "
-    f"selftests_ok={selftests_ok} | overall={'PASS' if overall_ok else 'FAIL'}"
-)
-sys.exit(0 if overall_ok else 1)
+    doctest_result = doctest.testmod(engine, verbose=False)
+    selftests_ok = engine.run_all_tests()
+    attempted = doctest_result.attempted
+    passed = attempted - doctest_result.failed
+    overall_ok = selftests_ok and attempted > 0 and passed == attempted
+    print(
+        f"\n[ENGINE-GATE] doctests {passed}/{attempted} | "
+        f"selftests_ok={selftests_ok} | overall={'PASS' if overall_ok else 'FAIL'}"
+    )
+    return 0 if overall_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

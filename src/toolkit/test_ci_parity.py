@@ -9,15 +9,20 @@ more run line, a changed line, a moved working directory or env turns the guard 
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import importlib.metadata
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOWS = _ROOT / ".github" / "workflows"
@@ -162,6 +167,7 @@ class TestParity(unittest.TestCase):
             ("hash inside a word", "echo a#b", [(1, "echo a#b")]),
             ("quoted blanks kept", "echo \"a  #  b\"  'c  d'", [(1, "echo \"a  #  b\" 'c  d'")]),
             ("escaped quote", "echo \"q\\\" # still quoted\" x", [(1, "echo \"q\\\" # still quoted\" x")]),
+            ("escaped quote at a line's end", "echo \"a\\\"\n  b\"", [(1, "echo \"a\\\"\n  b\"")]),
             ("escaped hash", "echo \\# not a comment", [(1, "echo \\# not a comment")]),
             ("continuation", "pip install \\\n    numpy\necho b", [(1, "pip install numpy"), (3, "echo b")]),
             ("continuation glues", "a\\\nb", [(1, "ab")]),
@@ -170,6 +176,9 @@ class TestParity(unittest.TestCase):
             ("heredoc", "cat <<'E'\n  x  # c\nE\necho z", [(1, "cat <<'E'\n  x  # c\nE"), (4, "echo z")]),
             ("dash heredoc", "cat <<-E\n\t x\n\tE", [(1, "cat <<-E\n\t x\nE")]),
             ("here-string", "cat <<<'a  b'", [(1, "cat <<<'a  b'")]),
+            ("backslash before the closing quote's line end", "echo \"a\\\nb\"", [(1, "echo \"a\\\nb\"")]),
+            ("continuation at the end", "echo a \\", [(1, "echo a")]),
+            ("heredoc in a pipe", "cat <<E|sort\nb\nE", [(1, "cat <<E|sort\nb\nE")]),
             ("expression in quotes", "echo \"${{ matrix.n }}\" \"${x}\"", [(1, "echo \"${{ matrix.n }}\" \"${x}\"")]),
         )
         for label, script, units in cases:
@@ -177,13 +186,19 @@ class TestParity(unittest.TestCase):
                 self.assertEqual(ci.shell_units(script), units)
 
     def test_shell_units_fail_closed(self):
-        for label, script in (("ansi-c quote", "echo $'a\\tb'"), ("subst in quotes", "echo \"$(date)\""),
-                              ("backtick in quotes", "echo \"`date`\""), ("nested quotes", "echo \"${x:-\"a\"}\""),
-                              ("glued delimiter", "cat <<EOF\"x\"\nEOFx"), ("escaped delimiter", "cat <<\\EOF\nEOF"),
-                              ("open quote", "echo \"open"), ("heredoc without end", "cat <<EOF\nx"),
-                              ("arithmetic shift", "echo $(( 1 << 2 ))")):
+        for label, script, message in (
+                ("ansi-c quote", "echo $'a\\tb'", "ANSI-C quoting"),
+                ("subst in quotes", "echo \"$(date)\"", "command substitution inside double quotes"),
+                ("backtick in quotes", "echo \"`date`\"", "command substitution inside double quotes"),
+                ("nested quotes", "echo \"${x:-\"a\"}\"", r"quotes inside a quoted \$\{"),
+                ("expansion without its end", "echo \"${x\"", r"quotes inside a quoted \$\{"),
+                ("glued delimiter", "cat <<EOF\"x\"\nEOFx", "heredoc without a plain delimiter word"),
+                ("escaped delimiter", "cat <<\\EOF\nEOF", "heredoc without a plain delimiter word"),
+                ("open quote", "echo \"open", "unterminated \" quote"),
+                ("heredoc without end", "cat <<EOF\nx", "heredoc 'EOF' has no end line"),
+                ("arithmetic shift", "echo $(( 1 << 2 ))", "heredoc without a plain delimiter word")):
             with self.subTest(label):
-                with self.assertRaises(ci.WorkflowParseError, msg=f"accepted: {label}"):
+                with self.assertRaisesRegex(ci.WorkflowParseError, message, msg=f"accepted: {label}"):
                     ci.shell_units(script)
 
     def test_exceptions_must_match_and_carry_a_reason(self):
@@ -201,6 +216,16 @@ class TestParity(unittest.TestCase):
         chain = ci.CHAIN + (ci.Step("extra", "required", "python scripts/only_local.py"),)
         self.assertEqual(ci.parity_report(chain=chain)["stale"],
                          ["[group required] 'python scripts/only_local.py' (cwd ., env {})"])
+
+    def test_a_chain_step_that_cannot_be_compared_is_an_error(self):
+        with self.assertRaisesRegex(ci.WorkflowParseError, "uses matrix.n, which its job does not define"):
+            ci.parity_report(chain=(ci.Step("s", "required", "echo ${{ matrix.n }}"),))
+        with self.assertRaisesRegex(ValueError, "step 's' has unknown group 'optional'"):
+            ci.parity_report(chain=(ci.Step("s", "optional", "echo a"),))
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            ci.CHAIN[0].run = "true"
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            ci.run_blocks(_WORKFLOWS / "ci.yml")[0].script = "true"
 
     def test_no_workflow_is_an_error_not_a_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -346,8 +371,32 @@ class TestReader(unittest.TestCase):
         self.assertEqual(blocks[0].env, (("A", "1"), ("B", "two")))
         self.assertEqual(blocks[2].env, (("A", "1"), ("B", "three")))
         self.assertEqual([b.line for b in blocks], [11, 18, 21, 25])
-        self.assertEqual([c for _, c in ci.logical_lines(blocks[0].script)],
-                         ["echo a", "pip install    numpy", "", "echo b"])
+        self.assertEqual(ci.logical_lines(blocks[0].script),
+                         [(1, "echo a"), (2, "pip install    numpy"), (4, ""), (5, "echo b")])
+        self.assertEqual(ci.logical_lines("a\nb \\\nc \\"), [(1, "a"), (2, "b  c  ")])   # open at the end: kept
+
+    def test_the_shapes_the_reader_accepts(self):
+        # expected values: PyYAML 6 safe_load(text) of the same text, measured 2026-12-25
+        text = ("\"quoted key\": a#b  # c\n'k': 'it''s'  # c\nnone:\nlist:   # c\n  - one\n  -\n    k: v\n  - # c\n"
+                "    - deep\n  - k: v\n    l: w\nmore:\n  - a\n  - \"b # b\"\nflow: [a, \"b\", 'c']  # c\n"
+                "map: {}  # c\nempty: ''\nurl: http://x:1\n"
+                "tab: 'a\tb'\none:\n b:\n  -\n  -\n   c: d\nblock: |\n  x\nlast: |\n")
+        doc, lines = ci.parse_yaml(text)
+        self.assertEqual(doc, {"quoted key": "a#b", "k": "it's", "none": None,
+                               "list": ["one", {"k": "v"}, ["deep"], {"k": "v", "l": "w"}],
+                               "more": ["a", "b # b"], "flow": ["a", "b", "c"], "map": {}, "empty": "",
+                               "url": "http://x:1", "tab": "a\tb", "one": {"b": [None, {"c": "d"}]},
+                               "block": "x\n", "last": ""})
+        self.assertEqual(lines[id(doc)], {"quoted key": 0, "k": 1, "none": 2, "list": 3, "more": 11, "flow": 14,
+                                          "map": 15, "empty": 16, "url": 17, "tab": 18, "one": 19,
+                                          "block": 24, "last": 26})
+        self.assertEqual(lines[id(doc["list"][3])], {"k": 9, "l": 10})
+        self.assertEqual(ci.parse_yaml("# nothing\n\n"), (None, {}))
+        try:
+            import yaml
+        except ImportError:
+            return                          # the values above hold without it
+        self.assertEqual(yaml.safe_load(text), doc)
 
     def test_chomping(self):
         base = "jobs:\n  j:\n    steps:\n      - run: {}\n          a\n          b\n\n      - uses: x\n"
@@ -366,41 +415,86 @@ class TestReader(unittest.TestCase):
                                     ("trailing, wider", "            \n      - uses: x\n", "a\n  \n")):
             with self.subTest(label):
                 self.assertEqual(self.blocks(head + tail)[0].script, script)
+        for blank in ("", "     ", "          "):                    # before the first line of content
+            with self.subTest(leading=len(blank)):
+                self.assertEqual(self.blocks(head.replace("          a", blank + "\n          a"))[0].script, "\na\n")
 
     def test_unsupported_constructs_fail_closed(self):
-        # short labels: the YAML of a case is not a readable subtest id
+        # short labels: the YAML of a case is not a readable subtest id; each case is refused for its
+        # own reason and names its line (until 2026-12-25 no test reached 16 of these refusals)
         head = "jobs:\n  j:\n    steps:\n"
+        run = "    steps:\n      - run: echo a\n"
         cases = {
-            "step shell": head + "      - run: echo a\n        shell: pwsh\n",
-            "step if": head + "      - run: echo a\n        if: always()\n",
-            "step continue-on-error": head + "      - run: echo a\n        continue-on-error: true\n",
-            "top defaults": "defaults:\n  run:\n    working-directory: src\n" + head + "      - run: echo a\n",
-            "job defaults": "jobs:\n  j:\n    defaults:\n      run:\n        shell: bash\n"
-                            "    steps:\n      - run: echo a\n",
-            "flow mapping": head + "      - {run: echo a}\n",
-            "anchor": head + "      - run: &a echo a\n",
-            "multi-line plain scalar": head + "      - run: echo a\n          echo b\n",
-            "folded with blank line": head + "      - run: >\n          a\n\n          b\n",
-            "escape in double quotes": head + "      - run: \"echo \\\"a\\\"\"\n",
-            "tab indentation": head + "\t  - run: echo a\n",
-            "duplicate key": head + "      - run: echo a\n      - run: echo b\n        run: echo c\n",
-            "sequence under mapping": head + "- run: echo a\n",
-            "local action": head + "      - uses: ./.github/actions/x\n",
-            "GITHUB_ENV": head + "      - run: echo X=1 >> \"$GITHUB_ENV\"\n",
-            "GITHUB_STEP_SUMMARY": head + "      - run: echo ok >> ${GITHUB_STEP_SUMMARY}\n",
-            "matrix include": "jobs:\n  j:\n    strategy:\n      matrix:\n        include:\n          - a: 1\n"
-                              "    steps:\n      - run: echo a\n",
-            "undefined matrix variable": head + "      - run: echo ${{ matrix.n }}\n",
-            "tab in a blank block line": head + "      - run: |\n          a\n          \t\n          b\n",
-            "wider leading blank line": head + "      - run: |\n              \n          a\n",
-            "form feed": head + "      - run: echo a\fb\n",
-            "line separator U+2028": head + "      - run: echo a b\n",
-            "empty jobs": "jobs: {}\n",
-            "no jobs": "on: push\n",
+            "step shell": (head + "      - run: echo a\n        shell: pwsh\n", "run step with shell: is not"),
+            "step if": (head + "      - run: echo a\n        if: always()\n", "run step with if: is not"),
+            "step continue-on-error": (head + "      - run: echo a\n        continue-on-error: true\n",
+                                       "run step with continue-on-error: is not"),
+            "top defaults": ("defaults:\n  run:\n    working-directory: src\n" + head + "      - run: echo a\n",
+                             "top-level defaults: is not"),
+            "job defaults": ("jobs:\n  j:\n    defaults:\n      run:\n        shell: bash\n" + run,
+                             "job j: defaults: is not"),
+            "flow mapping": (head + "      - {run: echo a}\n", r"yml:4: unsupported YAML construct '\{run"),
+            "anchor": (head + "      - run: &a echo a\n", "yml:4: unsupported YAML construct '&a"),
+            "multi-line plain scalar": (head + "      - run: echo a\n          echo b\n",
+                                        "yml:5: multi-line plain scalar"),
+            "multi-line plain item": ("k:\n  - a\n    b\n", "yml:3: multi-line plain scalar"),
+            "folded with blank line": (head + "      - run: >\n          a\n\n          b\n",
+                                       "folded scalar with blank"),
+            "folded, more indented": (head + "      - run: >\n          a\n            b\n",
+                                      "folded scalar with blank"),
+            "block less indented": (head + "      - run: |\n            a\n          b\n",
+                                    "yml:6: block scalar line less indented"),
+            "quote inside a quoted scalar": (head + "      - run: \"echo \\\"a\\\"\"\n",
+                                             r"yml:4: text after quoted scalar: 'a"),
+            "escape in double quotes": (head + "      - run: \"echo a\\tb\"\n", "yml:4: escape sequences"),
+            "open quoted scalar": (head + "      - run: 'echo ''a''\n", "yml:4: unterminated quoted scalar"),
+            "tab indentation": (head + "\t  - run: echo a\n", "yml:4: tab in indentation"),
+            "duplicate key": (head + "      - run: echo a\n      - run: echo b\n        run: echo c\n",
+                              "yml:6: duplicate key 'run'"),
+            "sequence under mapping": (head + "- run: echo a\n", "yml:4: sequence item where a mapping key"),
+            "empty item under mapping": ("a: b\n-\n", "yml:2: sequence item where a mapping key"),
+            "deeper key after a block": ("a:\n  b: {}\n    c: d\n", "yml:3: unexpected indentation"),
+            "deeper item": ("a:\n  - {}\n    - b\n", "yml:3: unexpected indentation"),
+            "no key": (head + "      - run: echo a\n        echo\n", "yml:5: not a 'key: value' line: 'echo'"),
+            "content after the document": ("  a: b\nc: d\n", "yml:2: content after the document"),
+            "nested flow sequence": ("a: [b, [c]]\n", "yml:1: flow sequence must be flat"),
+            "flow sequence of flow sequences": ("a: [[b]]\n", "yml:1: flow sequence must be flat"),
+            "flow mapping in a sequence": ("a: [{b: c}]\n", "yml:1: flow sequence must be flat"),
+            "open flow sequence": ("a: [b,\n  c]\n", "yml:1: flow sequence must be flat"),
+            "local action": (head + "      - uses: ./.github/actions/x\n", "local action ./.github/actions/x"),
+            "GITHUB_ENV": (head + "      - run: echo X=1 >> \"$GITHUB_ENV\"\n", "GITHUB_ENV/PATH/OUTPUT"),
+            "GITHUB_STEP_SUMMARY": (head + "      - run: echo ok >> ${GITHUB_STEP_SUMMARY}\n",
+                                    "GITHUB_ENV/PATH/OUTPUT"),
+            "matrix include": ("jobs:\n  j:\n    strategy:\n      matrix:\n        include:\n          - a: 1\n"
+                               + run, "only a plain matrix of value lists"),
+            "matrix is a list": ("jobs:\n  j:\n    strategy:\n      matrix: [a]\n" + run,
+                                 "only a plain matrix of value lists"),
+            "matrix value": ("jobs:\n  j:\n    strategy:\n      matrix:\n        n: 1\n" + run,
+                             "matrix.n is not a list of scalars"),
+            "matrix of mappings": ("jobs:\n  j:\n    strategy:\n      matrix:\n        n:\n          - a: 1\n"
+                                   + run, "matrix.n is not a list of scalars"),
+            "strategy is a list": ("jobs:\n  j:\n    strategy: [a]\n" + run, "job j: strategy is not a mapping"),
+            "undefined matrix variable": (head + "      - run: echo ${{ matrix.n }}\n",
+                                          "run uses matrix.n, which the job"),
+            "env is a list": ("env: [a]\n" + head + "      - run: echo a\n", "w.yml: env must be a mapping of scalars"),
+            "env value": ("jobs:\n  j:\n    env:\n      A: [b]\n" + run, "job j: env must be a mapping of scalars"),
+            "document is a list": ("- a\n", "top level is not a mapping"),
+            "job is a list": ("jobs:\n  j: [a]\n", "job j: not a mapping"),
+            "steps is a mapping": ("jobs:\n  j:\n    steps:\n      run: echo a\n", "job j: steps is not a list"),
+            "step is text": (head + "      - echo a\n", "job j: a step is not a mapping"),
+            "run is a list": (head + "      - run: [a]\n", "job j: run is not a string"),
+            "tab in a blank block line": (head + "      - run: |\n          a\n          \t\n          b\n",
+                                          "tab in a whitespace-only block scalar line"),
+            "wider leading blank line": (head + "      - run: |\n              \n          a\n",
+                                         "leading whitespace-only line wider"),
+            "form feed": (head + "      - run: echo a\fb\n", r"line separator '\\x0c' other than"),
+            "line separator U+2028": (head + "      - run: echo a\u2028b\n", r"line separator '\\u2028' other than"),
+            "empty jobs": ("jobs: {}\n", "no jobs mapping"),
+            "no jobs": ("on: push\n", "no jobs mapping"),
         }
-        for label, case in cases.items():
+        for label, (case, message) in cases.items():
             with self.subTest(label):
-                with self.assertRaises(ci.WorkflowParseError, msg=f"accepted: {label}"):
+                with self.assertRaisesRegex(ci.WorkflowParseError, message, msg=f"accepted: {label}"):
                     self.blocks(case)
 
     def test_every_repo_workflow_is_readable(self):
@@ -458,6 +552,28 @@ class TestVerifyPins(unittest.TestCase):
                 _, problems = self.check(*args)
                 self.assertTrue(problems, args)
                 self.assertIn(needle, " ".join(problems))
+
+    def test_every_argument_is_read(self):
+        for args, report, problems in (
+                (("-f", "x", "numpy==2.5.3"), ["PIN OK numpy==2.5.3 (installed 2.5.3)"], []),
+                (("--index-url=x", "numpy==2.5.3", "-q", "ruff==0"), ["PIN OK numpy==2.5.3 (installed 2.5.3)"],
+                 ["ruff==0 required, installed 0.17.6"]),
+                (("-r", "requirements-dev.txt", "torchdata==1"), None,
+                 ["ruff==0.17.7 required, installed 0.17.6", "torchdata==1 required, not installed"])):
+            with self.subTest(args=args):
+                got = self.check(*args)
+                self.assertEqual(got[1], problems)
+                if report is not None:
+                    self.assertEqual(got[0], report)
+
+    def test_a_requirement_file_that_names_itself_is_read_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.txt").write_text("-r a.txt\n--requirement b.txt\nruff==0.17.6\n", encoding="utf-8")
+            (root / "b.txt").write_text("-r a.txt\n-r b.txt\nnumpy==2.5.3\n-r\n", encoding="utf-8")
+            report, problems = self.check("-r", "a.txt", cwd=root)
+        self.assertEqual(report, ["PIN OK numpy==2.5.3 (installed 2.5.3)", "PIN OK ruff==0.17.6 (installed 0.17.6)"])
+        self.assertEqual(problems, ["not a name==version pin: '-r'"])
 
     def test_pip_self_upgrade_is_reported_not_verified(self):
         report, problems = self.check("--upgrade", "pip")
@@ -528,6 +644,120 @@ class TestChainExecution(unittest.TestCase):
         self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
         self.assertIn("PIN PROBLEM numpy==0.0.0", bad.stderr)
         self.assertNotIn("not-reached", bad.stdout)  # bash -e stops at the failed pin
+
+    def _run(self, steps, groups=("required",), install=False, only=None):
+        """(exit code, stdout, stderr) of the chain ``steps``; the parity check before it is the real one."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(ci, "CHAIN", tuple(steps)), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            return ci.run_chain(groups, install, sys.executable, only), out.getvalue(), err.getvalue()
+
+    def test_the_chain_is_green_only_if_every_selected_step_is(self):
+        good, red, later = (ci.Step("t: good", "required", "true"), ci.Step("t: red", "required", "false\ntrue"),
+                            ci.Step("t: later", "required", "exit 0"))
+        code, out, _ = self._run([good, later])
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"<<< t: good: rc=0 \(\d{1,2}\.\d s\)")
+        self.assertIn(f"2/2 steps green, groups ['required'], mode verify-pins, python "
+                      f"{ci.chain_interpreter(sys.executable)[0]}\n", out)
+        self.assertNotIn("RED", out)
+        code, out, _ = self._run([good, red, later])
+        self.assertEqual(code, 1)
+        self.assertIn("<<< t: later: rc=0", out)                     # a red step does not hide the ones after it
+        self.assertIn("[ci_local] 2/3 steps green", out)
+        self.assertEqual([line for line in out.splitlines() if "RED" in line], ["[ci_local] RED: t: red (rc=1)"])
+
+    def test_which_steps_run(self):
+        steps = [ci.Step("a: one", "required", "true"), ci.Step("a: two", "gino", "true"),
+                 ci.Step("b: one", "gino", "true"),
+                 ci.Step("c", "evidence", "test ${{ matrix.n }} != 2", matrix=(("n", ("0", "2")),))]
+        for groups, only, ran, code in ((("required",), None, ["a: one"], 0),
+                                        (("gino", "required"), None, ["a: one", "a: two", "b: one"], 0),
+                                        (("gino", "required"), "one", ["a: one", "b: one"], 0),
+                                        (("evidence",), None, ["c [n=0]", "c [n=2]"], 1),
+                                        (("evidence",), "one", [], 1)):           # nothing ran is not green
+            with self.subTest(groups=groups, only=only):
+                got, out, _ = self._run(steps, groups, only=only)
+                self.assertEqual([line.split(">>> ")[1] for line in out.splitlines() if ">>> " in line], ran)
+                self.assertEqual(got, code)
+                self.assertEqual("ONLY steps matching 'one'" in out, only is not None)
+
+    def test_what_a_step_gets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = (Path(tmp) / "seen").as_posix()
+            report = (f'{{ echo "$MARK"; pwd; type -t pip || echo none; echo "${{PATH%%:*}}"; echo "$CI_LOCAL_PY"; '
+                      f'echo "$CI_LOCAL_SELF"; echo "$CI_LOCAL_RUFF"; }} > "{seen}"')
+            for install, shim in ((False, "function"), (True, None)):
+                with self.subTest(install=install), mock.patch.dict(os.environ, {"MARK": "from outside"}):
+                    code, out, _ = self._run(
+                        [ci.Step("t", "required", report, working_directory="src/toolkit", env=(("MARK", "x y"),))],
+                        install=install)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("mode install" if install else "mode verify-pins", out)
+                    mark, cwd, pip, first, python, itself, ruff = Path(seen).read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(mark, "x y")
+                    self.assertTrue(cwd.endswith("src/toolkit"), cwd)
+                    self.assertEqual(pip == "function", shim == "function", pip)   # --install runs the real pip
+                    if os.name != "nt":                               # Git's bash rewrites PATH
+                        self.assertEqual(first, os.path.dirname(os.path.abspath(sys.executable)))
+                    self.assertEqual(python, ci.chain_interpreter(sys.executable)[0])
+                    self.assertTrue(os.path.samefile(itself, _ROOT / "scripts" / "ci_local.py"))
+                    self.assertIn(f"\nruff=={ruff}\n", (_ROOT / "requirements-dev.txt").read_text(encoding="utf-8"))
+
+    def test_a_broken_parity_runs_nothing(self):
+        with mock.patch.object(ci, "parity_report", lambda: {**_EMPTY, "missing": ["ci.yml:1 (gate): 'x'"]}):
+            code, out, err = self._run([ci.Step("t", "required", "true")])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("PARITY BROKEN", err)
+        self.assertIn("  missing: ci.yml:1 (gate): 'x'\n", err)
+
+    def test_no_ruff_pin_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ci, "ROOT", Path(tmp)):
+            (Path(tmp) / "requirements-dev.txt").write_text("# ruff==1\ncoverage==1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "pins no ruff version"):
+                ci._ruff_pin()
+
+    def test_which_bash(self):
+        def bash(name="posix", environ=(), **found):
+            system = types.SimpleNamespace(name=name, environ=dict(environ))
+            with mock.patch.object(ci, "os", system), \
+                    mock.patch.object(ci, "shutil", types.SimpleNamespace(which=found.get)):
+                return ci._bash()
+
+        self.assertEqual(bash(environ={"CI_LOCAL_BASH": "/x/bash"}, bash="/bin/bash"), "/x/bash")
+        with tempfile.TemporaryDirectory() as tmp:
+            git = Path(tmp) / "cmd" / "git.exe"
+            for inside in ("usr/bin", "bin"):                         # bin is taken first once both are there
+                self.assertEqual(bash(bash="/bin/bash", git=str(git)), "/bin/bash")   # Git's is for Windows only
+                (Path(tmp) / inside).mkdir(parents=True)
+                (Path(tmp) / inside / "bash.exe").touch()
+                self.assertEqual(bash("nt", bash="wsl", git=str(git)), str(Path(tmp) / inside / "bash.exe"))
+            self.assertEqual(bash("nt", bash="C:/b", git=str(Path(tmp) / "else" / "cmd" / "git.exe")), "C:/b")
+        self.assertEqual(bash("nt", bash="C:/b"), "C:/b")
+        with self.assertRaisesRegex(FileNotFoundError, "set CI_LOCAL_BASH"):
+            bash()
+
+    def test_the_command_line_reaches_the_chain(self):
+        for argv, expected in (([], ({"required"}, False, sys.executable, None)),
+                               (["--group", "all"], ({"required", "gino", "evidence"}, False, sys.executable, None)),
+                               (["--group", "gino", "--group", "evidence", "--install", "--python", "p", "--only", "x"],
+                                ({"gino", "evidence"}, True, "p", "x"))):
+            with self.subTest(argv=argv), mock.patch.object(ci, "run_chain", return_value=7) as run:
+                self.assertEqual(ci.main(argv), 7)
+                run.assert_called_once_with(*expected)
+        err, out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            with mock.patch.object(ci, "run_chain") as run:
+                with self.assertRaises(SystemExit) as refused:
+                    ci.main(["--workflows", "elsewhere"])
+                self.assertEqual(ci.main(["--list"]), 0)
+            run.assert_not_called()
+            with mock.patch.object(ci, "run_chain", side_effect=FileNotFoundError("no bash found")):
+                self.assertEqual(ci.main([]), 2)
+        self.assertEqual(refused.exception.code, 2)
+        self.assertIn("--workflows only applies to --check-parity", err.getvalue())
+        self.assertIn("[ci_local] ERROR no bash found", err.getvalue())
+        self.assertEqual(len(out.getvalue().splitlines()), len(ci.CHAIN))
 
     def test_cli_parity_exit_code(self):
         proc = subprocess.run([sys.executable, str(_ROOT / "scripts" / "ci_local.py"), "--check-parity"],

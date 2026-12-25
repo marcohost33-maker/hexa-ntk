@@ -1,0 +1,85 @@
+Operator mutants with --explain, local chain under test, review of the report on PR #143: local gate log, 2026-12-25.
+Linux container, 4 cores, Python 3.12.3, torch 2.6.0 (section E also 2.12.1), numpy 2.5.3, CPU only. Third part of the day; the first two are
+results/2026-12-25_torch212-engine-gates_local-gate.log and results/2026-12-25_engine-round_local-gate.log.
+
+A. Corrections to the first log and to the report on it
+ A1 "Every survivor was read one by one; none hides a missing check" was an opinion, not a measurement, and it was wrong in single
+    cases. Measured now (section B); what it found is in section C.
+ A2 G2 there names the wrong classes. Under torch 2.12.1 with TORCH_DISTRIBUTED_DEBUG=DETAIL, TestCollectiveOrderCheck and
+    TestCollectiveOrderCheckThreeRanks pass. The step as a whole (with TestWorldSizeOne, TestTwoRanks, TestThreeRanks) ends in a
+    segmentation fault inside torch (exit 139): torch/nn/parallel/distributed.py:1421 _ddp_init_helper, first DDP construction
+    of TestWorldSizeOne.test_a_bad_operator_context_surfaces_before_the_forward. CI runs this step with torch 2.6.0, where it passes.
+ A3 the merge order needed one step that the report did not mention: after the squash of #142 (85997c7) this branch conflicted with
+    main in five files, and GitHub starts no checks for a branch in conflict. The tree of 85997c7 equals the tree of 82b3158, the
+    base of this branch, so main was merged with every file of the branch kept (aa6238a, tree unchanged).
+
+B. scripts/operator_mutants.py --explain (blob in the JSON)
+ For every survivor all tests run in their whole order, with the mutant and without. sys.monitoring records what leaves the module
+ towards outside code: function, returned, yielded or raised, the value, the arguments. Parts that differ between recordings
+ without the mutant (ids, times, paths) are masked where they stand. "other" = a test received another value and passed,
+ "same" = no test received a difference, "n.m." = the site was never executed in the test process or the run was not green.
+ Limits (docstring): callbacks, objects changed in place after they were handed over unless they are arguments, recursion within two frames
+ of the limit, functions behind a decorator carry the name of the wrapper.
+   module                             sites  left  other  same  n.m.
+   abstain_gate_hex_v3                  806    27      0    27     0
+   benchmark_hex_v3                     379     7      0     7     0
+   checkpoint_integration_hex_v3        334    13      1    12     0
+   dataset_split_hex_v3                 164     3      0     0     3
+   ddp_hex_v3                           169     1      0     1     0
+   gino_adapter_hex_v3                  293     8      0     8     0
+   gino_training_hex_v3                 223     3      0     3     0
+   heat_operator_task_hex_v3            292    22      1    21     0
+   hex_fv_solver_hex_v3                 576    40      0    37     3
+   linear_baseline_hex_v3               185     1      1     0     0
+   ntk_trajectory_hex_v3                389     7      1     6     0
+   operator_adapter_hex_v3              121     2      0     0     2
+   param_ntk_hex_v3                     119     5      1     4     0
+   phase1_envelope_hex_v3               153     5      0     4     1
+   phase1_protocol_hex_v3              1345    39      1    36     2
+   preapproval_budget_hex_v3            387    17      0    16     1
+   reference_case_hex_v3                760    26      8    18     0
+   reference_spec_hex_v3                206     5      0     5     0
+   resume_utils_hex_v3                  149     1      0     1     0
+   runner_hex_v3                       1315    21      3    12     6
+   scripts/ci_local                     602    11      0    11     0
+   scripts/engine_gate                   17     2      0     0     2
+   scripts/verify_action_pins           102     6      0     4     2
+   scripts/verify_sources               117     3      0     3     0
+   spectral_audit_hex_v3                463    21      0    21     0
+   src/hexantk_v3                       385     8      0     7     1
+   stress_hex_v3                        169     4      0     3     1
+   warmstart_utils_hex_v3                63     1      0     1     0
+   total (28 files)                   10283   309     17   268    24
+ B1 every "other" was read. Rounding (last digits of a residual, 0.9999999999999999 for 1.0), another random probe or step size of a
+    self-check whose result stays below its bound, an unused id in a message, the order of the keys in one JSON file, and in the runner three values that only
+    have to be equal on every rank (two bytes strings of the configuration digest, one flag that all ranks compare).
+ B2 every "n.m." was read. Guards that cannot be reached (their message says so), lines that only the command line of a script runs (tested
+    as a subprocess, which the recording does not see), and six places of the runner that only the tests of test_ddp_hex_v3 execute.
+    The 268 "same" are not proven equivalent: no input of the tests tells them apart.
+ B3 runner_hex_v3: the killed ones were killed by all its tests, among them the multi-rank ones; --explain ran with test_runner_hex_v3 and
+    test_mid_epoch_resume_hex_v3 only. The multi-rank tests run in processes of their own, which the recording does not see.
+ B4 two independent reviews of the tool (12 and 13 findings) are worked in. Heaviest: a changed value next to a changed date was
+    hidden by the mask, .grad was not compared, noise of the hash seed. Recording costs a factor of 1.03 to 2.6 (five modules,
+    best of 3).
+
+C. What the measurement found
+ C1 scripts/ci_local.py, measured for the first time: 137 of 602 mutants lived. No test ran run_chain: the chain could have
+    reported green with a red step, without its environment, or although it differs from the workflows. The code was right. Sixteen
+    refusals of the workflow reader were never reached; those that were accepted any WorkflowParseError. 11 are left: split(x, 1)[0]
+    against split(x, 2)[0], a start value that is overwritten, None for False in a condition.
+ C2 hex_fv_solver: no test reached the last underflow exit of conjugate_gradient (recursive residual 0, true residual 1e-200).
+ C3 ntk_trajectory: the second check of a state could be deleted; a later check refused the same state for another reason.
+ C4 runner, measured with all its tests: 21 of 1315 live, each read: the second of two redundant statements, a default no caller uses,
+    True and False exchanged in a value that only has to be equal on all ranks.
+ C5 the engine round (its own log) came out of the tests of the engine written in the first part.
+
+D. Tests that became stricter without a finding in the code: benchmark, param_ntk, reference_case, preapproval_budget, phase1_protocol.
+
+E. Verification of the commit below
+ E1 mutation probe at 53b1520: 715/715 killed, no survivor, 49 of them only by an exception instead of a failed assertion; eight parts on clean clones.
+ E2 python scripts/ci_local.py --group all at 53b1520: exit 0; toolkit suite under torch 2.6.0: 2266 run, OK (3 skipped: the two DETAIL classes, which
+    their own step of the chain runs, and one test that needs CUDA); branch coverage 99 %; engine 51/51 doctests and 26/26 selftests.
+ E3 toolkit suite under torch 2.12.1 at 53b1520: 2261 run, no failure, 4 skipped, in four parts.
+ E4 main (squash of #142) merged as aa6238a without a changed file; its GitHub checks: all five green; Codex review of aa6238a: no finding.
+ E5 the commit that adds this log changes only README.md, SOURCES.md, docs/ and results/.
+Not run: CUDA, NCCL, Windows.

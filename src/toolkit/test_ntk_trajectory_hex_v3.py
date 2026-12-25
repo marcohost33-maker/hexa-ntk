@@ -1018,11 +1018,11 @@ class TestCodexRound8761e55(unittest.TestCase):
         early = {"a": _f64(2.0), "b": _f64(0.5)}
         late = {"a": torch.tensor(2.0, dtype=torch.float32), "b": _f64(0.5)}  # load_state_dict would cast
         first = (0, {"a": _f64(1.0), "b": _f64(0.5)})
-        with self.assertRaises(nt.NTKTrajectoryError):
+        with self.assertRaisesRegex(nt.NTKTrajectoryError, r"'a' is torch\.float32\(\), the model has torch\.float64"):
             _run(Product(), [first, (10, Switching(early, late, after=2))])
         # Positive control: the same switch AFTER the preflight digest is caught as before,
         # and a stable Mapping is measured.
-        with self.assertRaises(nt.NTKTrajectoryError):
+        with self.assertRaisesRegex(nt.NTKTrajectoryError, "step 10: state changed since the preflight digest"):
             _run(Product(), [first, (10, Switching(early, late, after=4))])
         traj = _run(Product(), [first, (10, Switching(early, early, after=2))])
         self.assertEqual(traj.entries[1].state_sha256, nt.state_dict_sha256(early))

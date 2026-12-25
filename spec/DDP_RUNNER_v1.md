@@ -168,6 +168,32 @@ repeated the first orders without a warning.
 metric and the runner steps the scheduler without one, so the run ended with a `TypeError`
 after a whole epoch, before any checkpoint. (`SequentialLR` and `ChainedScheduler` of torch
 refuse it inside themselves.)
+**Version 1.11** (2026-12-24, torch 2.12.1): a wrapper torch puts on a class that only
+inherits the wrapped method is admitted (section 6).
+**Version 1.12** (2026-12-25; the behaviour check run against torch 2.12.1 and against what a
+process may legitimately do before or beside the runner). Measured red on 82b3158, under torch
+2.6.0 and 2.12.1:
+(a) **`torch.compile` before the import** of the runner left dynamo's `DisableContext` in the
+held closures, an object the graph could not hold: every optimizer, scheduler and `GradScaler`
+was refused. It is a carrier now, held with its `callback` (section 6).
+(b) **`torch.compiler.set_stance`** binds a new object each time, so even
+`set_stance("default")` refused every later step. The stance is held by its effect on a
+function under `disable`: `default`, `force_eager`, `fail_on_recompile` and the two
+`..._then_compile` stances leave it in plain Python and are admitted;
+`eager_on_recompile` lets cached compiled code run and is refused, as is
+`skip_guard_eval_unsafe=True`. In the other direction, a stance whose attributes were assigned
+in place kept its identity and passed; it is refused now.
+(c) **Two holes** a foreign function could pass through: the dynamo cache
+(`__dynamo_disable`) of an admitted wrapper, which `torch._disable_dynamo` calls instead of the
+wrapper, was not looked at; and `param_groups` or `state` in a container class of its own could
+hand `step()` another learning rate than `state_dict()` exports, with an equal digest.
+(d) **Refusals that say why** (single process and distributed): `LBFGS` (its `step` needs a
+closure, the runner passes none) and `SparseAdam` (it takes sparse gradients only) are refused
+at construction, before anything is written; a sparse gradient is refused before clipping with
+the name of its parameter (`ValueError`, agreed under DDP like every clipping error, section 3
+item 6). All three failed at the first update before, with torch's message about a missing
+argument, dense gradients or `aten::linalg_vector_norm` for `SparseCPU`.
+No change to what a run computes that worked before.
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(distributed=True)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no
 learning claim (`spec/PREREGISTRATION_PHASE1_v1.md` stays DRAFT).
@@ -674,8 +700,9 @@ Adam, Adamax, AdamW, ASGD, LBFGS, NAdam, RAdam, RMSprop, Rprop, SGD, SparseAdam;
 schedulers StepLR, MultiStepLR, ConstantLR, LinearLR, ExponentialLR, PolynomialLR,
 CosineAnnealingLR, CosineAnnealingWarmRestarts, ReduceLROnPlateau, OneCycleLR,
 SequentialLR, ChainedScheduler (the inner schedulers of the last two pass the same check,
-in a plain list or tuple); `torch.amp.GradScaler`. (The state of a `ReduceLROnPlateau` is
-comparable; the runner refuses the scheduler itself since v1.10, it passes no metric.) Oracle (unit tests, torch 2.6.0): a
+in a plain list or tuple); `torch.amp.GradScaler`. (The states of a `ReduceLROnPlateau`, an
+`LBFGS` and a `SparseAdam` are comparable; the runner refuses the first since v1.10, it passes
+no metric, and the other two since v1.12, it passes no closure and no sparse gradients.) Oracle (unit tests, torch 2.6.0): a
 state saved and loaded into an instance built with other arguments continues with the
 original's learning rates (every admitted scheduler) or updates (every admitted
 optimizer). Refused: `LambdaLR` and `MultiplicativeLR` (a function is not in their
@@ -684,7 +711,10 @@ state: 0.0531 vs 0.0262 after 3 steps with two lambdas), `CyclicLR` (a custom
 that shadows a method (`state_dict`, `get_lr`, `step`; for the optimizer the
 instance-level `step` that torch's own schedulers install is tolerated); an optimizer
 with a `state_dict` or `load_state_dict` pre/post hook (it rewrites the exported or
-loaded state); a class whose behaviour-carrying methods (`step`, `state_dict`,
+loaded state); since v1.12 an optimizer whose `param_groups` is not a plain list of `dict` or
+`OrderedDict` with a plain list of parameters each, or whose `state` is not torch's
+`defaultdict(dict)` with plain dicts (`step` reads the learning rate and the moments through
+these containers); a class whose behaviour-carrying methods (`step`, `state_dict`,
 `load_state_dict`, `get_lr`, `_get_closed_form_lr`, `get_last_lr`, `zero_grad`,
 `update`, `scale`, `unscale_`, resolved through the MRO) are no longer the objects
 held at import (R8.1, Quella F2-A 2026-11-11: `type(obj) is SGD` still holds after
@@ -703,14 +733,16 @@ class, if it wraps the method the checked class ran at that place in its MRO, as
 `AdamW._init_group` in torch 2.12.1); the instance-level `step`
 only as torch's LR-scheduler wrapper of the held class step for this optimizer. A
 registered optimizer step pre/post hook, global or on the instance, is refused. The
+dynamo cache of every wrapper on the way must lead to the held function too (v1.12). The
 graph must hold `SGD._init_group`, `Optimizer._optimizer_step_code`,
 `Optimizer.profile_hook_step`, `GradScaler._maybe_opt_step` and
 `torch.optim.sgd.{sgd,_single_tensor_sgd,_multi_tensor_sgd,_fused_sgd}` (`_REQUIRED_PINS`),
 else every admission is refused. **Carriers (WP3, v1.6):** an object that calls a
 function it carries is held by identity AND by its parts -- `functools.partial` (function,
 the positional tuple by identity, the keywords dict by identity and entry by entry),
-`functools.partialmethod` (the same three attributes, read from the instance `__dict__`)
-and an `lru_cache` wrapper (`__wrapped__`); exactly these types, a subclass is no known
+`functools.partialmethod` (the same three attributes, read from the instance `__dict__`),
+an `lru_cache` wrapper (`__wrapped__`) and, since v1.12, dynamo's `DisableContext` (its
+`callback`); exactly these types, a subclass is no known
 carrier. The functions they carry are followed like any other; carriers are queued, not
 recursed into, so a partial that carries itself ends (007acc2 R2-CF64-03 was a
 `RecursionError` in another codebase). Every other behaviour-carrying object the graph
@@ -719,9 +751,12 @@ descriptor, a typing alias, or a `staticmethod`/`classmethod`/`property`/bound m
 exactly that type (their functions are followed). A callable instance or descriptor of
 any other type is listed (`_GRAPH.unheld`) and refuses every admission, because its
 type's `__call__`/`__get__` and its attributes decide what runs and nothing holds them
-(007acc2 R2-CF64-01: no implicit identity-only pass). Census at torch 2.6.0, Python
-3.12: 312 functions and 2 carriers held (both dynamo's `lru_cache`d `_lazy_import`), 0
-partials, 0 unheld. The check runs at the shared-state agreement AND
+(007acc2 R2-CF64-01: no implicit identity-only pass). Dynamo's `_stance` is the one value held
+by effect instead of identity (v1.12 (b)); `DynamoStance` and `DisableContext` themselves are
+held like the trusted classes, because the wrappers read through them. Census on Python 3.12
+(2026-12-25): torch 2.6.0 holds 316 functions and 2 carriers (both dynamo's `lru_cache`d
+`_lazy_import`), torch 2.12.1 holds 326 and 2; with `torch.compile` run before the import 334
+and 20, and 343 and 19 (the others are `DisableContext`s); 0 partials and 0 unheld in all four. The check runs at the shared-state agreement AND
 immediately before every optimizer step of a distributed run (`_admit_step_behaviour`).
 The refusal is a
 `DistributedContractError` inside the agreed digest computation, so a refusal on one

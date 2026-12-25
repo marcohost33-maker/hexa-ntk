@@ -1,0 +1,505 @@
+{
+ "script": "scripts/operator_mutants.py",
+ "script_blob": "f70945408dc48db02ed97dde04aad57255567533",
+ "date": "2026-12-25",
+ "python": "3.12.3",
+ "torch": "2.6.0+cu124",
+ "numpy": "2.5.3",
+ "files": {
+  "scripts/verify_action_pins.py": {
+   "blob": "3f3e5c71dcef1ed81cd6d72fe6dac7d45e29d21e",
+   "selected": [
+    "test_actions_supply_chain"
+   ],
+   "tests": {
+    "test_actions_supply_chain": "36c64c618065ed37fdf9b4e357ab2e120e4ce7d7"
+   },
+   "before": {
+    "mutants": 102,
+    "SURVIVED": 30
+   },
+   "after": {
+    "KILLED": 96,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 6
+   },
+   "survivors_after": [
+    {
+     "line": 67,
+     "column": 19,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 112,
+     "column": 35,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 148,
+     "column": 16,
+     "kind": "boolean",
+     "original": "remote is not None and check.tag is not None and check.pinned is not None",
+     "mutated": "((remote is not None) or (check.tag is not None) or (check.pinned is not None))"
+    },
+    {
+     "line": 170,
+     "column": 71,
+     "kind": "const",
+     "original": "60",
+     "mutated": "61"
+    },
+    {
+     "line": 195,
+     "column": 70,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 195,
+     "column": 73,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    }
+   ]
+  },
+  "scripts/verify_sources.py": {
+   "blob": "7fb2701c5e4a63ba8f1d3747707e119f371572c9",
+   "selected": [
+    "test_verify_sources_gate"
+   ],
+   "tests": {
+    "test_verify_sources_gate": "df4b7259e55a241d228f4473255f5f1de4d9ae94"
+   },
+   "before": {
+    "mutants": 118,
+    "SURVIVED": 30
+   },
+   "after": {
+    "KILLED": 112,
+    "UNLOADED": 2,
+    "TIMEOUT": 0,
+    "SURVIVED": 3
+   },
+   "survivors_after": [
+    {
+     "line": 70,
+     "column": 60,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 199,
+     "column": 31,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 206,
+     "column": 21,
+     "kind": "call",
+     "original": "dirnames.remove(d)",
+     "mutated": "pass"
+    }
+   ]
+  },
+  "src/hexantk_v3.py": {
+   "blob": "c22affb421159240e861985e67f81be658359ca3",
+   "selected": [
+    "test_engine_hex_v3",
+    "test_hex_timestep_contract.TestUnrepresentableBoundsRejected",
+    "test_hex_timestep_contract.TestBoundsRoundTowardZero",
+    "test_hex_timestep_contract.TestExactFromGivenReal",
+    "test_hex_timestep_contract.TestExactOperandsBeyondBinary64",
+    "test_hex_timestep_contract.TestEngineNanGates"
+   ],
+   "tests": {
+    "test_engine_hex_v3": "0ecdac685e09699d4b7a707de186be54c7516d3e",
+    "test_hex_timestep_contract": "1f9a1b398f8ea1fd19448b09deb2336ad2663e2a"
+   },
+   "before": {
+    "note": "with the engine's own selftests and the contract tests: 14 of the first 50 survived; stopped there"
+   },
+   "after": {
+    "KILLED": 337,
+    "UNLOADED": 0,
+    "TIMEOUT": 0,
+    "SURVIVED": 9
+   },
+   "note": "sites 0 to 345 of 794: everything before the engine's own selftests (line 1225)",
+   "survivors_after": [
+    {
+     "line": 175,
+     "column": 47,
+     "kind": "const",
+     "original": "2",
+     "mutated": "3"
+    },
+    {
+     "line": 323,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None"
+    },
+    {
+     "line": 327,
+     "column": 9,
+     "kind": "return",
+     "original": "return False",
+     "mutated": "return None"
+    },
+    {
+     "line": 641,
+     "column": 13,
+     "kind": "raise",
+     "original": "raise ValueError(f\"{name} has no exact rational representation\") from exc",
+     "mutated": "pass"
+    },
+    {
+     "line": 826,
+     "column": 13,
+     "kind": "call",
+     "original": "gc.collect()",
+     "mutated": "pass"
+    },
+    {
+     "line": 841,
+     "column": 13,
+     "kind": "call",
+     "original": "gc.collect()",
+     "mutated": "pass"
+    },
+    {
+     "line": 1158,
+     "column": 54,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 1166,
+     "column": 42,
+     "kind": "compare",
+     "original": "n_points > 1",
+     "mutated": "(n_points >= 1)"
+    },
+    {
+     "line": 1181,
+     "column": 25,
+     "kind": "raise",
+     "original": "raise ValueError(\n                            f\"GAOT: largest ball radius {max_radius_abs} \"\n                            f\"exceeds domain diameter {diam}\"\n                        )",
+     "mutated": "pass"
+    }
+   ]
+  },
+  "src/toolkit/phase1_protocol_hex_v3.py": {
+   "blob": "999966d4ef9bffd5be3b107adbcaa2b3bb13094e",
+   "tests": {
+    "test_phase1_protocol_hex_v3": "c23e3fcd2f4d2dbb23bbbbe1e48337b05c73cae1"
+   },
+   "mutants": 1345,
+   "before": {
+    "measured": "sites 0 to 938 of 1345 (lines up to 2061)",
+    "SURVIVED": 116
+   },
+   "after": {
+    "SURVIVED": 40
+   },
+   "rerun_with_the_final_tests": 544,
+   "note": "sites 0 to 929 that the former tests killed were not run again: the tests were only added to or made stricter",
+   "survivors_after": [
+    {
+     "line": 301,
+     "column": 13,
+     "kind": "const",
+     "original": "2.0",
+     "mutated": "4.0"
+    },
+    {
+     "line": 301,
+     "column": 26,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 301,
+     "column": 52,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 380,
+     "column": 17,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 380,
+     "column": 20,
+     "kind": "const",
+     "original": "2_000_000",
+     "mutated": "2000001"
+    },
+    {
+     "line": 664,
+     "column": 78,
+     "kind": "arith",
+     "original": "k // 2",
+     "mutated": "(k / 2)"
+    },
+    {
+     "line": 664,
+     "column": 101,
+     "kind": "arith",
+     "original": "k // 2",
+     "mutated": "(k / 2)"
+    },
+    {
+     "line": 674,
+     "column": 28,
+     "kind": "arith",
+     "original": "k // 2",
+     "mutated": "(k / 2)"
+    },
+    {
+     "line": 761,
+     "column": 23,
+     "kind": "compare",
+     "original": "singular > max(phi.shape) * np.finfo(np.float64).eps * singular[0]",
+     "mutated": "(singular >= (max(phi.shape) * np.finfo(np.float64).eps * singular[0]))"
+    },
+    {
+     "line": 761,
+     "column": 87,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 1031,
+     "column": 51,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 1032,
+     "column": 8,
+     "kind": "boolean",
+     "original": "top == 0.0 or not math.isfinite(top)",
+     "mutated": "((top == 0.0) and (not math.isfinite(top)))"
+    },
+    {
+     "line": 1032,
+     "column": 15,
+     "kind": "const",
+     "original": "0.0",
+     "mutated": "1.0"
+    },
+    {
+     "line": 1078,
+     "column": 13,
+     "kind": "raise",
+     "original": "raise ValueError(\"no finite replacement inputs (unreachable: the halved branch is finite)\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 1083,
+     "column": 5,
+     "kind": "raise",
+     "original": "raise ValueError(\"no replacement inputs disjoint from the training rows (unreachable by counting)\")",
+     "mutated": "pass",
+     "executed": false
+    },
+    {
+     "line": 1206,
+     "column": 36,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 1206,
+     "column": 47,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 1206,
+     "column": 70,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 1214,
+     "column": 40,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 1216,
+     "column": 36,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 1222,
+     "column": 19,
+     "kind": "arith",
+     "original": "fresh + 1",
+     "mutated": "(fresh - 1)"
+    },
+    {
+     "line": 1222,
+     "column": 19,
+     "kind": "arith",
+     "original": "fresh + 1 + i",
+     "mutated": "((fresh + 1) - i)"
+    },
+    {
+     "line": 1222,
+     "column": 27,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 1439,
+     "column": 9,
+     "kind": "return",
+     "original": "return _sample_id_list(sample_ids, name=\"sample_ids\", length=n_samples)",
+     "mutated": "return None"
+    },
+    {
+     "line": 1453,
+     "column": 5,
+     "kind": "return",
+     "original": "return first",
+     "mutated": "return None"
+    },
+    {
+     "line": 1495,
+     "column": 27,
+     "kind": "const",
+     "original": "4_000_000",
+     "mutated": "4000001"
+    },
+    {
+     "line": 1522,
+     "column": 17,
+     "kind": "const",
+     "original": "1",
+     "mutated": "2"
+    },
+    {
+     "line": 2411,
+     "column": 21,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 2446,
+     "column": 68,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 2464,
+     "column": 10,
+     "kind": "compare",
+     "original": "upper >= fe[0]",
+     "mutated": "(upper > (fe[0]))"
+    },
+    {
+     "line": 2487,
+     "column": 55,
+     "kind": "compare",
+     "original": "low <= k <= high",
+     "mutated": "(low < k <= high)"
+    },
+    {
+     "line": 2487,
+     "column": 55,
+     "kind": "compare",
+     "original": "low <= k <= high",
+     "mutated": "(low <= k < high)"
+    },
+    {
+     "line": 2489,
+     "column": 16,
+     "kind": "boolean",
+     "original": "a is not None and b is not None",
+     "mutated": "((a is not None) or (b is not None))"
+    },
+    {
+     "line": 2491,
+     "column": 17,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 2522,
+     "column": 36,
+     "kind": "compare",
+     "original": "r > 1.0 + _LIFT_ROUNDING_FLOOR",
+     "mutated": "(r >= (1.0 + _LIFT_ROUNDING_FLOOR))"
+    },
+    {
+     "line": 2569,
+     "column": 76,
+     "kind": "const",
+     "original": "0",
+     "mutated": "1"
+    },
+    {
+     "line": 2711,
+     "column": 48,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 2713,
+     "column": 38,
+     "kind": "const",
+     "original": "True",
+     "mutated": "False"
+    },
+    {
+     "line": 2849,
+     "column": 42,
+     "kind": "const",
+     "original": "False",
+     "mutated": "True"
+    },
+    {
+     "line": 2909,
+     "column": 8,
+     "kind": "compare",
+     "original": "inner <= 0.0",
+     "mutated": "(inner < 0.0)"
+    }
+   ]
+  }
+ }
+}

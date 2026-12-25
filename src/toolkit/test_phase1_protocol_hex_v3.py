@@ -103,12 +103,40 @@ class TestMeasureLatency(unittest.TestCase):
         readings = iter([5.0, 4.0])
         with self.assertRaises(ValueError):
             pp.measure_latency(lambda: None, pp.TimingProtocol(warmup=0, repeats=1), clock=lambda: next(readings))
-        with self.assertRaises(TypeError):
+        calls = []
+        with self.assertRaisesRegex(TypeError, "fn must be callable"):
             pp.measure_latency(42, pp.TimingProtocol())
-        with self.assertRaises(TypeError):
-            pp.measure_latency(lambda: None, {"warmup": 3})
-        with self.assertRaises(TypeError):
-            pp.measure_latency(lambda: None, pp.TimingProtocol(), clock="perf_counter")
+        with self.assertRaisesRegex(TypeError, "protocol must be a TimingProtocol"):
+            pp.measure_latency(lambda: calls.append(1), {"warmup": 3})
+        with self.assertRaisesRegex(TypeError, "clock must be callable"):
+            pp.measure_latency(lambda: calls.append(1), pp.TimingProtocol(), clock="perf_counter")
+        self.assertEqual(calls, [])                               # refused before the first warm-up call
+
+    def test_a_call_below_the_clock_resolution_is_recorded_as_zero(self):
+        # A clock that stands still is monotone: the duration is 0.0 and stays visible in the record. Only a
+        # reading that runs backwards is refused; the decision refuses a latency of 0 itself.
+        m = pp.measure_latency(lambda: None, pp.TimingProtocol(warmup=0, repeats=3, bootstrap_resamples=20),
+                               clock=lambda: 7.0)
+        self.assertEqual((m.times_s, m.median_s, m.ci_low_s, m.ci_high_s), ((0.0,) * 3, 0.0, 0.0, 0.0))
+
+    def test_every_record_of_the_protocol_is_immutable(self):
+        # Settings and results travel into digests and the decision record: none may change after the fact.
+        records = [c for c in vars(pp).values() if dataclasses.is_dataclass(c) and c.__module__ == pp.__name__]
+        self.assertGreaterEqual(len(records), 16)
+        for record in records:
+            with self.subTest(record=record.__name__):
+                self.assertIs(record.__dataclass_params__.frozen, True)
+        protocol = pp.TimingProtocol()
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            protocol.warmup = 1
+
+    def test_the_interval_of_many_calls_does_not_depend_on_the_chunks(self):
+        # 1500 calls x 2000 resamples exceed one chunk of 2e6 entries; the interval is the one computed at once.
+        rows = np.random.default_rng(5).exponential(size=(1500, 1))
+        protocol = pp.TimingProtocol(warmup=0, repeats=1, bootstrap_resamples=2000, seed=9)
+        index = pp._rng(9).integers(0, 1500, size=(2000, 1500))
+        medians = np.median(rows[index, 0], axis=1)
+        self.assertEqual(pp._bootstrap_median_rows(rows, protocol), pp._percentile_interval(medians, 0.95))
 
 
 # ------------------------------------------------------------------
@@ -177,14 +205,15 @@ class TestPairedBootstrap(unittest.TestCase):
         triangle, torus = range(100000, 100040), range(200000, 200040)
         pair = {"triangle": self.a, "torus": 2.0 * self.a}
         refusals = [
-            {},                                                            # no ids: shape alone
-            {"sample_ids": {"triangle": triangle, "torus": torus}},        # disjoint ids
-            {"sample_ids": {"triangle": triangle, "torus": list(triangle)[::-1]}},  # same ids, other order
-            {"sample_ids": {"triangle": triangle, "torus": [*triangle[:-1], 100040]}},  # one id differs
-            {"sample_ids": list(triangle)},                                # one list asserted for both
+            ("no sample_ids were given", {}),                              # shape alone
+            ("do not share their sample ids", {"sample_ids": {"triangle": triangle, "torus": torus}}),
+            ("in a different column order", {"sample_ids": {"triangle": triangle, "torus": list(triangle)[::-1]}}),
+            ("do not share their sample ids",                              # one id differs
+             {"sample_ids": {"triangle": triangle, "torus": [*triangle[:-1], 100040]}}),
+            ("need sample_ids as a mapping", {"sample_ids": list(triangle)}),   # one list asserted for both
         ]
-        for kwargs in refusals:
-            with self.subTest(kwargs=kwargs), self.assertRaises(pp.PairingError):
+        for message, kwargs in refusals:
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(pp.PairingError, message):
                 pp.paired_bootstrap_iqm(pair, n_resamples=50, **kwargs)
         self.assertTrue(issubclass(pp.PairingError, ValueError))
         # Positive control: the same ids in the same order pair, and the result is the
@@ -196,18 +225,41 @@ class TestPairedBootstrap(unittest.TestCase):
         # Separate bootstraps stay possible for unpaired sets.
         self.assertEqual(pp.paired_bootstrap_iqm({"torus": self.a}, sample_ids={"torus": torus},
                                                  n_resamples=50)["torus"], alone)
-        for bad in ({"sample_ids": {"triangle": triangle}},                         # a set without ids
-                    {"sample_ids": {"triangle": triangle, "torus": range(200000, 200039)}},  # wrong length
-                    {"sample_ids": {"triangle": [0] * 40, "torus": [0] * 40}},      # repeated id
-                    {"sample_ids": {"triangle": [-1, *range(39)], "torus": [-1, *range(39)]}},
-                    {"sample_ids": {"triangle": "abc", "torus": "abc"}}):
-            with self.subTest(bad=bad), self.assertRaises((TypeError, ValueError)):
-                pp.paired_bootstrap_iqm(pair, n_resamples=50, **bad)
+        for message, ids in (("must name exactly the test sets", {"triangle": triangle}),   # a set without ids
+                             (r"sample_ids\['torus'\] names 39 values for 40",
+                              {"triangle": triangle, "torus": range(200000, 200039)}),
+                             (r"sample_ids\['triangle'\] names 39 values for 40",        # equal, both too short
+                              {"triangle": triangle[:39], "torus": triangle[:39]}),
+                             ("must not repeat a value", {"triangle": [0] * 40, "torus": [0] * 40}),
+                             ("must contain non-negative ints, got -1",
+                              {"triangle": [-1, *range(39)], "torus": [-1, *range(39)]}),
+                             ("must be a sequence of non-negative ints", {"triangle": "abc", "torus": "abc"})):
+            with self.subTest(ids=ids), self.assertRaisesRegex((TypeError, ValueError), message):
+                pp.paired_bootstrap_iqm(pair, n_resamples=50, sample_ids=ids)
+
+    def test_an_error_table_is_refused_for_its_own_reason(self):
+        nan = self.a.copy()
+        nan[1, 2] = np.nan
+        for message, errors in (("must name at least one test set", {}),
+                                ("test-set names must be strings", {1: self.a}),
+                                (r"errors\[''\] must be finite", nan),
+                                (r"errors\['x'\] must be finite", {"x": nan}),
+                                ("must be a real numeric array", self.a > 0.0),
+                                ("must be a real numeric array", self.a * 1j),
+                                ("must be a real numeric array", self.a.astype(str)),
+                                (r"non-empty \[seeds, samples\] matrix, got \(5,\)", self.a[:, 0]),
+                                (r"non-empty \[seeds, samples\] matrix, got \(0, 40\)", self.a[:0]),
+                                (r"non-empty \[seeds, samples\] matrix, got \(5, 0\)", self.a[:, :0]),
+                                ("must share the seed axis and the sample-id axis",
+                                 {"x": self.a, "y": self.a[:4]})):
+            with self.subTest(message=message), self.assertRaisesRegex((TypeError, ValueError), message):
+                pp._error_table(errors)
 
     def test_chunking_does_not_change_the_result_and_seeds_do(self):
         one = pp.paired_bootstrap_iqm(self.a, n_resamples=300, seed=11)[""]
-        two = pp.paired_bootstrap_iqm(self.a, n_resamples=300, seed=11, chunk_elements=7)[""]
-        self.assertEqual(one, two)
+        for chunk_elements in (1, 7, 200, 401):
+            two = pp.paired_bootstrap_iqm(self.a, n_resamples=300, seed=11, chunk_elements=chunk_elements)[""]
+            self.assertEqual(one, two)
         three = pp.paired_bootstrap_iqm(self.a, n_resamples=300, seed=12)[""]
         self.assertTrue(three.low != one.low or three.high != one.high)
 
@@ -271,6 +323,17 @@ class TestPairedBootstrap(unittest.TestCase):
         flat = pp.paired_bootstrap_iqm(np.full((5, 16), 3.0))[""]
         self.assertEqual(flat.high - flat.low, 0.0)
 
+    def test_the_registered_test_sets_are_those_of_the_preregistration(self):
+        # Preregistration section 2: ID and composite-OOD at N = 32, resolution-OOD at 16, 64 and 128.
+        self.assertEqual(dict(pp.PREREGISTERED_TEST_SETS), {
+            "id": ("triangle", (32,), range(100000, 100500)),
+            "resolution_ood": ("triangle", (16, 64, 128), range(100000, 100500)),
+            "composite_ood": ("torus", (32,), range(200000, 200500)),
+        })
+        text = (_ROOT / "spec" / "PREREGISTRATION_PHASE1_v1.md").read_text(encoding="utf-8")
+        for stated in ("`100000..100499`", "`200000..200499`", "| triangle | 16, 64, 128 |", "| torus | 32 |"):
+            self.assertIn(stated, text)
+
     def test_the_preregistered_constants_match_the_preregistration(self):
         self.assertEqual((pp.PREREGISTERED_CONFIDENCE, pp.PREREGISTERED_BOOTSTRAP_RESAMPLES,
                           pp.PREREGISTERED_IQM_PROPORTION), (0.95, 10_000, 0.25))
@@ -282,14 +345,25 @@ class TestPairedBootstrap(unittest.TestCase):
 
     def test_validation(self):
         good = np.ones((3, 4))
-        for bad in (np.ones(4), np.ones((0, 4)), np.ones((3, 0)), np.full((3, 4), np.nan),
-                    {}, {"a": good, "b": np.ones((3, 5))}, {1: good}, np.ones((3, 4), dtype=bool)):
-            with self.subTest(bad=bad), self.assertRaises((TypeError, ValueError)):
+        matrix = r"must be a non-empty \[seeds, samples\] matrix"
+        for bad, message in ((np.ones(4), matrix), (np.ones((0, 4)), matrix), (np.ones((3, 0)), matrix),
+                             (np.ones((3, 4, 1)), matrix), (np.full((3, 4), np.nan), "must be finite"),
+                             (np.full((3, 4), np.inf), "must be finite"), ({}, "must name at least one test set"),
+                             ({"a": good, "b": np.ones((3, 5))}, "must share the seed axis and the sample-id axis"),
+                             ({1: good}, "test-set names must be strings"),
+                             (good.astype(bool), "must be a real numeric array"),
+                             (good.astype(complex), "must be a real numeric array"),
+                             (good.astype(str), "must be a real numeric array")):
+            with self.subTest(bad=bad), self.assertRaisesRegex((TypeError, ValueError), message):
                 pp.paired_bootstrap_iqm(bad, n_resamples=10)
-        for kwargs in ({"n_resamples": 0}, {"confidence": 1.0}, {"proportion": 0.5},
-                       {"seed": -1}, {"chunk_elements": 0}, {"n_resamples": 2.0}):
-            with self.subTest(kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
+        for kwargs, message in (({"n_resamples": 0}, "n_resamples must be >= 1"), ({"seed": -1}, "seed must be >= 0"),
+                                ({"confidence": 1.0}, "confidence must lie in"), ({"proportion": 0.5}, "proportion"),
+                                ({"chunk_elements": 0}, "chunk_elements must be >= 1"),
+                                ({"n_resamples": 2.0}, "n_resamples must be an int")):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex((TypeError, ValueError), message):
                 pp.paired_bootstrap_iqm(good, **{"n_resamples": 10, **kwargs})
+        smallest = pp.paired_bootstrap_iqm(good[:1, :1], n_resamples=1, chunk_elements=1)[""]
+        self.assertEqual((smallest.point, smallest.low, smallest.high), (1.0, 1.0, 1.0))
 
 
 # ------------------------------------------------------------------
@@ -305,9 +379,10 @@ class TestFrontierAndInterpolation(unittest.TestCase):
         np.testing.assert_array_equal(pp.pareto_frontier([1.0], [1.0]), [0])
 
     def test_frontier_validation(self):
-        for times, errors in (([1, 2], [1]), ([0, 1], [1, 2]), ([1, 2], [-1, 1]), ([], []),
-                              ([1, float("nan")], [1, 1]), ([1, 2], [float("inf"), 1])):
-            with self.subTest(times=times, errors=errors), self.assertRaises((TypeError, ValueError)):
+        for times, errors, name in (([1, 2], [1], "same length"), ([0, 1], [1, 2], "times"), ([], [], "times"),
+                                    ([1, float("nan")], [1, 1], "times"), ([1, 2], [-1, 1], "errors"),
+                                    ([1, 2], [float("inf"), 1], "errors")):
+            with self.subTest(times=times, errors=errors), self.assertRaisesRegex((TypeError, ValueError), name):
                 pp.pareto_frontier(times, errors)
 
     def test_power_law_is_reproduced_exactly_inside_the_range(self):
@@ -450,6 +525,17 @@ class TestDecisionRules(unittest.TestCase):
         # Equal is not "faster": latency 2.0 where the baseline needs 2.0 s for error 4.0.
         self.assertFalse(self._decide(high=4.0, latency=2.0).rules[1].claim)
 
+    def test_the_ends_of_the_frontier_are_inside_the_measured_range(self):
+        # Upper bound equal to the floor or to the coarsest error: the baseline reached that error,
+        # so the rule is evaluable there and compares with the time of the end point itself.
+        for high, baseline_time in ((1.0, 8.0), (8.0, 1.0)):
+            for latency, claim in ((0.99 * baseline_time, True), (baseline_time, False)):
+                with self.subTest(high=high, latency=latency):
+                    rule = self._decide(high=high, latency=latency).rules[1]
+                    self.assertEqual((rule.evaluable, rule.claim, rule.baseline_value), (True, claim, baseline_time))
+        self.assertEqual([self._decide(high=h, latency=2.0).rules[1].evaluable for h in (0.999, 8.001)],
+                         [False, False])
+
     def test_the_decision_is_bound_to_the_preregistered_statistic(self):
         # F-E1 (Equalita 2026-10-20): the same data at confidence 0.5 has a lower upper
         # bound, so an unbound rule turned H0 into "advantage". The frontier is placed
@@ -543,6 +629,8 @@ class TestDecisionRules(unittest.TestCase):
                     "baseline_times_s": self.TIMES, "baseline_errors": self.ERRORS, **kwargs}
             with self.subTest(kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
                 pp.decide_test_set(**full)
+        smallest = pp.decide_test_set(**{**full, "n": 1, "baseline_errors": self.ERRORS})
+        self.assertEqual(smallest.n, 1)                            # n >= 1 is the only bound of the diagnostic entry
 
 
 # ------------------------------------------------------------------
@@ -802,6 +890,117 @@ class TestPreregisteredDecision(unittest.TestCase):
             with self.subTest(record=bad), self.assertRaises(pp.DecisionProvenanceError):
                 pp.verify_preregistered_decision(bad, **self.kwargs())
 
+    def test_each_refusal_names_its_own_reason(self):
+        # A refusal that only had to be "some TypeError or ValueError" could be the accident of a later line
+        # (operator mutants 2026-12-25): the check itself could be dropped. The message names the check.
+        incomplete = pp.build_run_manifest(_manifest_fields())
+        del incomplete["git_sha"]
+        ids_as_keys = dict.fromkeys(_IDS)                          # iterates like the registered ids
+        registered = r"errors must have the registered shape \(5, 500\)"
+        for message, error, change in (
+            ("test_set must be one of the registered test sets", pp.DecisionInputError, {"test_set": "ood"}),
+            (r"'id' is registered on N in \[32\], got N = 33", pp.DecisionInputError, {"n": 33}),
+            (r"'id' is registered on N in \[32\], got N = 1$", pp.DecisionInputError, {"n": 1}),
+            ("n must be >= 1", ValueError, {"n": 0}),
+            ("errors must be the single", TypeError, {"errors": {"id": self.errors}}),
+            (registered, pp.DecisionInputError, {"errors": self.errors[:, :499], "sample_ids": _IDS[:499]}),
+            (registered, pp.DecisionInputError, {"errors": self.errors[:3]}),
+            (registered, pp.DecisionInputError, {"errors": np.vstack([self.errors, self.errors[:1]])}),
+            ("errors must be >= 0", pp.DecisionInputError, {"errors": -self.errors}),
+            ("seeds must be the registered training seeds", pp.DecisionInputError, {"seeds": [0, 1, 2, 3, 5]}),
+            ("seeds must be the registered training seeds", pp.DecisionInputError, {"seeds": [0, 1, 2, 3]}),
+            ("sample_ids names 499 values for 500", ValueError, {"sample_ids": _IDS[:499]}),
+            (r"sample_ids must be the registered ids 100000\.\.100499 of test set 'id'", pp.DecisionInputError,
+             {"sample_ids": [i + 1 for i in _IDS]}),
+            (r"run_manifest seeds \[0, 1, 2, 3\] differ", pp.DecisionProvenanceError,
+             {"run_manifest": pp.build_run_manifest({**_manifest_fields(), "seeds": [0, 1, 2, 3]})}),
+            ("sample_ids must be a sequence of non-negative ints", TypeError, {"sample_ids": "x"}),
+            ("sample_ids must be a sequence of non-negative ints", TypeError, {"sample_ids": ids_as_keys}),
+            ("sample_ids must be a sequence of non-negative ints", TypeError, {"sample_ids": iter(_IDS)}),
+            ("seeds must be a sequence of non-negative ints", TypeError, {"seeds": b"\x00\x01\x02\x03\x04"}),
+            ("seeds must contain non-negative ints, got -1", TypeError, {"seeds": [-1, 0, 1, 2, 3]}),
+            ("seeds must contain non-negative ints, got True", TypeError, {"seeds": [0, True, 2, 3, 4]}),
+            ("seeds must not repeat a value", ValueError, {"seeds": [0, 0, 1, 2, 3]}),
+            ("run_manifest is not a valid run manifest", pp.DecisionProvenanceError, {"run_manifest": incomplete}),
+            ("run_manifest must be the mapping", pp.DecisionProvenanceError, {"run_manifest": [1]}),
+            (r"non-empty 1-D or 2-D array, got shape \(0,\)", ValueError, {"gino_latency_times_s": []}),
+            (r"non-empty 1-D or 2-D array, got shape \(0, 10\)", ValueError,
+             {"gino_latency_times_s": np.empty((0, 10))}),
+            (r"non-empty 1-D or 2-D array, got shape \(1, 1, 10\)", ValueError,
+             {"gino_latency_times_s": np.full((1, 1, 10), 4.0)}),
+            (r"non-empty 1-D or 2-D array, got shape \(\)", ValueError, {"gino_latency_times_s": 4.0}),
+            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": [True] * 10}),
+            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": [4.0 + 0j] * 10}),
+            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": ["4.0"] * 10}),
+            ("must be finite and > 0", ValueError, {"gino_latency_times_s": [4.0] * 9 + [0.0]}),
+            ("must be finite and > 0", ValueError, {"gino_latency_times_s": [4.0] * 9 + [float("inf")]}),
+        ):
+            with self.subTest(message=message, change=list(change)), self.assertRaisesRegex(error, message):
+                pp.decide_preregistered(**self.kwargs(**change))
+        with self.assertRaisesRegex(pp.DecisionInputError, "test_set must be one of the registered test sets"):
+            pp.decide_preregistered(**{**self.kwargs(), "test_set": ["id"]})
+
+    def test_a_record_is_refused_for_its_own_reason(self):
+        given = self.kwargs()
+        record = pp.decide_preregistered(**given).to_dict()
+        self.assertEqual(pp.verify_preregistered_decision(json.loads(json.dumps(record)), **given).to_dict(), record)
+
+        def resealed(**change):
+            body = {**{k: v for k, v in record.items() if k != "record_sha256"}, **change}
+            return {**body, "record_sha256": hashlib.sha256(pp._canonical_json(body)).hexdigest()}
+
+        for message, bad in (("must be a mapping with a record_sha256", None),
+                             ("must be a mapping with a record_sha256", [("record_sha256", record["record_sha256"])]),
+                             ("must be a mapping with a record_sha256", {**record, "record_sha256": 7}),
+                             ("must be a mapping with a record_sha256", {"n": 32}),
+                             ("is not canonical JSON", {**record, "gino_latency_s": float("nan")}),
+                             ("is not canonical JSON", {**record, "gino_latency_s": object()}),
+                             ("does not match the record body", {**record, "n": 33}),
+                             (r"differing fields: \['n', 'record_sha256', 'verdict'\]",
+                              resealed(n=33, verdict="other")),
+                             (r"differing fields: \['note', 'record_sha256'\]", resealed(note="x"))):
+            with self.subTest(message=message), self.assertRaisesRegex(pp.DecisionProvenanceError, message):
+                pp.verify_preregistered_decision(bad, **given)
+
+    def test_the_provenance_is_the_data_it_names(self):
+        # Every field of the record against a value formed here from the inputs, given in another order.
+        def digest(array):
+            header = json.dumps({"dtype": "<f8", "order": "C", "shape": list(array.shape)}, sort_keys=True,
+                                separators=(",", ":")).encode()
+            return hashlib.sha256(header + b"\n" + array.astype("<f8").tobytes()).hexdigest()
+
+        order = np.random.default_rng(3).permutation(500)
+        calls = [[4.0] * 10, [3.0] * 5 + [5.0] * 5]
+        given = self.kwargs(errors=self.errors[::-1][:, order], sample_ids=[_IDS[i] for i in order],
+                            seeds=[4, 3, 2, 1, 0], gino_latency_times_s=calls)
+        decision = pp.decide_preregistered(**given)
+        manifest, curve = given["run_manifest"], given["baseline_curve"]
+        points = [{k: v for k, v in point.to_dict().items() if k != "mean_wall_time_s"} for point in curve]
+        self.assertEqual(decision.provenance, {
+            "raw_errors_sha256": digest(self.errors),
+            "raw_errors_layout": "rel_l2 [seed, sample], rows by ascending seed, columns by ascending sample_id",
+            "seeds": [0, 1, 2, 3, 4], "sample_id_range": [100000, 100499],
+            "sample_ids_sha256": hashlib.sha256(json.dumps(_IDS, separators=(",", ":")).encode()).hexdigest(),
+            "gino_latency_times_sha256": digest(np.array(calls)), "gino_latency_times_shape": [2, 10],
+            "baseline_points": points, "baseline_times_s": [p.median_wall_time_s for p in curve],
+            "baseline_errors": [p.mean_rel_l2 for p in curve], "baseline_steps": list(_REGISTERED_STEPS) * 2,
+            "baseline_n": [32], "baseline_n_solve": [32] * 7 + [64] * 7,
+            "baseline_prolongation": ["none"] * 7 + ["linear"] * 7, "baseline_scheme": ["cn"] * 14,
+            "run_manifest_sha256": manifest["manifest_sha256"], "authenticity": pp._AUTHENTICITY,
+            **{key: manifest[key] for key in ("git_sha", "preregistration", "datasets", "backend", "hardware")}})
+        body = decision.to_dict()
+        self.assertEqual((body["schema"], body["protocol"], body["grade"], body["test_set"], body["domain"],
+                          body["n"], body["gino_latency_s"]),
+                         ("hexantk_phase1_decision_record_v1", pp.PROTOCOL_ID, "preregistered", "id", "triangle",
+                          32, 4.0))
+
+    def test_the_canonical_form_refuses_non_finite_numbers(self):
+        # NaN and Infinity are no JSON: a record with them would digest and not parse elsewhere.
+        for bad in (float("nan"), float("inf")):
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                pp._canonical_json({"v": bad})
+        self.assertEqual(pp._canonical_json({"b": 1, "a": [2.5]}), b'{"a":[2.5],"b":1}')
+
     def test_latency_without_the_registered_repeats_is_refused(self):
         # GPT-6 HEXA-TIM-01 (2026-10-21): gino_latency_times_s=[0.001], a single timed call,
         # reached a decision-grade verdict although the preregistration measures 10 repeats
@@ -1035,7 +1234,18 @@ class TestPreregisteredDecision(unittest.TestCase):
                                      ("median_rel_l2", -1.0, r"median_rel_l2 must be .* >= 0"),
                                      ("mean_rel_h1", -1e-9, r"mean_rel_h1 must be .* >= 0"),
                                      ("mean_rel_max", -1.0, r"mean_rel_max must be .* >= 0"),
-                                     ("cg_iterations_mean", -5.0, r"cg_iterations_mean must be .* >= 0")):
+                                     ("cg_iterations_mean", -5.0, r"cg_iterations_mean must be .* >= 0"),
+                                     ("wall_time_ci_s", "12", r"wall_time_ci_s must be a \(low, high\) pair"),
+                                     ("wall_time_ci_s", {1.0, 2.0}, r"wall_time_ci_s must be a \(low, high\) pair"),
+                                     ("wall_time_ci_s", (1.0,), r"wall_time_ci_s must be a \(low, high\) pair"),
+                                     ("wall_time_ci_s", (1.0, float("inf")), r"wall_time_ci_s must be a finite real"),
+                                     *((name, 0.0, name + r" must be a finite real number > 0, got 0\.0") for name in
+                                       ("dt", "kappa", "t_final", "rtol", "mean_rel_l2", "median_wall_time_s")),
+                                     ("rtol", float("nan"), r"rtol must be a finite real number > 0, got nan"),
+                                     ("rtol", "1e-12", r"rtol must be a finite real number, got '1e-12'"),
+                                     ("steps", 8.0, r"steps must be an int, got 8\.0"),
+                                     ("warmup", True, r"warmup must be an int, got True"),
+                                     ("clock", None, r"clock must be a str, got None")):
             with self.subTest(field=field, value=value):
                 points = list(_registered_curve(self.times, self.curve))
                 points[3] = dataclasses.replace(points[3], **{field: value})
@@ -1053,6 +1263,25 @@ class TestPreregisteredDecision(unittest.TestCase):
                 record = pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points))).to_dict()
                 expected = list(value) if field == "wall_time_ci_s" else value
                 self.assertEqual(record["provenance"]["baseline_points"][3][field], expected)
+
+    def test_the_timed_samples_lie_between_one_and_the_sample_count(self):
+        for timed, accepted in ((0, False), (1, True), (500, True), (501, False)):
+            points = list(_registered_curve(self.times, self.curve))
+            points[3] = dataclasses.replace(points[3], timed_samples=timed)
+            with self.subTest(timed=timed):
+                if accepted:
+                    record = pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
+                    self.assertEqual(record.provenance["baseline_points"][3]["timed_samples"], timed)
+                else:
+                    with self.assertRaisesRegex(pp.DecisionInputError, rf"timed_samples {timed}, outside 1\.\.500"):
+                        pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
+
+    def test_a_point_field_that_nobody_checks_is_noticed(self):
+        from unittest import mock
+        point = _registered_curve(self.times, self.curve)[0]
+        with mock.patch.object(pp, "_POINT_NOT_IN_RECORD", ()):
+            with self.assertRaisesRegex(AssertionError, "does not cover every CostAccuracyPoint field"):
+                pp._point_copy(point)
 
     def test_each_field_is_read_once_into_the_record(self):
         # Equalita R5-F3: the checks read a coordinate through _point_int and the record read it
@@ -1193,7 +1422,8 @@ class TestPreregisteredDecision(unittest.TestCase):
         subclass = type("PointLike", (pp.CostAccuracyPoint,), {})
         for bad in (self.times, (self.times, self.curve), np.array([self.times, self.curve]),
                     [p.to_dict() for p in points], {"times": self.times}, "points",
-                    tuple(subclass(**dataclasses.asdict(p)) for p in points)):
+                    tuple(subclass(**dataclasses.asdict(p)) for p in points),
+                    iter(points), dict.fromkeys(points), None):          # iterate like the curve, are no sequence
             with self.subTest(bad=type(bad).__name__):
                 with self.assertRaisesRegex(TypeError, "tuple of CostAccuracyPoint"):
                     pp.decide_preregistered(**{**old, "baseline_curve": bad})
@@ -1382,9 +1612,12 @@ class TestBreakEven(unittest.TestCase):
         self.assertIsNone(pp.break_even_queries(10.0, 0.0, 3.0, 2.0))
 
     def test_validation(self):
-        for args in ((-1.0, 0.0, 1.0, 2.0), (1.0, float("nan"), 1.0, 2.0), (1.0, 1.0, 0.0, 2.0),
-                     (1.0, 1.0, 1.0, float("inf")), (True, 1.0, 1.0, 2.0), ("1", 1.0, 1.0, 2.0)):
-            with self.subTest(args=args), self.assertRaises((TypeError, ValueError)):
+        for name, args in (("training_time_s", (-1.0, 0.0, 1.0, 2.0)),
+                           ("data_generation_time_s", (1.0, float("nan"), 1.0, 2.0)),
+                           ("gino_latency_s", (1.0, 1.0, 0.0, 2.0)),
+                           ("baseline_latency_s", (1.0, 1.0, 1.0, float("inf"))),
+                           ("training_time_s", (True, 1.0, 1.0, 2.0)), ("training_time_s", ("1", 1.0, 1.0, 2.0))):
+            with self.subTest(args=args), self.assertRaisesRegex((TypeError, ValueError), "^" + name):
                 pp.break_even_queries(*args)
 
 
@@ -1435,7 +1668,7 @@ class TestRunManifest(unittest.TestCase):
         for bad in ({"result.json": "not-a-digest\n"}, {"r": "a" * 63}, {"r": "A" * 64}, {"r": "a" * 64 + "\n"}):
             fields = _manifest_fields()
             fields["result_digests"] = bad
-            with self.subTest(bad=bad), self.assertRaises(pp.RunManifestError):
+            with self.subTest(bad=bad), self.assertRaisesRegex(pp.RunManifestError, "must be a lowercase hex digest"):
                 pp.build_run_manifest(fields)
         for good in ({}, {"result.json": "a" * 64, "metrics.json": "0" * 64}):
             fields = _manifest_fields()
@@ -1446,12 +1679,16 @@ class TestRunManifest(unittest.TestCase):
         # Codex #80 (1aefb18): keys present but "" / null / wrong type passed before.
         base = _manifest_fields()["hardware"]
         for change in ({"machine": ""}, {"machine": "  "}, {"machine": None}, {"threads": None},
-                       {"threads": 0}, {"threads": True}, {"threads": 2.0}, {"dtype": ""},
-                       {"cuda": None}, {"cuda": 0}, {"cuda": ""}):
+                       {"threads": 0}, {"threads": True}, {"threads": np.True_}, {"threads": 2.0}, {"dtype": ""},
+                       {"cuda": None}, {"cuda": 0}, {"cuda": ""}, {"cuda": " "}):
             fields = _manifest_fields()
             fields["hardware"] = {**base, **change}
-            with self.subTest(change=change), self.assertRaises(pp.RunManifestError):
+            with self.subTest(change=change), \
+                    self.assertRaisesRegex(pp.RunManifestError, rf"^hardware\['{next(iter(change))}'\] must be"):
                 pp.build_run_manifest(fields)
+        for change in ({"threads": 1}, {"cuda": True}):               # controls at the bounds
+            self.assertLessEqual(change.items(), pp.build_run_manifest(
+                {**_manifest_fields(), "hardware": {**base, **change}})["hardware"].items())
         fields = _manifest_fields()
         fields["hardware"] = {**base, "threads": np.int64(8), "cuda": "12.4"}
         built = pp.build_run_manifest(fields)["hardware"]  # control: numpy int, version string
@@ -1461,33 +1698,72 @@ class TestRunManifest(unittest.TestCase):
         for key in pp._REQUIRED_MANIFEST_KEYS:
             fields = _manifest_fields()
             del fields[key]
-            with self.subTest(missing=key), self.assertRaises(pp.RunManifestError):
+            with self.subTest(missing=key), \
+                    self.assertRaisesRegex(pp.RunManifestError, rf"missing manifest keys: \['{key}'\]"):
                 pp.build_run_manifest(fields)
 
     def test_fail_closed_on_malformed_fields(self):
+        digest = "must be a lowercase hex digest of the expected length"
+        prereg = _manifest_fields()["preregistration"]
+        hardware = _manifest_fields()["hardware"]
         cases = [
-            ("git_sha", "A" * 40), ("git_sha", "a" * 39), ("config_digest", "e" * 63),
-            ("metric_spec_sha256", 12), ("datasets", {}), ("datasets", {"x": "c" * 63}),
-            ("preregistration", {"version": "v1"}), ("preregistration", {"version": "", "sha256": "b" * 64}),
-            ("split_ids", {"train": [0, 1], "val": [1]}), ("split_ids", {"train": [0, 0], "val": [1]}),
-            ("split_ids", {"train": [0], "val": []}), ("split_ids", {"train": [0], "val": [True]}),
-            ("split_ids", {"train": [0], "val": [1], "test": [2]}), ("backend", {"torch": ""}),
-            ("backend", {}), ("seeds", [0, 0]), ("seeds", [-1]), ("seeds", []), ("seeds", [0.5]),
-            ("hardware", {"machine": "m", "threads": 1, "dtype": "float32"}),
-            ("hardware", {"machine": "m", "threads": float("nan"), "dtype": "float32", "cuda": False}),
-            ("reference_spec_ids", []), ("reference_spec_ids", "hex-heat-tri"), ("reference_spec_ids", [""]),
-            ("result_digests", {"a": 1}), ("extra", [1, 2]), ("extra", {"x": object()}),
-            ("extra", {"x": float("inf")}),
+            ("git_sha", "A" * 40, "git_sha " + digest), ("git_sha", "a" * 39, "git_sha " + digest),
+            ("config_digest", "e" * 63, "config_digest " + digest),
+            ("metric_spec_sha256", 12, "metric_spec_sha256 " + digest),
+            ("datasets", {}, "datasets must not be empty"), ("datasets", ["x"], "datasets must be a mapping, got list"),
+            ("datasets", {"x": "c" * 63}, r"datasets\['x'\] " + digest),
+            ("datasets", {" ": "c" * 64}, "datasets key must be a non-empty string"),
+            ("preregistration", {"version": "v1"}, "exactly 'version' and 'sha256'"),
+            ("preregistration", ["version", "sha256"], "exactly 'version' and 'sha256'"),
+            ("preregistration", {**prereg, "more": 1}, "exactly 'version' and 'sha256'"),
+            ("preregistration", {**prereg, "version": ""}, r"preregistration\['version'\] must be a non-empty string"),
+            ("preregistration", {**prereg, "sha256": "b" * 63}, r"preregistration\['sha256'\] " + digest),
+            ("split_ids", {"train": [0, 1], "val": [1]}, "must be disjoint"),
+            ("split_ids", {"train": [0, 0], "val": [1]}, r"split_ids\['train'\] must not repeat a value"),
+            ("split_ids", {"train": [0], "val": [1, 1]}, r"split_ids\['val'\] must not repeat a value"),
+            ("split_ids", {"train": [0], "val": []}, r"split_ids\['val'\] must be a non-empty list"),
+            ("split_ids", {"train": "01", "val": [1]}, r"split_ids\['train'\] must be a non-empty list"),
+            ("split_ids", {"train": {0, 2}, "val": [1]}, r"split_ids\['train'\] must be a non-empty list"),
+            ("split_ids", {"train": [0], "val": [True]}, "must contain non-negative ints, got True"),
+            ("split_ids", {"train": [0], "val": [1], "test": [2]}, "exactly 'train' and 'val'"),
+            ("split_ids", ["train", "val"], "exactly 'train' and 'val'"),
+            ("backend", {"torch": ""}, r"backend\['torch'\] must be a non-empty string"),
+            ("backend", {}, "backend must not be empty"),
+            ("seeds", [0, 0], "seeds must not repeat a value"), ("seeds", [-1], "non-negative ints, got -1"),
+            ("seeds", [], "seeds must be a non-empty list"), ("seeds", [0.5], r"non-negative ints, got 0\.5"),
+            ("hardware", {"machine": "m", "threads": 1, "dtype": "float32"}, "hardware must contain"),
+            ("hardware", ["machine", "threads", "dtype", "cuda"], "hardware must contain"),
+            ("hardware", {**hardware, "threads": float("nan")}, r"hardware\['threads'\] must be an int >= 1"),
+            ("hardware", {**hardware, "memory": float("nan")}, r"hardware\['memory'\] must be finite"),
+            ("reference_spec_ids", [], "reference_spec_ids must be a non-empty list"),
+            ("reference_spec_ids", "hex-heat-tri", "reference_spec_ids must be a non-empty list"),
+            ("reference_spec_ids", {"hex-heat-tri"}, "reference_spec_ids must be a non-empty list"),
+            ("reference_spec_ids", [""], "reference_spec_ids item must be a non-empty string"),
+            ("result_digests", {"a": 1}, r"result_digests\['a'\] must be a non-empty string"),
+            ("result_digests", [], "result_digests must be a mapping, got list"),
+            ("extra", [1, 2], "extra must be a mapping"),
+            ("extra", {"x": object()}, r"extra\['x'\] holds a non-JSON value of type object"),
+            ("extra", {"x": [1.0, float("inf")]}, r"extra\['x'\]\[1\] must be finite"),
+            ("extra", {"x": {1: 2}}, r"extra\['x'\] key must be a non-empty string"),
+            ("unknown", 1, r"unknown manifest keys: \['unknown'\]"),
         ]
-        for key, value in cases:
-            fields = _manifest_fields()
-            fields[key] = value
-            with self.subTest(key=key, value=value), self.assertRaises(pp.RunManifestError):
+        for key, value, message in cases:
+            fields = {**_manifest_fields(), key: value}
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(pp.RunManifestError, message):
                 pp.build_run_manifest(fields)
-        with self.assertRaises(pp.RunManifestError):
-            pp.build_run_manifest({**_manifest_fields(), "unknown": 1})
-        with self.assertRaises(pp.RunManifestError):
+        with self.assertRaisesRegex(pp.RunManifestError, "fields must be a mapping"):
             pp.build_run_manifest([("git_sha", "a" * 40)])
+
+    def test_the_manifest_holds_what_was_given(self):
+        given = _manifest_fields()
+        extra = {"none": None, "flag": True, "list": [1, "a", (2.5, False)], "map": {"k": np.int64(2)}}
+        manifest = pp.build_run_manifest({**given, "extra": extra, "worktree_dirty": True})
+        body = {k: v for k, v in manifest.items() if k not in ("schema", "protocol", "manifest_sha256")}
+        self.assertEqual(body, {**given, "worktree_dirty": True, "extra": {
+            "none": None, "flag": True, "list": [1, "a", [2.5, False]], "map": {"k": 2}}})
+        self.assertIs(type(body["extra"]["map"]["k"]), int)
+        body["split_ids"]["train"].append(9)                       # a copy: the caller's list stays as it is
+        self.assertEqual(given["split_ids"]["train"], [0, 1, 2])
 
     def test_file_sha256_is_lf_normalised(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1504,8 +1780,38 @@ class TestRunManifest(unittest.TestCase):
         self.assertRegex(source["git_sha"], r"^[0-9a-f]{40}$")
         self.assertIsInstance(source["worktree_dirty"], bool)
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(pp.RunManifestError):
+            with self.assertRaisesRegex(pp.RunManifestError, "git did not answer in"):
                 pp.source_revision(pathlib.Path(tmp))
+            with self.assertRaisesRegex(pp.RunManifestError, "git did not answer in"):
+                pp.source_revision(pathlib.Path(tmp, "missing"))
+
+    def test_source_revision_sees_a_dirty_tree_and_a_wrong_answer(self):
+        import subprocess
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+                                       "commit.gpgsign=false", *args], cwd=tmp, check=True, capture_output=True,
+                                      text=True, stdin=subprocess.DEVNULL).stdout.strip()
+            git("init", "-q")
+            # No commit yet: git fails and prints the word HEAD. The failure is the answer, not the word, and
+            # only the first of the two calls fails here ("status" answers in a repository without a commit).
+            with self.assertRaisesRegex(pp.RunManifestError, "git did not answer in .* returned non-zero"):
+                pp.source_revision(pathlib.Path(tmp))
+            git("commit", "-q", "--allow-empty", "-m", "one")
+            head = git("rev-parse", "HEAD")
+            self.assertEqual(pp.source_revision(pathlib.Path(tmp)), {"git_sha": head, "worktree_dirty": False})
+            pathlib.Path(tmp, "new.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(pp.source_revision(pathlib.Path(tmp)), {"git_sha": head, "worktree_dirty": True})
+            # HEAD is readable, the index is not: the state is unknown, not clean.
+            pathlib.Path(tmp, ".git", "index").write_bytes(b"no index")
+            self.assertEqual(git("rev-parse", "HEAD"), head)
+            with self.assertRaisesRegex(pp.RunManifestError, "git did not answer in"):
+                pp.source_revision(pathlib.Path(tmp))
+        answer = subprocess.CompletedProcess([], 0, stdout="HEAD\n", stderr="")
+        with mock.patch.object(pp.subprocess, "run", return_value=answer):
+            with self.assertRaisesRegex(pp.RunManifestError, "git HEAD is not a 40-hex sha: 'HEAD'"):
+                pp.source_revision()
 
 
 # ------------------------------------------------------------------
@@ -1626,32 +1932,53 @@ class TestCostAccuracyCurve(unittest.TestCase):
 
     def test_validation(self):
         kwargs = dict(steps_grid=(1,), protocol=self.protocol, clock=_fake_clock())
-        with self.assertRaises(ValueError):
-            pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, torus_hex_lattice(8), **kwargs)
-        with self.assertRaises(TypeError):
+        # A torus with the node count of the triangle: only the domain tells them apart.
+        torus = torus_hex_lattice(8)
+        for lattice in (torus, None, dataclasses.astuple(self.lattice)):
+            nodes = np.ones((3, torus.num_nodes))
+            with self.subTest(lattice=type(lattice)), \
+                    self.assertRaisesRegex(ValueError, "lattice must be a triangle_dirichlet HexLattice"):
+                pp.baseline_cost_accuracy_curve(self.config, nodes, nodes, lattice, **kwargs)
+        with self.assertRaisesRegex(TypeError, "config must be a HeatOperatorTaskConfig"):
             pp.baseline_cost_accuracy_curve({"domain": "triangle_dirichlet"}, self.u0, self.truth,
                                             self.lattice, **kwargs)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "u0 and truth must have the same shape"):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth[:2], self.lattice, **kwargs)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "steps_grid must not repeat a value"):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
                                             **{**kwargs, "steps_grid": (1, 1)})
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, ">= 1"):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
                                             **{**kwargs, "steps_grid": (0,)})
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(TypeError, "steps_grid must be a non-empty"):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
                                             **{**kwargs, "steps_grid": 4})
-        with self.assertRaises(ValueError):
+        for grid in ((), "12", b"12", {1, 2}, None):
+            with self.subTest(steps_grid=grid), self.assertRaisesRegex(TypeError, "steps_grid must be a non-empty"):
+                pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
+                                                **{**kwargs, "steps_grid": grid})
+        with self.assertRaisesRegex(ValueError, "timed_samples=4 exceeds the 3 samples"):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
                                             timed_samples=4, **kwargs)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "^rtol must be"):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
                                             rtol=0.0, **kwargs)
-        bad = self.u0.copy()
-        bad[0, 0] = np.nan
-        with self.assertRaises(ValueError):
-            pp.baseline_cost_accuracy_curve(self.config, bad, self.truth, self.lattice, **kwargs)
+        for bad_value in (np.nan, np.inf):
+            bad = self.u0.copy()
+            bad[0, 0] = bad_value
+            with self.subTest(bad_value=bad_value):
+                with self.assertRaisesRegex(ValueError, "^u0 must be finite$"):
+                    pp.baseline_cost_accuracy_curve(self.config, bad, self.truth, self.lattice, **kwargs)
+                with self.assertRaisesRegex(ValueError, "^truth must be finite$"):    # not the metric's message
+                    pp.baseline_cost_accuracy_curve(self.config, self.u0, bad, self.lattice, **kwargs)
+        for bad in (self.u0.astype(complex), self.u0 > 0, self.u0.astype(str), self.u0.astype(object)):
+            with self.subTest(dtype=bad.dtype), self.assertRaisesRegex(TypeError, "u0 must be a real numeric array"):
+                pp.baseline_cost_accuracy_curve(self.config, bad, self.truth, self.lattice, **kwargs)
+        for bad in (self.u0[:, :-1], self.u0[:0], self.u0[None], self.u0[0, :-1]):
+            with self.subTest(shape=bad.shape), self.assertRaisesRegex(ValueError, r"u0 must have shape \[S, "):
+                pp.baseline_cost_accuracy_curve(self.config, bad, self.truth, self.lattice, **kwargs)
+        single = pp.baseline_cost_accuracy_curve(self.config, self.u0[0], self.truth[0], self.lattice, **kwargs)
+        self.assertEqual(single[0].sample_count, 1)                # one field without the sample axis is one sample
         with self.assertRaises(TypeError):
             pp.baseline_cost_accuracy_curve(self.config, self.u0, self.truth, self.lattice,
                                             **{**kwargs, "protocol": None})
@@ -1792,6 +2119,19 @@ class TestRefinedBaselineCurve(unittest.TestCase):
             with self.subTest(fine_value=bad), self.assertRaisesRegex(ValueError, "row 0 does not reproduce u0"):
                 pp._check_exact_input(np.array([bad, 1.0, 1.0, 1.0]), u0, inject, row=0)
         pp._check_exact_input(u0.copy(), u0, inject, row=0)       # positive control: the identical field passes
+        # The band is 64 ulps of the largest entry, inclusive, at every scale of the input.
+        for size in (2.0 ** -20, 1.0, 2.0 ** 20):
+            band = 64.0 * 2.0 ** -52 * size
+            fields = np.full(4, size)
+            for factor, passes in ((1.0, True), (1.5, False)):
+                shifted = fields.copy()
+                shifted[2] -= factor * band
+                with self.subTest(size=size, factor=factor):
+                    if passes:
+                        pp._check_exact_input(shifted, fields, inject, row=0)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "row 0 does not reproduce u0"):
+                            pp._check_exact_input(shifted, fields, inject, row=0)
 
     def test_validation(self):
         base = (self.config, self.data["u0"], self.data["uT"], self.lattice)
@@ -2181,6 +2521,8 @@ class TestRefinementSensitivity(unittest.TestCase):
         self.assertEqual((lift.reference, lift.error_ratio_max, lift.time_ratio_max, lift.lifted),
                          ("k=1", 1.0, 1.0, False))
         self.assertEqual((lift.error_ratio_at_gino_latency, lift.time_ratio_at_gino_bound), (1.0, 1.0))
+        # Among equal ratios the first place is named: the fastest point and the smallest error.
+        self.assertEqual((lift.error_ratio_at_time_s, lift.time_ratio_at_rel_l2), (self.times[0], self.curve[-1]))
         for g in report.guarded:          # a tie names the reference front
             self.assertEqual([r.basis for r in g.rules], ["k=1", "k=1"])
             self.assertEqual([r.extended_domain for r in g.rules], [False, False])
@@ -2195,6 +2537,18 @@ class TestRefinementSensitivity(unittest.TestCase):
                          pp.decide_preregistered(**self.kwargs(curve)).to_dict()["record_sha256"])
         self.assertEqual(record["fronts"][2]["rules"],
                          pp.decide_preregistered(**self.kwargs(curve)).to_dict()["rules"])
+        report = pp.refinement_sensitivity(**self.kwargs(curve))
+        self.assertEqual(record["chord_lifts"], [dataclasses.asdict(lift) for lift in report.chord_lifts])
+        self.assertEqual((record["registered_verdict"], record["guards_agree"], record["interpolation_robust"],
+                          record["test_set"], record["n"]),
+                         (report.registered_verdict, report.guards_agree, report.interpolation_robust, "id", 32))
+        self.assertEqual(record["fronts"], [{"name": f.name, "refinements": list(f.refinements), "verdict": f.verdict,
+                                             "rules": [dataclasses.asdict(r) for r in f.rules]} for f in report.fronts])
+        for name in ("guarded", "context"):
+            self.assertEqual(record[name], [
+                {"name": g.name, "fronts": list(g.fronts), "verdict": g.verdict,
+                 "rules": [{**dataclasses.asdict(r), "values": dict(r.values)} for r in g.rules]}
+                for g in getattr(report, name)])
         self.assertEqual(sorted(record["guarded"][0]["rules"][0]["values"]), ["all", "k=1"])
         self.assertEqual(sorted(record["guarded"][1]["rules"][0]["values"]), ["all", "k=1", "k=2"])
 
@@ -2347,6 +2701,10 @@ class TestRefinementSensitivity(unittest.TestCase):
             self.assertEqual((runtime.evaluable, runtime.claim, runtime.baseline_value, runtime.basis,
                               runtime.extended_domain), (False, False, None, None, False))
             self.assertAlmostEqual(dict(runtime.values)["k=1"], 0.5, places=12)   # visible, not used
+        # "extended domain" is a statement about the guards; no context reading makes it, evaluable or not.
+        context = [r for c in report.context for r in c.rules]
+        self.assertEqual({r.evaluable for r in context}, {True, False})
+        self.assertEqual({r.extended_domain for r in context}, {False})
         self.assertTrue(report.guards_agree)
         # (b) equal accuracy: the fastest k = 1 point (1 s, 0.1) is already below the bound 0.153, so the
         #     registered rule has no equal-accuracy value; a dominated k = 2 block reaches the bound after
@@ -2583,6 +2941,35 @@ class TestRefinementSensitivity(unittest.TestCase):
         self.assertGreater(lifted, 5)
         self.assertLess(lifted, 60)
 
+    def test_the_lift_of_two_fronts_that_only_overlap(self):
+        # Neither front holds the points of the other, so the largest ratio often sits at an end of the common
+        # range. The oracle forms the range itself and reads the ratio at its ends, every knot and 200 places.
+        rng = np.random.default_rng(1225)
+        at_an_end = set()
+        for _ in range(40):
+            fronts = [(np.cumsum(rng.uniform(0.5, 2.0, 5)), np.cumsum(rng.uniform(0.02, 0.2, 5))[::-1])
+                      for _ in range(2)]
+            (rt, re_), (at, ae) = fronts
+            lift = pp.chord_lift(rt, re_, at, ae)
+            for axis, (ref, other, read, best, place) in enumerate((
+                    (rt, at, pp.error_at_time, lift.error_ratio_max, lift.error_ratio_at_time_s),
+                    (re_[::-1], ae[::-1], pp.time_at_error, lift.time_ratio_max, lift.time_ratio_at_rel_l2))):
+                low, high = max(ref[0], other[0]), min(ref[-1], other[-1])
+                self.assertLess(low, high)
+                places = [low, high, *(x for x in (*ref, *other) if low < x < high), *np.linspace(low, high, 200)[1:-1]]
+                ratios = {float(x): read(at, ae, x) / read(rt, re_, x) for x in places}
+                self.assertAlmostEqual(best, max(ratios.values()), delta=1e-12 * best)
+                self.assertAlmostEqual(ratios[place], best, delta=1e-12 * best)
+                at_an_end |= {(axis, end, bound is ref) for end, value in (("low", low), ("high", high))
+                              for bound in (ref, other) if place == value and value in bound}
+        self.assertEqual(len(at_an_end), 8)                # each of the four ends of each axis decided at least once
+
+    def test_fronts_that_share_one_place_report_its_ratio(self):
+        lift = pp.chord_lift([1.0, 2.0], [0.4, 0.2], [2.0, 4.0], [0.3, 0.1])           # both have a value at 2 s
+        self.assertEqual((lift.error_ratio_max, lift.error_ratio_at_time_s), (0.3 / 0.2, 2.0))
+        lift = pp.chord_lift([1.0, 2.0], [0.4, 0.2], [3.0, 4.0], [0.2, 0.1])           # and here at the error 0.2
+        self.assertEqual((lift.error_ratio_max, lift.time_ratio_max, lift.time_ratio_at_rel_l2), (None, 3.0 / 2.0, 0.2))
+
     def test_fronts_without_a_common_range_report_no_ratio(self):
         # The second block is faster AND more accurate than every reference point: the front of all blocks
         # ends before the reference front begins.
@@ -2601,8 +2988,9 @@ class TestRefinementSensitivity(unittest.TestCase):
         self.assertGreater(lift.error_ratio_max, 1.0)          # above 1 as computed, below the floor
         self.assertLess(lift.error_ratio_max, 1.0 + 1e-12)
         self.assertFalse(lift.lifted)
-        above = pp.chord_lift(self.times, self.curve, self.times + [t], self.curve + [on_chord * (1.0 + 1e-9)])
-        self.assertTrue(above.lifted)
+        for excess in (1.5e-12, 1e-9):
+            above = pp.chord_lift(self.times, self.curve, self.times + [t], self.curve + [on_chord * (1.0 + excess)])
+            self.assertTrue(above.lifted, excess)
 
 
 class TestExactLinearMap(unittest.TestCase):
@@ -2630,9 +3018,10 @@ class TestExactLinearMap(unittest.TestCase):
         np.testing.assert_allclose(l1 @ (r1 @ l2 @ r2), l3 @ r3, atol=1e-13)
 
     def test_aliased_modes_are_refused(self):
-        with self.assertRaisesRegex(ValueError, "numerical rank"):
+        with self.assertRaisesRegex(ValueError, "the 15 task modes have numerical rank 6 on the n=5 "):
             pp.exact_linear_map(HeatOperatorTaskConfig(), triangle_hex_lattice(5))        # 6 nodes, 15 modes
-        with self.assertRaisesRegex(ValueError, "numerical rank"):
+        # 36 nodes, 40 modes: singular values fall from 4.2 to 3e-15, the threshold (5e-14) lies between
+        with self.assertRaisesRegex(ValueError, "the 40 task modes have numerical rank 33 on the n=6 "):
             pp.exact_linear_map(HeatOperatorTaskConfig(domain="torus_periodic"), torus_hex_lattice(6))
         with self.assertRaises(ValueError):
             pp.exact_linear_map(HeatOperatorTaskConfig(), torus_hex_lattice(16))
@@ -2686,6 +3075,8 @@ class TestLinearComparatorPoint(unittest.TestCase):
         self.assertEqual(point.train_ids_sha256,
                          hashlib.sha256(json.dumps(list(range(40)), separators=(",", ":")).encode()).hexdigest())
         self.assertLess(point.mean_rel_l2, 1e-8)
+        written = json.loads(json.dumps(point.to_dict(), allow_nan=False))
+        self.assertEqual(written, {**dataclasses.asdict(point), "wall_time_ci_s": list(point.wall_time_ci_s)})
         self.assertNotEqual(point.operator_sha256, pp.linear_comparator_point(
             self.synthetic, self.test_u0, self.test_truth, self.lattice, protocol=self.protocol,
             clock=_fake_clock()).operator_sha256)
@@ -2726,21 +3117,28 @@ class TestLinearComparatorPoint(unittest.TestCase):
     def test_validation(self):
         args = (self.config, self.data["u0"], self.data["uT"], self.lattice)
         kwargs = dict(protocol=self.protocol, clock=_fake_clock())
-        with self.assertRaises(TypeError):
-            pp.linear_comparator_point(*args, comparator="exact", **kwargs)
-        with self.assertRaises(TypeError):
-            pp.linear_comparator_point(*args, comparator=np.eye(self.lattice.num_nodes), **kwargs)
-        with self.assertRaises(ValueError):
+        for comparator in ("exact", np.eye(self.lattice.num_nodes), None):
+            with self.subTest(comparator=type(comparator)), self.assertRaisesRegex(TypeError, "comparator must be "):
+                pp.linear_comparator_point(*args, comparator=comparator, **kwargs)
+        with self.assertRaisesRegex(ValueError, "timed_samples=4 exceeds the 3 samples"):
             pp.linear_comparator_point(*args, timed_samples=4, **kwargs)
-        with self.assertRaises(ValueError):
+        self.assertEqual(pp.linear_comparator_point(*args, timed_samples=3, **kwargs).timed_samples, 3)
+        self.assertEqual(pp.linear_comparator_point(*args, timed_samples=1, **kwargs).timed_samples, 1)
+        with self.assertRaisesRegex(ValueError, "timed_samples must be >= 1"):
+            pp.linear_comparator_point(*args, timed_samples=0, **kwargs)
+        with self.assertRaisesRegex(ValueError, "u0 and truth must have the same shape"):
             pp.linear_comparator_point(self.config, self.data["u0"], self.data["uT"][:2], self.lattice, **kwargs)
-        with self.assertRaises(ValueError):
-            pp.linear_comparator_point(self.config, self.data["u0"], self.data["uT"], torus_hex_lattice(16), **kwargs)
+        for lattice in (torus_hex_lattice(16), None):
+            with self.subTest(lattice=type(lattice)), \
+                    self.assertRaisesRegex(ValueError, "lattice must be a triangle_dirichlet HexLattice"):
+                pp.linear_comparator_point(self.config, self.data["u0"], self.data["uT"], lattice, **kwargs)
+        with self.assertRaisesRegex(TypeError, "config must be a HeatOperatorTaskConfig"):
+            pp.linear_comparator_point({"domain": "triangle_dirichlet"}, *args[1:], **kwargs)
         from linear_baseline_hex_v3 import PODRidgeBaseline
         small = PODRidgeBaseline(np.ones(3)).fit(np.eye(3), np.eye(3), [0, 1, 2])
         with self.assertRaisesRegex(ValueError, "maps 3 nodes"):
             pp.linear_comparator_point(*args, comparator=small, sample_ids=[5, 6, 7], **kwargs)
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(TypeError, "protocol must be a TimingProtocol"):
             pp.linear_comparator_point(*args, protocol=None, clock=_fake_clock())
 
 
@@ -2778,6 +3176,13 @@ class TestComparatorSplitProbe(unittest.TestCase):
             "split_disjoint", "id_leak_refused", "row_leak_refused", "ids_do_not_enter_the_fit", "refit_bitwise",
             "training_order", "targets_do_not_enter_the_prediction", "samples_are_independent", "point_is_bound",
             "recovers_reference"])
+        # Each leak is refused for its own reason: the training input comes under an id that was not trained on.
+        details = {r.name: r.detail for r in result.relations}
+        self.assertIn("scored sample ids were trained on", details["id_leak_refused"])
+        self.assertIn("repeat a training input under another id", details["row_leak_refused"])
+        self.assertEqual([details[n] for n in ("ids_do_not_enter_the_fit", "refit_bitwise")],
+                         ["operator bytes equal"] * 2)
+        self.assertIn("every prediction bitwise equal", details["samples_are_independent"])
         self.assertEqual((result.num_train, result.num_test), (40, 6))
         self.assertLess(result.order_max_rel, 1e-12)
         self.assertLess(result.recovery_max_rel, 1e-8)
@@ -2879,7 +3284,9 @@ class TestComparatorSplitProbe(unittest.TestCase):
                 return point, pred + 1e-12 * term(u0)
 
             with self.subTest(coupling=name), mock.patch.object(pp, "_linear_comparator_run", coupled):
-                self.assertEqual(self.probe().failed(), ("samples_are_independent",))
+                result = self.probe()
+                self.assertEqual(result.failed(), ("samples_are_independent",))
+                self.assertIn("a prediction depends on another test input", str(result.relations))
 
     def test_replacement_inputs_never_reproduce_a_training_row(self):
         """Codex P2 on #114 @0d3b432 (its example): 2 x + 0.5 turned test [1.0] into train [2.5]."""
@@ -2935,6 +3342,57 @@ class TestComparatorSplitProbe(unittest.TestCase):
 
         with mock.patch.object(pp, "_linear_comparator_run", stale):
             self.assertIn("targets_do_not_enter_the_prediction", pp.comparator_split_probe(*args).failed())
+
+    def test_the_row_leak_is_shown_under_an_id_that_is_new(self):
+        # Training ids above the test ids: an id next to the largest one would itself be a trained one.
+        result = pp.comparator_split_probe(self.config, self.lattice, self.train_u0, self.train_ut,
+                                           list(range(100, 140)), self.test_u0, self.test_truth, list(range(6)))
+        self.assertTrue(result.passed, result.failed())
+        self.assertIn("repeat a training input under another id",
+                      {r.name: r.detail for r in result.relations}["row_leak_refused"])
+
+    def test_the_replacement_inputs_are_the_documented_ones(self):
+        x = np.array([[1.0], [2.0]])
+        for keep, trained, expected in ((0, [[7.0]], [[1.0], [2.5]]), (1, [[7.0]], [[4.5], [2.0]]),
+                                        (0, [[2.5]], [[1.0], [3.5]]), (0, [[2.5], [3.5]], [[1.0], [4.5]]),
+                                        (0, [[1.0]], [[1.0], [2.5]])):            # the kept row may be a training row
+            with self.subTest(keep=keep, trained=trained):
+                rows = set(pp._row_hashes(np.array(trained)))
+                np.testing.assert_array_equal(pp._replacement_inputs(x, keep, rows), expected)
+
+    def test_the_replacement_inputs_near_the_limit_are_halved_and_shifted_by_the_step_count(self):
+        # 2 x overflows, so x / 2 is taken. Shift 2^(e - 3 - L), e = 1023, L = bit length of 2 * rows * train + 1.
+        for units, trained, bits in (([1.0, 1.25, 1.5], 1, 3), ([1.0, 1.25], 2, 4)):        # 7 and 9 steps
+            x = np.ldexp(np.array(units)[:, None], 1023)
+            rows = set(pp._row_hashes(np.arange(7.0, 7.0 + trained)[:, None]))
+            expected = np.ldexp(np.array(units)[::-1, None], 1022) + math.ldexp(1.0, 1020 - bits)
+            expected[0] = x[0]
+            with self.subTest(rows=len(units), trained=trained):
+                np.testing.assert_array_equal(pp._replacement_inputs(x, 0, rows), expected)
+
+    def test_the_substitutes_come_in_the_documented_order(self):
+        lattice = triangle_hex_lattice(3)
+        for given, expected in (([[1.0], [2.0], [4.0]], [[-4.0], [-2.0], [-1.0]]),     # reversed and negated
+                                ([[1.0], [2.0], [-2.0], [-1.0]], [[-1.0], [-2.0], [2.0], [1.0]])):   # only reversed
+            y = np.array(given)
+            with self.subTest(given=given):
+                np.testing.assert_array_equal(pp._substitute_targets(y, np.zeros_like(y), lattice), expected)
+        # Near the limit p + y overflows in the metric: only reversed, and halved where reversing changes nothing.
+        y = np.array([[1.2e153], [1.3e153]])
+        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y[::-1])
+        y = np.array([[1.2e153], [1.2e153]])
+        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y / 2.0)
+        # Near underflow the energy of y / 2 is zero and the relative error against -y overflows: only 2 y is left.
+        y = np.full((2, 1), 2.0 ** -539)
+        np.testing.assert_array_equal(pp._substitute_targets(y, np.full((2, 1), 2.0 ** -60), lattice), 2.0 * y)
+
+    def test_the_norm_of_the_order_relation_at_its_ends(self):
+        for matrix, norm in ((np.zeros((2, 2)), 0.0), (np.empty((0, 3)), 0.0), (np.array([[3.0, 4.0]]), 5.0),
+                             (np.ldexp([[3.0, 4.0]], 700), math.ldexp(5.0, 700)), (np.array([[1.0]]), 1.0),
+                             (np.array([[np.inf]]), np.inf)):
+            with self.subTest(matrix=matrix):
+                self.assertEqual(pp._frobenius_norm(matrix), norm)
+        self.assertTrue(math.isnan(pp._frobenius_norm(np.array([[np.nan, 1.0]]))))
 
     def _probe_or_fail(self, *args):
         """The probe of a valid split reports its relations; a raise is a test failure, not an error."""
@@ -3098,6 +3556,8 @@ class TestComparatorSplitProbe(unittest.TestCase):
                     self.assertGreaterEqual(unit, 2.0 * np.spacing(max(last, 1.0)))
                     self.assertGreater(top + (steps - 0.5) * unit, top + (steps - 1.5) * unit)
         self.assertEqual(float(pp._replacement_shift_unit(np.array([2.0]), 801)[0]), 1.0)  # ordinary rows
+        # The documented value: e = 101 for 2^100 and L = 3 for 5 steps give 2^(101 - 2 - 3).
+        self.assertEqual(pp._replacement_shift_unit(np.array([1.0, 2.0 ** 100]), 5).tolist(), [1.0, 2.0 ** 96])
         with self.assertRaises(ValueError):
             pp._replacement_shift_unit(np.array([1.0]), 2 ** 48)
 
@@ -3116,6 +3576,41 @@ class TestComparatorSplitProbe(unittest.TestCase):
         self.assertLess(abs(pp._factored_relative_distance((moved, right), (left, right)) - exact), 1e-15)
         self.assertFalse(pp._factored_relative_distance((left, right), (0 * left, right)) <= 1e-12)
 
+    def test_the_default_order_tolerance_is_the_documented_one(self):
+        # spec/PHASE1_PROTOCOL_v1.md section 2c: three orders above the measured 1e-13.
+        default = inspect.signature(pp.comparator_split_probe).parameters["order_tolerance"].default
+        self.assertEqual(default, 1e-10)
+
+    def test_the_point_is_bound_by_each_of_its_fields(self):
+        from unittest import mock
+        original = pp._linear_comparator_run
+        for field, value in (("operator_sha256", "0" * 64), ("num_train", 41), ("train_ids_sha256", "0" * 64),
+                             ("kind", "exact_linear_map"), ("role", "oracle_upper_bound")):
+            def other(*args, field=field, value=value, **kwargs):
+                point, predictions = original(*args, **kwargs)
+                return dataclasses.replace(point, **{field: value}), predictions
+
+            with self.subTest(field=field), mock.patch.object(pp, "_linear_comparator_run", other):
+                self.assertEqual(self.probe().failed(), ("point_is_bound",))
+
+    def test_a_relation_that_fails_says_so(self):
+        from unittest import mock
+        original = pp._factor_digest
+        fits = itertools.count()
+        with mock.patch.object(pp, "_factor_digest", lambda model: f"{next(fits)}{original(model)}"[:64]):
+            result = self.probe()
+        details = {r.name: r.detail for r in result.relations if not r.holds}
+        self.assertEqual([details[n] for n in ("ids_do_not_enter_the_fit", "refit_bitwise")],
+                         ["operator bytes differ"] * 2)
+
+    def test_recovery_is_relative_and_a_tolerance_includes_its_bound(self):
+        double = self.probe(reference=2.0 * self.semigroup, recovery_tolerance=0.6)
+        self.assertTrue(double.passed)
+        self.assertAlmostEqual(double.recovery_max_rel, 0.5, delta=1e-8)          # |p - 2 p| / |2 p|
+        at_bound = self.probe(reference=2.0 * self.semigroup, recovery_tolerance=double.recovery_max_rel,
+                              order_tolerance=max(double.order_max_rel, 1e-300))
+        self.assertTrue(at_bound.passed, at_bound.failed())
+
     def test_order_and_recovery_tolerances_are_enforced(self):
         tight = self.probe(order_tolerance=1e-300)
         self.assertEqual(tight.failed(), () if tight.order_max_rel == 0.0 else ("training_order",))
@@ -3124,15 +3619,20 @@ class TestComparatorSplitProbe(unittest.TestCase):
         self.assertGreater(wrong.recovery_max_rel, 1e-3)
 
     def test_validation(self):
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(TypeError, "config must be a HeatOperatorTaskConfig"):
             pp.comparator_split_probe({}, self.lattice, self.train_u0, self.train_ut, self.train_ids,
                                       self.test_u0, self.test_truth, self.test_ids)
-        with self.assertRaises(ValueError):
-            pp.comparator_split_probe(self.config, torus_hex_lattice(16), self.train_u0, self.train_ut,
-                                      self.train_ids, self.test_u0, self.test_truth, self.test_ids)
-        with self.assertRaisesRegex(ValueError, "same shape"):
+        for lattice in (torus_hex_lattice(16), None):
+            with self.subTest(lattice=type(lattice)), \
+                    self.assertRaisesRegex(ValueError, "lattice must be a triangle_dirichlet HexLattice"):
+                pp.comparator_split_probe(self.config, lattice, self.train_u0, self.train_ut,
+                                          self.train_ids, self.test_u0, self.test_truth, self.test_ids)
+        with self.assertRaisesRegex(ValueError, "targets of each split must have the same shape"):
             pp.comparator_split_probe(self.config, self.lattice, self.train_u0, self.train_ut[:5], self.train_ids,
                                       self.test_u0, self.test_truth, self.test_ids)
+        with self.assertRaisesRegex(ValueError, "targets of each split must have the same shape"):
+            pp.comparator_split_probe(self.config, self.lattice, self.train_u0, self.train_ut, self.train_ids,
+                                      self.test_u0, self.test_truth[:-1], self.test_ids)
         with self.assertRaisesRegex(ValueError, "at least 2 test samples"):
             pp.comparator_split_probe(self.config, self.lattice, self.train_u0, self.train_ut, self.train_ids,
                                       self.test_u0[:1], self.test_truth[:1], self.test_ids[:1])
@@ -3140,8 +3640,10 @@ class TestComparatorSplitProbe(unittest.TestCase):
             self.probe(reference=self.semigroup)
         with self.assertRaisesRegex(ValueError, "come together"):
             self.probe(recovery_tolerance=1e-8)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "order_tolerance must be > 0"):
             self.probe(order_tolerance=0.0)
+        with self.assertRaisesRegex(ValueError, "recovery_tolerance must be > 0"):
+            self.probe(reference=self.semigroup, recovery_tolerance=0.0)
         with self.assertRaisesRegex(ValueError, "pair"):
             self.probe(reference=(self.semigroup,), recovery_tolerance=1e-8)
         with self.assertRaisesRegex(ValueError, "must be"):
@@ -3149,6 +3651,10 @@ class TestComparatorSplitProbe(unittest.TestCase):
         zero = np.zeros((self.lattice.num_nodes, self.lattice.num_nodes))
         with self.assertRaisesRegex(ValueError, "zero"):
             self.probe(reference=zero, recovery_tolerance=1e-8)
+        for bad in (np.full_like(zero, np.nan), (np.ones((3, 2)), np.ones((2, self.lattice.num_nodes)))):
+            with self.subTest(reference=type(bad)), \
+                    self.assertRaisesRegex(ValueError, "reference predictions must be finite and match the test set"):
+                self.probe(reference=bad, recovery_tolerance=1e-8)
 
 # ------------------------------------------------------------------
 # Section 11: D4 float-order stability of a radius graph (HEX-P2-02)
@@ -3183,6 +3689,12 @@ def _emulated_cdist32(x64: np.ndarray, y64: np.ndarray) -> np.ndarray:
 
 
 class TestRadiusFloatStability(unittest.TestCase):
+    def test_the_unit_roundoffs_are_those_of_ieee(self):
+        self.assertEqual((pp.FLOAT32_UNIT_ROUNDOFF, pp.FLOAT64_UNIT_ROUNDOFF),
+                         (float(np.finfo(np.float32).eps) / 2, float(np.finfo(np.float64).eps) / 2))
+        self.assertEqual(pp.cdist_rounding_margin(0.05, max_point_norm=1.0),
+                         pp.cdist_rounding_margin(0.05, max_point_norm=1.0, unit_roundoff=_U32, input_abs_error=0.0))
+
     def test_closed_forms(self):
         r = 0.046875
         self.assertLessEqual(pp.cdist_rounding_margin(r, max_point_norm=1.0, unit_roundoff=0.0), 1e-15)
@@ -3272,22 +3784,59 @@ class TestRadiusFloatStability(unittest.TestCase):
         verdict = pp.radius_graph_stability(3e-4, budget_relative=1e-4)
         self.assertEqual(verdict.to_dict()["margin_over_budget"], 3e-4 / 1e-4)
         json.dumps(verdict.to_dict(), allow_nan=False)
-        for args, kwargs in (((float("nan"),), {"budget_relative": 1e-4}),
-                             ((2e-4,), {"budget_relative": float("nan")}),
-                             ((float("inf"),), {"budget_relative": 1e-4}),
-                             ((2e-4,), {"budget_relative": 0.0}), ((-1e-5,), {"budget_relative": 1e-4}),
-                             (("1",), {"budget_relative": 1e-4}),
-                             ((2e-4,), {"budget_relative": 1e-4, "frozen_order_flips": -1}),
-                             ((2e-4,), {"budget_relative": 1e-4, "frozen_order_flips": True}),
-                             ((2e-4,), {"budget_relative": 1e-4, "frozen_order_flips": 0.0})):
-            with self.subTest(args=args, kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
+        for name, args, kwargs in (("min_relative_margin", (float("nan"),), {"budget_relative": 1e-4}),
+                                   ("budget_relative", (2e-4,), {"budget_relative": float("nan")}),
+                                   ("min_relative_margin", (float("inf"),), {"budget_relative": 1e-4}),
+                                   ("budget_relative", (2e-4,), {"budget_relative": 0.0}),
+                                   ("min_relative_margin", (-1e-5,), {"budget_relative": 1e-4}),
+                                   ("min_relative_margin", ("1",), {"budget_relative": 1e-4}),
+                                   *(("frozen_order_flips", (2e-4,), {"budget_relative": 1e-4, "frozen_order_flips": f})
+                                     for f in (-1, True, 0.0))):
+            with self.subTest(args=args, kwargs=kwargs), self.assertRaisesRegex((TypeError, ValueError), "^" + name):
                 pp.radius_graph_stability(*args, **kwargs)
-        for kwargs in ({"radius": 0.0}, {"radius": float("nan")}, {"max_point_norm": -1.0},
-                       {"unit_roundoff": float("nan")}, {"input_abs_error": -1e-9}, {"unit_roundoff": 0.2},
-                       {"radius": 1e-4}):          # rounding swamps r^2: no margin can help
+        for message, kwargs in (("^radius", {"radius": 0.0}), ("^radius", {"radius": float("nan")}),
+                                ("^max_point_norm", {"max_point_norm": -1.0}),
+                                ("^unit_roundoff", {"unit_roundoff": float("nan")}),
+                                ("^input_abs_error", {"input_abs_error": -1e-9}),
+                                ("gamma_6 is undefined", {"unit_roundoff": 0.2}),
+                                ("gamma_6 is undefined", {"unit_roundoff": 1.0 / 6.0}),     # 6 u is exactly 1
+                                ("can turn any edge into a non-edge", {"radius": 1e-4}),   # rounding swamps r^2
+                                ("no margin below 1 guarantees", {"input_abs_error": 0.05}),
+                                (r"no margin below 1 guarantees an exact decision \(got 1\.0\)",
+                                 {"radius": 1.0, "unit_roundoff": 0.0, "input_abs_error": 1.0})):
             full = {"radius": 0.05, "max_point_norm": 1.0, **kwargs}
-            with self.subTest(kwargs=kwargs), self.assertRaises((TypeError, ValueError)):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex((TypeError, ValueError), message):
                 pp.cdist_rounding_margin(full.pop("radius"), **full)
+
+    def test_the_margin_is_the_larger_of_the_two_documented_boundaries(self):
+        # Exact oracle: the two inequalities of the docstring, solved in 60-digit decimal arithmetic.
+        import decimal
+        with decimal.localcontext() as ctx:
+            ctx.prec = 60
+            for r, big_r, u, e_in in ((0.046875, 1.0, 2.0 ** -24, 0.0), (0.046875, 1.5, 2.0 ** -24, 1e-6),
+                                      (0.5, 2.0, 2.0 ** -11, 0.01), (0.25, 0.25, 2.0 ** -53, 0.0),
+                                      (0.5, 1e-4, 2.0 ** -11, 0.01)):       # here the outer boundary is the larger one
+                rd, bd, ud, ed = (decimal.Decimal(v) for v in (r, big_r, u, e_in))
+                eps = 6 * ud / (1 - 6 * ud) * (2 * bd) ** 2
+                above = (ed + ((rd * (1 + ud) / (1 - ud)) ** 2 + eps).sqrt()) / rd - 1
+                below = 1 - (((rd * (1 - ud) / (1 + ud)) ** 2 - eps).sqrt() - ed) / rd
+                margin = pp.cdist_rounding_margin(r, max_point_norm=big_r, unit_roundoff=u, input_abs_error=e_in)
+                with self.subTest(r=r, u=u):
+                    self.assertEqual(above > below, big_r == 1e-4)
+                    self.assertAlmostEqual(margin, float(max(above, below)), delta=4 * 2.0 ** -52)
+
+    def test_the_verdict_says_what_was_measured(self):
+        for margin, flips, status, detail in ((5e-5, None, "refused", "(no frozen order given)"),
+                                              (5e-5, 2, "refused", "(2 flips on the frozen order)"),
+                                              (1e-4, 3, "refused", "does not exceed the float budget"),
+                                              (2e-4, None, "stable", "no flip within the budget"),
+                                              (0.0, 0, "frozen_order_required", "which the run manifest must pin")):
+            verdict = pp.radius_graph_stability(margin, budget_relative=1e-4, frozen_order_flips=flips)
+            with self.subTest(margin=margin, flips=flips):
+                self.assertEqual(verdict.to_dict(), {
+                    "status": status, "min_relative_margin": margin, "budget_relative": 1e-4,
+                    "margin_over_budget": margin / 1e-4, "reason": verdict.reason})
+                self.assertIn(detail, verdict.reason)
 
 
 class TestDigestStringsAreWholeStrings(unittest.TestCase):
@@ -3303,7 +3852,7 @@ class TestDigestStringsAreWholeStrings(unittest.TestCase):
                                                 "sha256": _manifest_fields()["preregistration"]["sha256"] + "\n"})):
             fields = _manifest_fields()
             fields[key] = value
-            with self.subTest(key=key), self.assertRaises(pp.RunManifestError):
+            with self.subTest(key=key), self.assertRaisesRegex(pp.RunManifestError, "must be a lowercase hex digest"):
                 pp.build_run_manifest(fields)
         # source_revision() checks git's answer with the same pattern.
         self.assertIsNone(pp._HEX40.match("a" * 40 + "\n"))
@@ -3356,10 +3905,6 @@ class TestBreakEvenRange(unittest.TestCase):
         self.assertEqual(pp.break_even_queries(555.4, 71.0, 0.4, 1.0), 1044)  # float semantics kept
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestIssue82Residuals(unittest.TestCase):
     """Issue #82 residual findings (Equalita round f1b54bc), fixed 2026-10-30."""
 
@@ -3399,6 +3944,14 @@ class TestIssue82Residuals(unittest.TestCase):
         self.assertEqual(rows[1:].tolist(), [5e-324] * 4)
         self.assertTrue(math.isclose(rows[0], 1e308, rel_tol=8 * 2.0 ** -52))
 
+    def test_the_rescue_holds_for_many_values_and_short_axes(self):
+        # The scale follows the number of values that are summed: 4096 per row here, 1 along the other axis.
+        largest = np.finfo(np.float64).max
+        values = np.full((2, 4096), largest)
+        self.assertEqual(pp._finite_stat(np.mean, values, axis=1).tolist(), [largest] * 2)
+        self.assertEqual(float(pp._finite_stat(np.mean, values)), largest)
+        self.assertEqual(float(pp._finite_stat(np.mean, np.full(1, largest))), largest)
+
     def test_quantile_of_opposite_huge_values_is_finite(self):
         low, high = pp._percentile_interval(np.array([-1.7e308, 1.7e308]), 0.95)
         self.assertTrue(math.isfinite(low) and math.isfinite(high))
@@ -3428,10 +3981,16 @@ class TestIssue82Residuals(unittest.TestCase):
         self.assertIsNone(pp.break_even_at_equal_accuracy(10.0, 0.0, 0.05, 1.0, times, errors))  # below floor
         self.assertIsNone(pp.break_even_at_equal_accuracy(10.0, 0.0, 0.5, 1.0, times, errors))  # above coarsest
         self.assertIsNone(pp.break_even_at_equal_accuracy(10.0, 0.0, 0.2, 3.0, times, errors))  # GINO slower
+        # Both ends belong to the rule, and so does everything between a front point and the end next to it.
+        for upper, gino, t_base in ((0.1, 1.0, 4.0), (0.4, 0.5, 1.0), (0.15, 1.0, None), (0.3, 0.5, None)):
+            with self.subTest(upper=upper):
+                t_base = pp.time_at_error(times, errors, upper) if t_base is None else t_base
+                self.assertEqual(pp.break_even_at_equal_accuracy(10.0, 0.0, upper, gino, times, errors),
+                                 pp.break_even_queries(10.0, 0.0, gino, t_base))
         # Codex on #93: an all-zero error table gives upper 0, below the floor -> None, not an error
         self.assertIsNone(pp.break_even_at_equal_accuracy(10.0, 0.0, 0.0, 1.0, times, errors))
         for bad in (-0.1, float("nan")):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "^gino_upper_rel_l2 must be"):
                 pp.break_even_at_equal_accuracy(10.0, 0.0, bad, 1.0, times, errors)
 
     # P3: documentation claims.
@@ -3440,3 +3999,7 @@ class TestIssue82Residuals(unittest.TestCase):
         spec = (_ROOT / "spec" / "PHASE1_PROTOCOL_v1.md").read_text(encoding="utf-8")
         self.assertIn("pigeonhole bootstrap", spec)
         self.assertIn("10.1214/07-AOAS122", spec)
+
+
+if __name__ == "__main__":
+    unittest.main()
