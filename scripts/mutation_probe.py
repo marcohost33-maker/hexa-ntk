@@ -162,6 +162,8 @@ CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
 EN = "src/hexantk_v3.py"
 EG = "scripts/engine_gate.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
+CIL = "scripts/ci_local.py"
+CIX = "test_ci_parity.TestChainExecution"
 ENR = "test_engine_hex_v3.TestRawCheckpointGivesBackWhatItWasGiven"
 ENO = "test_engine_hex_v3.TestOperatorContext"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
@@ -1607,6 +1609,24 @@ MUTANTS = (
            expect=("test_the_ends_of_the_frontier_are_inside_the_measured_range",)),
     Mutant(P1, "    if not callable(clock):\n", "    if False:\n", "test_phase1_protocol_hex_v3.TestMeasureLatency",
            expect=("test_backwards_clock_and_bad_arguments_fail_closed",)),
+    Mutant(NT, "        _check_state(snapshot, reference, step)\n        twin", "        twin",
+           "test_ntk_trajectory_hex_v3.TestCodexRound8761e55",
+           expect=("test_mapping_that_changes_before_the_preflight_digest_is_checked_again",)),
+    # the local chain itself: until 2026-12-25 no test ran run_chain
+    Mutant(CIL, "    return 1 if failed or not results else 0\n", "    return 0\n", CIX,
+           expect=("test_the_chain_is_green_only_if_every_selected_step_is", "test_which_steps_run")),
+    Mutant(CIL, "    return 1 if failed or not results else 0\n", "    return 1 if failed else 0\n", CIX,
+           expect=("test_which_steps_run",)),
+    Mutant(CIL, '"-e", "-c", preamble + script]', '"-c", preamble + script]', CIX,
+           expect=("test_the_chain_is_green_only_if_every_selected_step_is",)),
+    Mutant(CIL, "    if drift:\n", "    if False:\n", CIX, expect=("test_a_broken_parity_runs_nothing",)),
+    Mutant(CIL, "            env.update(dict(step.env))\n", "", CIX, expect=("test_what_a_step_gets",)),
+    Mutant(CIL, '("" if install else _PREAMBLE_VERIFY)', '("" if not install else _PREAMBLE_VERIFY)', CIX,
+           expect=("test_what_a_step_gets",)),
+    Mutant(CIL, '    if "all" in groups:\n        groups = set(GROUPS)\n', "", CIX,
+           expect=("test_the_command_line_reaches_the_chain",)),
+    Mutant(CIL, '                raise self.fail("block scalar line less indented than its first line")\n',
+           "                pass\n", "test_ci_parity.TestReader", expect=("test_unsupported_constructs_fail_closed",)),
     # engine round of 2026-12-25: _raw checkpoints give back what they were given, or refuse it on every rank
     Mutant(EN, "            if not isinstance(key, str):\n", "            if False:\n", ENR,
            expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",
