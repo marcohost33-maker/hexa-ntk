@@ -1338,6 +1338,6 @@
 | 5587CB62B8791B95 | 2026-12-25 08:12 | src/toolkit | new: tests of the engine and of its gate under python -O: test_engine_hex_v3.py |
 | 3F9A93150C7E1F68 | 2026-12-25 07:50 | src/toolkit | the gloo premise is asked of the installed torch instead of assumed: test_gino_training_hex_v3.py |
 | 61DE36B0B03E199B | 2026-12-25 07:55 | src/toolkit | files outside the toolkit, refused paths: test_operator_mutants.py |
-| 23CB50FCA7115C5C | 2026-12-25 08:47 | src/toolkit | survivors of operator_mutants: each refusal by its own reason, provenance against a second computation, limits, git state; all classes run when the file is started directly: test_phase1_protocol_hex_v3.py |
+| 3B3A1A573E18199B | 2026-12-25 08:54 | src/toolkit | survivors of operator_mutants: each refusal by its own reason, provenance against a second computation, limits, git state; all classes run when the file is started directly: test_phase1_protocol_hex_v3.py |
 | 452E52DF6624D225 | 2026-12-25 07:55 | src/toolkit | every built-in optimizer trains or is refused at construction, sparse gradients name the parameter: test_runner_hex_v3.py |
 | 418734677E9C88B3 | 2026-12-25 07:58 | src/toolkit | survivors of operator_mutants in verify_sources: test_verify_sources_gate.py |

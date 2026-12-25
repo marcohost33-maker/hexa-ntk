@@ -1422,7 +1422,8 @@ class TestPreregisteredDecision(unittest.TestCase):
         subclass = type("PointLike", (pp.CostAccuracyPoint,), {})
         for bad in (self.times, (self.times, self.curve), np.array([self.times, self.curve]),
                     [p.to_dict() for p in points], {"times": self.times}, "points",
-                    tuple(subclass(**dataclasses.asdict(p)) for p in points)):
+                    tuple(subclass(**dataclasses.asdict(p)) for p in points),
+                    iter(points), dict.fromkeys(points), None):          # iterate like the curve, are no sequence
             with self.subTest(bad=type(bad).__name__):
                 with self.assertRaisesRegex(TypeError, "tuple of CostAccuracyPoint"):
                     pp.decide_preregistered(**{**old, "baseline_curve": bad})
@@ -3781,6 +3782,7 @@ class TestRadiusFloatStability(unittest.TestCase):
                                 ("^unit_roundoff", {"unit_roundoff": float("nan")}),
                                 ("^input_abs_error", {"input_abs_error": -1e-9}),
                                 ("gamma_6 is undefined", {"unit_roundoff": 0.2}),
+                                ("gamma_6 is undefined", {"unit_roundoff": 1.0 / 6.0}),     # 6 u is exactly 1
                                 ("can turn any edge into a non-edge", {"radius": 1e-4}),   # rounding swamps r^2
                                 ("no margin below 1 guarantees", {"input_abs_error": 0.05}),
                                 (r"no margin below 1 guarantees an exact decision \(got 1\.0\)",
@@ -3795,13 +3797,15 @@ class TestRadiusFloatStability(unittest.TestCase):
         with decimal.localcontext() as ctx:
             ctx.prec = 60
             for r, big_r, u, e_in in ((0.046875, 1.0, 2.0 ** -24, 0.0), (0.046875, 1.5, 2.0 ** -24, 1e-6),
-                                      (0.5, 2.0, 2.0 ** -11, 0.01), (0.25, 0.25, 2.0 ** -53, 0.0)):
+                                      (0.5, 2.0, 2.0 ** -11, 0.01), (0.25, 0.25, 2.0 ** -53, 0.0),
+                                      (0.5, 1e-4, 2.0 ** -11, 0.01)):       # here the outer boundary is the larger one
                 rd, bd, ud, ed = (decimal.Decimal(v) for v in (r, big_r, u, e_in))
                 eps = 6 * ud / (1 - 6 * ud) * (2 * bd) ** 2
                 above = (ed + ((rd * (1 + ud) / (1 - ud)) ** 2 + eps).sqrt()) / rd - 1
                 below = 1 - (((rd * (1 - ud) / (1 + ud)) ** 2 - eps).sqrt() - ed) / rd
                 margin = pp.cdist_rounding_margin(r, max_point_norm=big_r, unit_roundoff=u, input_abs_error=e_in)
                 with self.subTest(r=r, u=u):
+                    self.assertEqual(above > below, big_r == 1e-4)
                     self.assertAlmostEqual(margin, float(max(above, below)), delta=4 * 2.0 ** -52)
 
     def test_the_verdict_says_what_was_measured(self):
