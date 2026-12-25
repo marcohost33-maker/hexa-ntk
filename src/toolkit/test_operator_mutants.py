@@ -705,8 +705,34 @@ class TestRun(unittest.TestCase):
             om.main(["mini", "--jobs", "1"])
         self.assertRegex(out.getvalue(), r"^SURVIVED mini\.py:1:9 ")
 
+    def test_a_script_outside_the_toolkit_is_measured_by_the_tests_named(self) -> None:
+        (self.repo / "scripts").mkdir()
+        toolkit, script = self.repo / "src" / "toolkit", self.repo / "scripts" / "gate.py"
+        (toolkit / "mini.py").rename(script)
+        text = (toolkit / "test_mini.py").read_text(encoding="utf-8")
+        loaded = ("import importlib.util, pathlib\n"
+                  "spec = importlib.util.spec_from_file_location(\"gate\", pathlib.Path(__file__).resolve()"
+                  ".parents[2] / \"scripts\" / \"gate.py\")\n"
+                  "mini = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mini)\n")
+        self.assertIn("import mini\n", text)
+        (toolkit / "test_gate_script.py").write_text(text.replace("import mini\n", loaded), encoding="utf-8")
+        before, report = script.read_bytes(), self.repo / "out.json"
+        with mock.patch.object(om, "_LIMIT", (3.0, 0.0)), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = om.main(["scripts/gate", "--tests", "test_gate_script", "--jobs", "2", "--json", str(report)])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(script.read_bytes(), before)
+        rows = json.loads(report.read_text(encoding="utf-8"))["mutants"]
+        self._check({(m["line"], m["mutated"]): m["status"] for m in rows})
+        # the lines each test executes were recorded for this file too
+        self.assertEqual({m["executed"] for m in rows if m["line"] == 9}, {True})
+        self.assertIn("SURVIVED scripts/gate.py:9:", out.getvalue())
+
     def test_bad_calls(self) -> None:
-        for args in (["no_such_module"], ["mini", "--jobs", "0"]):
+        # a path that leaves the repository is refused although it names a file: the copy would not hold it
+        inside = str(self.repo / "src" / "toolkit" / "mini")
+        climbing = f"src/../../{self.repo.name}/src/toolkit/mini"
+        self.assertTrue(pathlib.Path(inside + ".py").is_file() and (self.repo / f"{climbing}.py").is_file())
+        for args in (["no_such_module"], ["mini", "--jobs", "0"], [inside], [climbing], ["scripts/none"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit) as caught:
                 om.main(args)

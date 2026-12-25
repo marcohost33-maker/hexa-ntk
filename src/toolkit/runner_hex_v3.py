@@ -463,9 +463,14 @@ _OPTIMIZER_EXPORT_HOOKS = (
 #   identity AND by what it carries, because the carried parts change in place
 #   while the carrier keeps its identity: ``functools.partial`` (``__setstate__``
 #   replaces func/args/keywords; the keywords dict is mutable),
-#   ``functools.partialmethod`` (plain attributes) and an ``lru_cache`` wrapper
-#   (``__wrapped__``). Exactly these types; they are queued like functions, so a
-#   partial that carries itself ends (no recursion);
+#   ``functools.partialmethod`` (plain attributes), an ``lru_cache`` wrapper
+#   (``__wrapped__``) and torch._dynamo's ``DisableContext`` (its ``callback``; the
+#   closure of a wrapper reaches it when torch.compile ran before this import, v1.12).
+#   Exactly these types; they are queued like functions, so a partial that carries
+#   itself ends (no recursion);
+# - torch._dynamo's ``_stance`` (torch.compiler.set_stance rebinds it, and its
+#   attributes can be assigned) is held by what it does to a function under
+#   ``disable`` (_stance_effect), not by identity;
 # - every other behaviour-carrying object reached must be of a kind that is
 #   opaque by design (_opaque: classes, C functions and descriptors, typing
 #   aliases, the descriptors of _DESCRIPTORS whose functions are followed). A
@@ -497,6 +502,13 @@ _EMPTY_CELL = object()
 _DESCRIPTORS = (staticmethod, classmethod, property, types.MethodType)
 _CARRIER = object()  # second field of a carrier node (a function node has its code object there)
 _LRU_WRAPPER = type(functools.lru_cache(maxsize=None)(len))
+_DYNAMO_STANCE = getattr(_dynamo_eval_frame, "DynamoStance", None)
+# Stances under which torch's _callback_from_stance(None) is None: a function under
+# ``disable`` runs in plain Python, whatever torch.compile may do elsewhere.
+# "eager_on_recompile" is not one of them (it lets cached compiled code run).
+_STANCES_OFF = frozenset({
+    "default", "force_eager", "fail_on_recompile", "eager_then_compile", "aot_eager_then_compile",
+})
 _OPAQUE_TYPES = (
     types.BuiltinFunctionType, types.MethodDescriptorType, types.WrapperDescriptorType,
     types.MethodWrapperType, types.ClassMethodDescriptorType, types.GetSetDescriptorType,
@@ -549,6 +561,9 @@ def _carried(value: Any) -> Optional[Tuple[Any, Any, Any]]:
     kind = type(value)
     if kind is functools.partial:
         return (value.func, value.args, value.keywords)
+    if kind is _dynamo_eval_frame.DisableContext:
+        attrs = vars(value)
+        return (dict.get(attrs, "callback", _MISSING) if type(attrs) is dict else _MISSING, (), None)
     if kind is functools.partialmethod or kind is _LRU_WRAPPER:
         attrs = vars(value)
         if type(attrs) is not dict:
@@ -557,6 +572,16 @@ def _carried(value: Any) -> Optional[Tuple[Any, Any, Any]]:
             return (dict.get(attrs, "__wrapped__", _MISSING), (), None)
         return tuple(dict.get(attrs, name, _MISSING) for name in ("func", "args", "keywords"))
     return None
+
+
+def _stance_effect(value: Any) -> Optional[Tuple[str, bool]]:
+    """What the dynamo stance ``value`` does to a function under ``disable``; None if it is no stance."""
+    if _DYNAMO_STANCE is None or type(value) is not _DYNAMO_STANCE:
+        return None
+    name, skip = (dict.get(vars(value), key) for key in ("stance", "skip_guard_eval_unsafe"))
+    if type(name) is not str or type(skip) is not bool:
+        return None
+    return ("off" if name in _STANCES_OFF else name, skip)
 
 
 def _opaque(value: Any) -> bool:
@@ -598,6 +623,9 @@ class _Graph:
                 self.nodes[id(value)] = ()  # reserved like a function (a carrier may carry itself)
                 pending.append(value)
             return ("leaf", value)
+        effect = _stance_effect(value)
+        if effect is not None:
+            return ("stance", effect)
         for inner in self._inner(value):
             self._edge(inner, pending)
         if _is_behaviour(value) and not _opaque(value) and not any(value is u for u in self.unheld):
@@ -714,26 +742,45 @@ def _wrapper_cells(fn: Any, env: Optional[Tuple[Any, ...]]) -> Optional[Dict[str
     return dict(zip(code.co_freevars, (_cell_value(c) for c in fn.__closure__ or ())))
 
 
+def _dynamo_cache(fn: types.FunctionType) -> Any:
+    """``fn.__dynamo_disable``, which torch._disable_dynamo calls instead of ``fn`` (_MISSING: none)."""
+    attrs = vars(fn)
+    return dict.get(attrs, "__dynamo_disable", _MISSING) if type(attrs) is dict else _EMPTY_CELL
+
+
 def _wraps(current: Any, held: Any) -> bool:
-    """``current`` is ``held`` or a chain of torch's own wrappers (_WRAPPER_RULES) around it."""
-    seen: set = set()
-    while current is not held:
-        if id(current) in seen:
-            return False
-        seen.add(id(current))
-        for env, inner, admit in _WRAPPER_RULES:
-            cells = _wrapper_cells(current, env)
-            if cells is not None and admit(cells):
-                current = cells.get(inner, _MISSING)
-                break
-        else:
-            return False
+    """``current`` is ``held`` or a chain of torch's own wrappers (_WRAPPER_RULES) around it.
+
+    The dynamo cache of every wrapper on the way must lead to ``held`` too:
+    ``functools.wraps`` copies the genuine one, a foreign one would run instead of
+    the wrapper (v1.12).
+    """
+    pending, done = [current], set()
+    while pending:
+        current = pending.pop()
+        seen: set = set()
+        while current is not held and id(current) not in done:
+            if id(current) in seen:
+                return False
+            seen.add(id(current))
+            for env, inner, admit in _WRAPPER_RULES:
+                cells = _wrapper_cells(current, env)
+                if cells is not None and admit(cells):
+                    cache = _dynamo_cache(current)
+                    if cache is not _MISSING:
+                        pending.append(cache)
+                    current = cells.get(inner, _MISSING)
+                    break
+            else:
+                return False
+        done |= seen
     return True
 
 
 def _edge_intact(edge: Tuple[str, Any], current: Any) -> bool:
     kind, held = edge
-    return current is held or (kind == "fn" and _wraps(current, held))
+    return (current is held or (kind == "fn" and _wraps(current, held))
+            or (kind == "stance" and _stance_effect(current) == held))
 
 
 def _changed_ref(glb: Dict[str, Any], refs: Tuple[Tuple[str, Tuple[str, Any]], ...]) -> Optional[str]:
@@ -784,8 +831,7 @@ def _node_problem(node: Tuple[Any, ...]) -> Optional[str]:
     if len(closure) != len(cells) or not all(_edge_intact(e, _cell_value(c)) for e, c in zip(cells, closure)):
         return "closure cell"
     # torch._disable_dynamo calls fn.__dynamo_disable (a lazy cache it sets on the first call)
-    attrs = vars(fn)
-    cache = dict.get(attrs, "__dynamo_disable", _MISSING) if type(attrs) is dict else _EMPTY_CELL
+    cache = _dynamo_cache(fn)
     if cache is not _MISSING and (cache is fn or not _wraps(cache, fn)):
         return "__dynamo_disable"
     return None
@@ -801,10 +847,13 @@ def _snapshot(cls: type) -> Tuple[Any, ...]:
     return (cls.__mro__, type(cls), dict(zip(items, edges)), reach)
 
 
+# the wrappers read ``self.callback`` and ``_stance.stance`` through these classes
+_DYNAMO_CLASSES: Tuple[type, ...] = tuple(
+    cls for cls in (_dynamo_eval_frame.DisableContext, _DYNAMO_STANCE) if cls is not None
+)
 _HELD: Dict[type, Tuple[Any, ...]] = {
     cls: _snapshot(cls)
-    for cls in (*_TRUSTED_SCHEDULERS, *_TRUSTED_OPTIMIZERS, *_TRUSTED_GRAD_SCALERS,
-                _dynamo_eval_frame.DisableContext)
+    for cls in (*_TRUSTED_SCHEDULERS, *_TRUSTED_OPTIMIZERS, *_TRUSTED_GRAD_SCALERS, *_DYNAMO_CLASSES)
 }
 # 007acc2 R11 named these; the graph must hold them, else every admission is refused.
 _REQUIRED_PINS: Tuple[Tuple[type, Any, str], ...] = (
@@ -847,15 +896,17 @@ def _label(owner: Any, name: str) -> str:
 def _behaviour_changed(cls: type) -> List[str]:
     """What of ``cls``'s held behaviour differs now; empty if nothing does.
 
-    DisableContext is checked with every class: the B rule admits its wrappers,
-    and ``_fn`` reads ``self.callback`` through the class (a class-level property
-    added later would override the instance's None).
+    DisableContext and DynamoStance are checked with every class: the B rule admits
+    the wrappers of the first, and ``_fn`` reads ``self.callback`` and
+    ``_stance.stance`` through them (a class-level property added later would
+    override the instance's value).
     """
     if cls not in _HELD:
         return ["<no snapshot>"]
     out = list(_PINS_MISSING) + _class_drift(cls)
-    if cls is not _dynamo_eval_frame.DisableContext:
-        out += _class_drift(_dynamo_eval_frame.DisableContext)
+    for helper in _DYNAMO_CLASSES:
+        if cls is not helper:
+            out += _class_drift(helper)
     nodes = _GRAPH.nodes
     for label, env in (("profile_hook_step wrapper", _PROFILE_ENV), ("DisableContext wrapper", _DISABLE_ENV)):
         if env is not None and not (_refs_intact(env[1], env[2])
@@ -931,6 +982,26 @@ def _step_hooks(obj: Any) -> List[str]:
     return found
 
 
+def _foreign_containers(opt: Any) -> List[str]:
+    """Which of ``param_groups`` and ``state`` are not kept in the containers torch builds.
+
+    ``step`` reads the learning rate and the moments through them: a subclass (or
+    another ``default_factory``) can hand the step other values than ``state_dict()``
+    exports. An ``OrderedDict`` as a group is what a user may pass and is admitted.
+    """
+    attrs, out = vars(opt), []
+    groups, state = dict.get(attrs, "param_groups"), dict.get(attrs, "state")
+    if type(groups) is not list or not all(
+        (type(g) is dict or type(g) is collections.OrderedDict) and type(dict.get(g, "params")) is list for g in groups
+    ):
+        out.append("param_groups")
+    if type(state) is not collections.defaultdict or state.default_factory is not dict or not all(
+        type(entry) is dict for entry in state.values()
+    ):
+        out.append("state")
+    return out
+
+
 def _is_method(attr: Any) -> bool:
     """A class attribute an instance attribute of the same name would replace as behaviour."""
     return callable(attr) or isinstance(attr, classmethod)
@@ -972,6 +1043,8 @@ def _admit_behaviour(
     - an optimizer with a registered step pre/post hook, global or on the
       instance (they change the update, not the state);
     - an optimizer with a state_dict or load_state_dict pre/post hook;
+    - an optimizer whose ``param_groups`` or ``state`` is kept in other containers
+      than torch's own (_foreign_containers);
     - a SequentialLR/ChainedScheduler whose inner schedulers fail any of this.
 
     Not covered: the named limits above ``_MISSING`` (before import, C kernels,
@@ -999,7 +1072,8 @@ def _admit_behaviour(
             f"{what}: this {name} instance overrides step with something other than torch's "
             "LR-scheduler wrapper around the held class step"
         )
-    hooks = _step_hooks(obj) if any(cls is c for c in _TRUSTED_OPTIMIZERS) else []
+    is_optimizer = any(cls is c for c in _TRUSTED_OPTIMIZERS)
+    hooks = _step_hooks(obj) if is_optimizer else []
     if hooks:
         raise DistributedContractError(
             f"{what}: step hooks are registered ({', '.join(hooks)}); they change the update "
@@ -1018,6 +1092,12 @@ def _admit_behaviour(
     if hooked:
         raise DistributedContractError(
             f"{what}: this {name} has state_dict hooks ({', '.join(hooked)}) that rewrite its state"
+        )
+    foreign = _foreign_containers(obj) if is_optimizer else []
+    if foreign:
+        raise DistributedContractError(
+            f"{what}: this {name} keeps {' and '.join(foreign)} in containers of another type than "
+            "torch's own; its step could read other values than its state_dict() exports"
         )
     if any(cls is composite for composite in _COMPOSITE_SCHEDULERS):
         inner = vars(obj).get("_schedulers")
@@ -1547,6 +1627,15 @@ class HexTrainingRunner:
                 f"scheduler {type(self.scheduler).__name__} needs a metric: the runner calls scheduler.step() "
                 "without one, at the end of every epoch and before its validation"
             )
+        # Both failed at the first update, with a message that names neither the runner nor the way out.
+        if isinstance(self.optimizer, torch.optim.LBFGS):
+            raise ValueError(
+                "optimizer LBFGS needs a closure that recomputes the loss: the runner calls optimizer.step() "
+                "without one, after a single forward and backward pass per batch"
+            )
+        if isinstance(self.optimizer, torch.optim.SparseAdam):
+            raise ValueError("optimizer SparseAdam takes sparse gradients only, which the runner refuses "
+                             "(it clips by the total gradient norm); use Adam with dense gradients")
 
         # Output directory
         self.output_dir = Path(config.output_dir)
@@ -2208,6 +2297,7 @@ class HexTrainingRunner:
         error: Optional[BaseException] = None
         grad_norm_val = math.nan
         try:
+            self._refuse_sparse_gradients()
             if self.grad_scaler is not None:
                 # Unscale BEFORE clipping (PyTorch AMP requirement)
                 self.grad_scaler.unscale_(self.optimizer)
@@ -2252,6 +2342,22 @@ class HexTrainingRunner:
         if self.ema_model is not None:
             self.ema_model.update_parameters(self.raw_model)
         return grad_norm_val, True
+
+    def _refuse_sparse_gradients(self) -> None:
+        """ValueError naming the parameter if a gradient is not strided.
+
+        ``clip_grad_norm_`` has no kernel for sparse gradients, not even with
+        ``grad_clip_max_norm=inf``: it failed with ``Could not run
+        'aten::linalg_vector_norm' ... 'SparseCPU'``, which names neither the
+        parameter nor the way out.
+        """
+        for name, param in self.raw_model.named_parameters():
+            if param.grad is not None and param.grad.layout != torch.strided:
+                raise ValueError(
+                    f"parameter {name!r} has a gradient of layout {param.grad.layout}: the runner clips by the "
+                    "total gradient norm, which PyTorch computes for dense gradients only; build the layer "
+                    "with sparse=False (nn.Embedding, nn.EmbeddingBag)"
+                )
 
     def _agree_before_step(self, error: Optional[BaseException], take: bool) -> None:
         """Distributed: one agreement after unscale/clipping and the behaviour check, before any rank steps.

@@ -1,0 +1,201 @@
+{
+  "data": "synthetic standard-normal tensors on the N = 32 triangle lattice; no T1 data",
+  "environment": {
+    "neuraloperator": "2.0.0",
+    "numpy": "2.5.3",
+    "platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "torch": "2.12.1+cu130",
+    "torch_threads": 1
+  },
+  "exclude_and_average": {
+    "adam": {
+      "max_abs_vs_single": 0.0010308148339390755,
+      "max_abs_vs_single_complex": 6.207078695297241e-05,
+      "max_abs_vs_single_real": 0.0010308148339390755,
+      "max_abs_weight": 1.027558445930481,
+      "ranks_bitwise_equal": true,
+      "ranks_ok": [
+        true,
+        true
+      ]
+    },
+    "holds": true,
+    "sgd": {
+      "max_abs_vs_single": 3.725290298461914e-09,
+      "max_abs_vs_single_complex": 0.0,
+      "max_abs_vs_single_real": 3.725290298461914e-09,
+      "max_abs_weight": 1.0000020265579224,
+      "ranks_bitwise_equal": true,
+      "ranks_ok": [
+        true,
+        true
+      ]
+    }
+  },
+  "gino_config": {
+    "backend": "neuraloperator==2.0.0",
+    "geometry_semantics": "shared-euclidean-v1",
+    "hidden_channels": 8,
+    "latent_resolution": 16,
+    "n_layers": 2,
+    "n_modes": 4,
+    "radius_factor": 2.5,
+    "resource_policy": "GINO_ADAPTER_PHASE1_v2"
+  },
+  "init_sync_false": {
+    "as_recorded": false,
+    "ranks": [
+      {
+        "run": {
+          "ok": true,
+          "value": {
+            "backward": "ok",
+            "constructed": true
+          }
+        }
+      },
+      {
+        "run": {
+          "ok": true,
+          "value": {
+            "backward": "ok",
+            "constructed": true
+          }
+        }
+      }
+    ]
+  },
+  "parametrize": {
+    "as_recorded": true,
+    "error": "FactorizedTensor.__init_subclass__() missing 1 required positional argument: 'name'",
+    "error_type": "TypeError",
+    "holder_type": "tltorch.factorized_tensors.factorized_tensors.DenseTensor",
+    "ok": false
+  },
+  "premise": {
+    "as_recorded": false,
+    "complex_parameters": {
+      "gino.fno_blocks.convs.0.weight.tensor": [
+        8,
+        8,
+        4,
+        3
+      ],
+      "gino.fno_blocks.convs.1.weight.tensor": [
+        8,
+        8,
+        4,
+        3
+      ]
+    },
+    "ranks": [
+      {
+        "all_reduce": {
+          "ok": true,
+          "value": {
+            "all_reduce_complex": [
+              [
+                2.0,
+                2.0
+              ],
+              [
+                0.0,
+                0.0
+              ]
+            ]
+          }
+        },
+        "broadcast_complex": {
+          "ok": true,
+          "value": null
+        },
+        "ddp_construction": {
+          "ok": true,
+          "value": null
+        }
+      },
+      {
+        "all_reduce": {
+          "ok": true,
+          "value": {
+            "all_reduce_complex": [
+              [
+                2.0,
+                2.0
+              ],
+              [
+                0.0,
+                0.0
+              ]
+            ]
+          }
+        },
+        "broadcast_complex": {
+          "ok": true,
+          "value": null
+        },
+        "ddp_construction": {
+          "ok": true,
+          "value": null
+        }
+      }
+    ]
+  },
+  "refusal": {
+    "as_decided": true,
+    "ranks": [
+      {
+        "bare_module": {
+          "code_in_message": true,
+          "error": "HEXANTK-DDP-REFUSED: HexTrainingRunner(config.distributed=True): the model (GinoRunnerModule) is never trained data-parallel (GINO, spec/GINO_TRAINING_PHASE1_v1.md section 8a: owner decision 2026-11-27, never data-parallel); train it in one process (RunnerConfig(distributed=False), no DistributedDat",
+          "refused": true
+        },
+        "ddp_wrapped": {
+          "code_in_message": true,
+          "error": "HEXANTK-DDP-REFUSED: HexTrainingRunner(config.distributed=True): submodule 'module' (GinoRunnerModule) is never trained data-parallel (GINO, spec/GINO_TRAINING_PHASE1_v1.md section 8a: owner decision 2026-11-27, never data-parallel); train it in one process (RunnerConfig(distributed=False), no Distr",
+          "refused": true
+        }
+      },
+      {
+        "bare_module": {
+          "code_in_message": true,
+          "error": "HEXANTK-DDP-REFUSED: HexTrainingRunner(config.distributed=True): the model (GinoRunnerModule) is never trained data-parallel (GINO, spec/GINO_TRAINING_PHASE1_v1.md section 8a: owner decision 2026-11-27, never data-parallel); train it in one process (RunnerConfig(distributed=False), no DistributedDat",
+          "refused": true
+        },
+        "ddp_wrapped": {
+          "code_in_message": true,
+          "error": "HEXANTK-DDP-REFUSED: HexTrainingRunner(config.distributed=True): submodule 'module' (GinoRunnerModule) is never trained data-parallel (GINO, spec/GINO_TRAINING_PHASE1_v1.md section 8a: owner decision 2026-11-27, never data-parallel); train it in one process (RunnerConfig(distributed=False), no Distr",
+          "refused": true
+        }
+      }
+    ]
+  },
+  "rounding_control": {
+    "adam": {
+      "max_abs_complex": 9.328126907348633e-05,
+      "max_abs_full_vs_halves": 0.0014886129647493362,
+      "max_abs_real": 0.0014886129647493362
+    },
+    "holds": true,
+    "sgd": {
+      "max_abs_complex": 0.0,
+      "max_abs_full_vs_halves": 3.725290298461914e-09,
+      "max_abs_real": 3.725290298461914e-09
+    }
+  },
+  "setup": {
+    "epochs": 3,
+    "learning_rate": 0.01,
+    "per_rank_batch": 2,
+    "seed": 3,
+    "sgd_tolerance": 1e-06,
+    "world": 2
+  },
+  "source": {
+    "bound": true,
+    "git_sha": "82b3158b7e879577dd9b0d200cde2852952c2915",
+    "github_sha": null,
+    "worktree_dirty": false
+  }
+}

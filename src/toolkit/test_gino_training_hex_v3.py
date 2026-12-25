@@ -856,10 +856,10 @@ class TestRealBackend(unittest.TestCase):
             with self.subTest(use_ema=use_ema):
                 _interrupted_equals_uninterrupted(self, use_ema=use_ema, mid_epoch=True)
 
-    def test_ddp_on_gloo_refuses_the_complex_spectral_weights(self) -> None:
-        """Premise of spec section 8a (torch 2.6.0): gloo broadcasts no complex tensor, DDP broadcasts every
-        parameter at construction, and the spectral weights are complex64. If this test turns red, the
-        premise has changed (another torch or backend): re-measure with scripts/oracles/gino_ddp_gloo_oracle.py."""
+    def test_ddp_takes_the_complex_spectral_weights_only_if_gloo_broadcasts_them(self) -> None:
+        """Premise of spec section 8a: DDP broadcasts every parameter at construction and the spectral weights
+        are complex64, so DDP on gloo works only where gloo broadcasts complex tensors. torch 2.6.0 (the pin)
+        does not; torch 2.12.1 does. The owner's decision (never data-parallel) stands under both."""
         if not dist.is_available() or not dist.is_gloo_available():
             self.skipTest("gloo backend not available")
         if dist.is_initialized():
@@ -875,10 +875,19 @@ class TestRealBackend(unittest.TestCase):
                 values = torch.ones(2, dtype=torch.complex64)
                 dist.all_reduce(values)  # all-reduce takes complex tensors (as their real view)
                 self.assertTrue(torch.equal(values, torch.ones(2, dtype=torch.complex64)))
-                with self.assertRaisesRegex(RuntimeError, "Invalid scalar type"):
+                try:
                     dist.broadcast(torch.ones(2, dtype=torch.complex64), 0)
-                with self.assertRaisesRegex(RuntimeError, "Invalid scalar type"):
+                    broadcasts = True
+                except RuntimeError as exc:
+                    self.assertIn("Invalid scalar type", str(exc))
+                    broadcasts = False
+                if torch.__version__.startswith("2.6."):
+                    self.assertFalse(broadcasts)  # if this turns red: re-measure with gino_ddp_gloo_oracle.py
+                if broadcasts:
                     DistributedDataParallel(module)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "Invalid scalar type"):
+                        DistributedDataParallel(module)
                 # negative control: the same module without its complex parameters is accepted
                 DistributedDataParallel._set_params_and_buffers_to_ignore_for_model(module, complex_names)
                 DistributedDataParallel(module)

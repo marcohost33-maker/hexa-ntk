@@ -1,0 +1,561 @@
+"""
+test_engine_hex_v3.py
+=====================
+Contract tests for ``src/hexantk_v3.py`` beside its own doctests and selftests:
+failure records, the atomic writer, the JSON checkpoint manager, warm start,
+the guarded training step and the GAOT/operator validation; and for its CI
+gate ``scripts/engine_gate.py``.
+
+Written on 2026-12-25 against the mutants the engine's own selftests and
+``test_hex_timestep_contract`` let live (``scripts/operator_mutants.py
+src/hexantk_v3``). The values of the timestep bounds and the NaN gates stay in
+``test_hex_timestep_contract``. The engine bytes are not changed by this
+module (mirror rule, AGENTS.md); what the review found wrong in the engine is
+an open item in ``docs/ROADMAP.md``, not a test that pins it.
+
+The engine is loaded by path (it is not a toolkit module).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import doctest
+import importlib.util
+import io
+import json
+import numbers
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from fractions import Fraction
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+_ENGINE = Path(__file__).resolve().parents[1] / "hexantk_v3.py"
+_spec = importlib.util.spec_from_file_location("hexantk_v3_engine_tests", _ENGINE)
+assert _spec is not None and _spec.loader is not None
+engine = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = engine  # dataclasses resolve their module while the classes are created
+_spec.loader.exec_module(engine)
+
+
+class _InTempDir(unittest.TestCase):
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.dir = Path(holder.name)
+
+    def names(self, directory=None):
+        return sorted(p.name for p in (directory or self.dir).iterdir())
+
+
+class TestOwnTests(unittest.TestCase):
+    """The engine's doctests and selftests, and that ``run_all_tests`` reports a failure."""
+
+    def _run(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            return engine.run_all_tests(), out.getvalue()
+
+    def test_doctests_and_every_selftest_pass(self):
+        result = doctest.testmod(engine, verbose=False)
+        self.assertEqual(result.failed, 0)
+        self.assertGreater(result.attempted, 0)
+        ok, text = self._run()
+        self.assertIs(ok, True)
+        # Every selftest the module defines is in the list that runs.
+        defined = [name for name in vars(engine) if name.startswith("test_")]
+        self.assertIn(f"Results: {len(defined)}/{len(defined)} PASS", text)
+
+    def test_a_failing_or_raising_selftest_turns_the_run_red(self):
+        def raises():
+            raise AssertionError("broken")
+
+        for broken in (lambda: False, raises):
+            with mock.patch.object(engine, "test_module_hash_stable", broken):
+                ok, text = self._run()
+            self.assertIs(ok, False)
+            self.assertIn("-> FAIL", text)
+            self.assertNotIn("ALL TESTS PASSED", text)
+
+
+class TestEngineGate(_InTempDir):
+    """``scripts/engine_gate.py``, the required CI step: red for a broken engine and for a run that checks nothing."""
+
+    _ENGINE = '''"""A stand-in engine."""
+def double(x):
+    """
+    >>> double(2)
+    4
+    """
+    return 2 * x
+def run_all_tests():
+    assert double(3) == 6
+    return True
+'''
+
+    def _gate(self, engine_text, *options, **environment):
+        root = self.dir / "repo"
+        for folder in ("scripts", "src"):
+            (root / folder).mkdir(parents=True, exist_ok=True)
+        gate = root / "scripts" / "engine_gate.py"
+        gate.write_bytes((_ENGINE.parents[1] / "scripts" / "engine_gate.py").read_bytes())
+        (root / "src" / "hexantk_v3.py").write_text(engine_text, encoding="utf-8")
+        run = subprocess.run([sys.executable, "-B", *options, str(gate)], capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "PYTHONOPTIMIZE": "", **environment})
+        return run.returncode, run.stdout
+
+    def test_only_a_checked_engine_passes(self):
+        code, out = self._gate(self._ENGINE)
+        self.assertEqual((code, "doctests 1/1 | selftests_ok=True | overall=PASS" in out), (0, True), out)
+        for name, broken in {
+            "doctest": self._ENGINE.replace("    4\n", "    5\n"),
+            "selftest": self._ENGINE.replace("return True", "return False"),
+            "no doctests": self._ENGINE.replace(">>>", "..."),
+        }.items():
+            with self.subTest(broken=name):
+                code, out = self._gate(broken)
+                self.assertEqual((code, "overall=FAIL" in out), (1, True), out)
+
+    def test_an_optimized_interpreter_is_refused(self):
+        # -O strips every assert of the selftests, -OO the docstrings too: the gate passed with 0/0 doctests.
+        for name, arguments in {"-O": (("-O",), {}), "-OO": (("-OO",), {}),
+                                "environment": ((), {"PYTHONOPTIMIZE": "1"})}.items():
+            with self.subTest(optimized_by=name):
+                code, out = self._gate(self._ENGINE, *arguments[0], **arguments[1])
+                self.assertEqual((code, "strips the asserts" in out), (1, True), out)
+
+
+class TestFailureSignature(_InTempDir):
+    def test_the_record_holds_every_field_in_a_directory_that_may_be_missing(self):
+        signature = engine.FailureSignature(kind="Loss_Spike", step=12, locus="here", observable="x > y",
+                                            replay_capsule="capsule.pt", timestamp="2026-12-25T00:00:00+00:00")
+        target = self.dir / "a" / "b"
+        for _ in range(2):                                        # a second record meets the directory
+            path = signature.register(target)
+        self.assertEqual(path, str(target / "failure_12_Loss_Spike.json"))
+        self.assertEqual(json.loads(Path(path).read_text(encoding="utf-8")), {
+            "kind": "Loss_Spike", "step": 12, "locus": "here", "observable": "x > y",
+            "replay_capsule": "capsule.pt", "timestamp": "2026-12-25T00:00:00+00:00"})
+
+    def test_a_missing_timestamp_is_the_current_time_in_utc(self):
+        before = datetime.now(timezone.utc)
+        stamp = datetime.fromisoformat(engine.FailureSignature("Unknown", 0, "l", "o").timestamp)
+        self.assertEqual(stamp.utcoffset(), timedelta(0))
+        self.assertTrue(before <= stamp <= datetime.now(timezone.utc))
+
+    def test_an_unknown_kind_is_kept_with_a_warning_and_a_known_one_is_silent(self):
+        with self.assertLogs(engine.logger, "WARNING") as caught:
+            signature = engine.FailureSignature("Disk_Full", 1, "l", "o")
+        self.assertEqual(signature.kind, "Disk_Full")
+        self.assertIn("'Disk_Full' not in ALLOWED_KINDS", caught.output[0])
+        self.assertEqual(engine.FailureSignature.ALLOWED_KINDS, {
+            "NaN_or_Inf_Loss", "Loss_Spike", "CUDA_OOM", "Grad_Explosion", "Unknown"})
+        for kind in engine.FailureSignature.ALLOWED_KINDS:
+            with self.subTest(kind=kind), self.assertNoLogs(engine.logger, "WARNING"):
+                engine.FailureSignature(kind, 1, "l", "o")
+
+
+class TestAtomicWriter(_InTempDir):
+    def setUp(self):
+        super().setUp()
+        self.writer = engine.AtomicCheckpointWriter()
+
+    def test_the_bytes_are_on_disk_before_the_name_changes(self):
+        # Write, flush and fsync the temporary file beside the target, only then os.replace: a crash
+        # at any point leaves the old or the new file, never a truncated one.
+        target = self.dir / "sub" / "x.bin"
+        events = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            events.append(("fsync", os.fstat(fd).st_size))
+            real_fsync(fd)
+
+        def replace(source, destination):
+            events.append(("replace", Path(source).parent, Path(source).name.startswith("x.bin."), destination))
+            real_replace(source, destination)
+
+        with mock.patch.object(engine.os, "fsync", fsync), mock.patch.object(engine.os, "replace", replace):
+            self.writer.save_bytes_atomic(b"12345", target)
+        self.assertEqual(events, [("fsync", 5), ("replace", target.parent, True, str(target))])
+        self.assertEqual(target.read_bytes(), b"12345")
+        self.writer.save_bytes_atomic(b"67", target)               # the directory and the file exist now
+        self.assertEqual(target.read_bytes(), b"67")
+        self.assertEqual(self.names(target.parent), ["x.bin"])
+
+    def test_a_failed_write_keeps_the_old_file_and_reports_its_own_error(self):
+        target = self.dir / "x.bin"
+        target.write_bytes(b"old")
+        with mock.patch.object(engine.os, "replace", side_effect=OSError("no replace")), \
+                self.assertRaisesRegex(OSError, "no replace"):
+            self.writer.save_bytes_atomic(b"new", target)
+        self.assertEqual((target.read_bytes(), self.names()), (b"old", ["x.bin"]))
+
+        def vanish(source, _):                                    # somebody cleaned the temporary file up already
+            os.unlink(source)
+            raise OSError("vanished")
+
+        with mock.patch.object(engine.os, "replace", vanish), self.assertRaisesRegex(OSError, "vanished"):
+            self.writer.save_bytes_atomic(b"new", target)
+        self.assertEqual((target.read_bytes(), self.names()), (b"old", ["x.bin"]))
+
+    def test_torch_payloads_round_trip_and_name_a_missing_torch(self):
+        import torch
+
+        payload = {"w": torch.arange(5000.0), "epoch": 3}
+        target = self.dir / "p.pt"
+        self.writer.save_torch_payload_atomic(payload, target)
+        loaded = torch.load(target, weights_only=True)
+        self.assertTrue(torch.equal(loaded["w"], payload["w"]))
+        self.assertEqual(loaded["epoch"], 3)
+        with mock.patch.dict(sys.modules, {"torch": None}), self.assertRaisesRegex(ImportError, "requires PyTorch"):
+            self.writer.save_torch_payload_atomic(payload, self.dir / "q.pt")
+        self.assertEqual(self.names(), ["p.pt"])
+
+
+class TestResumePayload(unittest.TestCase):
+    _REQUIRED = {"checkpoint_type", "checkpoint_semantics", "version", "module_hash", "epoch", "global_step",
+                 "model_state_dict", "optimizer_state_dict", "requires_trusted_load"}
+    _OPTIONAL = {"scheduler_state_dict": "scheduler_state_dict", "grad_scaler_state_dict": "grad_scaler_state_dict",
+                 "rng_states": "rng_states", "extra": "extra", "ema_state_dict": "ema_state_dict"}
+
+    def _build(self, **more):
+        return engine.build_resume_payload(model_state_dict={"w": 1}, optimizer_state_dict={"m": 2},
+                                           epoch=np.int64(3), global_step=np.int64(4), **more)
+
+    def test_a_part_is_present_exactly_when_it_was_given(self):
+        plain = self._build()
+        self.assertEqual(set(plain), self._REQUIRED)
+        self.assertEqual((plain["checkpoint_type"], plain["checkpoint_semantics"], plain["version"]),
+                         ("resume", "resume_full", engine.__version__))
+        self.assertEqual((plain["model_state_dict"], plain["optimizer_state_dict"]), ({"w": 1}, {"m": 2}))
+        self.assertEqual([type(plain[key]) for key in ("epoch", "global_step")], [int, int])
+        for argument, key in self._OPTIONAL.items():
+            with self.subTest(argument=argument):
+                payload = self._build(**{argument: {}})            # an empty state is a state, not a missing one
+                self.assertEqual(set(payload), self._REQUIRED | {key})
+                self.assertEqual(payload[key], {})
+                self.assertIs(payload["requires_trusted_load"], argument == "rng_states")
+
+
+class TestBestPolicy(unittest.TestCase):
+    def test_better_is_strictly_more_than_min_delta(self):
+        for mode, sign in (("min", -1.0), ("max", 1.0)):
+            policy = engine.BestCheckpointPolicy(mode=mode, min_delta=0.25)
+            with self.subTest(mode=mode):
+                self.assertIs(policy.is_better(1.0 + sign * 0.25, 1.0), False)
+                self.assertIs(policy.is_better(1.0 + sign * 0.2500001, 1.0), True)
+                self.assertIs(policy.is_better(1.0 - sign * 0.5, 1.0), False)
+                self.assertIs(policy.is_better(1.0, None), True)
+        default = engine.BestCheckpointPolicy()
+        self.assertEqual((default.mode, default.min_delta), ("min", 1e-4))
+        with self.assertRaisesRegex(ValueError, "mode must be 'min' or 'max'"):
+            engine.BestCheckpointPolicy(mode="median")
+
+
+class TestCheckpointManager(_InTempDir):
+    def setUp(self):
+        super().setUp()
+        self.out = self.dir / "run" / "ckpt"
+        self.manager = engine.CheckpointIntegrationManager(self.out)
+        self.policy = engine.BestCheckpointPolicy(mode="min", min_delta=0.0)
+
+    def _best(self, manager, value, **more):
+        return manager.save_best_model_checkpoint_raw(
+            **{"model_state_dict": {"w": [1.0]}, "metric_value": value, "metric_name": "loss", "epoch": 7,
+               "policy": self.policy, **more})
+
+    def test_best_payload_and_reports(self):
+        engine.CheckpointIntegrationManager(self.out)              # an existing directory is fine
+        report = self._best(self.manager, 1)
+        path = str(self.out / "best_loss.json")
+        self.assertEqual(report, {"saved": True, "path": path, "is_improvement": True, "best_metric": 1.0})
+        expected = {"checkpoint_type": "best_model", "checkpoint_semantics": "best_model",
+                    "version": engine.__version__, "module_hash": engine.module_hash(), "metric_name": "loss",
+                    "metric_value": 1.0, "epoch": 7, "model_state_dict": {"w": [1.0]}}
+        self.assertEqual(self.manager.load_raw(path), expected)
+        self.assertEqual(self._best(self.manager, 2.0),
+                         {"saved": False, "path": None, "is_improvement": False, "best_metric": 1.0})
+        self.assertEqual(self.manager.load_raw(path), expected)     # the worse one wrote nothing
+        self._best(self.manager, 0.5, extra={}, ema_state_dict={})
+        loaded = self.manager.load_raw(path, "best_model")
+        self.assertEqual((set(loaded) - set(expected), loaded["extra"], loaded["ema_state_dict"]),
+                         ({"extra", "ema_state_dict"}, {}, {}))
+
+    def test_every_metric_has_its_own_best(self):
+        self._best(self.manager, 0.1)
+        other = self._best(self.manager, 5.0, metric_name="nrmse", epoch=8)
+        self.assertTrue(other["saved"])
+        self.assertEqual(self.names(self.out), ["best_loss.json", "best_nrmse.json"])
+        self.assertEqual((self.manager._best_metric, self.manager._best_epoch),
+                         ({"loss": 0.1, "nrmse": 5.0}, {"loss": 7, "nrmse": 8}))
+
+    def test_last_and_resume_are_distinct_kinds(self):
+        last = self.manager.save_last_model_raw(model_state_dict={"w": [3.0]}, epoch=np.int64(9))
+        self.assertEqual(last, {"saved": True, "path": str(self.out / "last.json")})
+        self.assertEqual(self.manager.load_raw(last["path"], "last_model_only"), {
+            "checkpoint_type": "last_model", "checkpoint_semantics": "last_model_only",
+            "version": engine.__version__, "module_hash": engine.module_hash(), "epoch": 9,
+            "model_state_dict": {"w": [3.0]}})
+        with self.assertRaisesRegex(ValueError, "got 'last_model_only', expected 'resume_full'"):
+            self.manager.load_raw(last["path"], "resume_full")
+        payload = engine.build_resume_payload(model_state_dict={}, optimizer_state_dict={}, epoch=1, global_step=2)
+        resume = self.manager.save_resume_raw(resume_payload=payload)
+        self.assertEqual(resume, {"saved": True, "path": str(self.out / "resume_last.json")})
+        self.assertEqual(self.manager.load_raw(resume["path"], "resume_full"), payload)
+        with self.assertRaisesRegex(ValueError, "must be 'resume_full'"):
+            self.manager.save_resume_raw(resume_payload={"model_state_dict": {}})
+
+    def test_another_rank_writes_nothing(self):
+        worker = engine.CheckpointIntegrationManager(self.out, is_main_process=False)
+        self.assertEqual(self._best(worker, 0.5), {"saved": False, "path": None, "is_improvement": False,
+                                                   "best_metric": None, "reason": "not_main"})
+        refused = {"saved": False, "reason": "not_main"}
+        self.assertEqual(worker.save_last_model_raw(model_state_dict={}, epoch=0), refused)
+        self.assertEqual(worker.save_resume_raw(resume_payload={"checkpoint_semantics": "resume_full"}), refused)
+        self.assertEqual(self.names(self.out), [])
+
+
+class TestWarmstart(unittest.TestCase):
+    def test_prefixes_change_only_the_start_of_a_name(self):
+        state = {"module.enc.w": 1, "head.module.w": 2, "enc.module.enc.w": 3}
+        payload = {"model_state_dict": state, "epoch": 4, "optimizer_state_dict": {}, "rng_states": {}}
+        out = engine.load_partial_checkpoint_raw(payload, strip_prefixes=["module."], prefix_map={"enc.": "back."})
+        self.assertEqual(out["model_state_dict"], {"back.w": 1, "head.module.w": 2, "back.module.enc.w": 3})
+        self.assertEqual((out["action"], out["checkpoint_semantics"]), ("warmstart", "warmstart"))
+        self.assertEqual(out["dropped_keys"], ["optimizer_state_dict", "rng_states"])
+        self.assertIn("INTENTIONALLY dropped", out["warning"])
+        self.assertEqual(list(state), ["module.enc.w", "head.module.w", "enc.module.enc.w"])
+        self.assertEqual(engine.load_partial_checkpoint_raw(payload)["model_state_dict"], state)
+
+    def test_a_missing_state_is_empty_and_another_type_is_refused(self):
+        self.assertEqual(engine.load_partial_checkpoint_raw({})["model_state_dict"], {})
+        with self.assertRaisesRegex(TypeError, "model_state_dict must be dict"):
+            engine.load_partial_checkpoint_raw({"model_state_dict": [("w", 1)]})
+
+
+def _real(as_integer_ratio):
+    """A ``numbers.Real`` that is neither int, float nor Fraction, with the given ``as_integer_ratio``."""
+    value = type("OtherReal", (), {"as_integer_ratio": as_integer_ratio})()
+    numbers.Real.register(type(value))
+    return value
+
+
+class TestExactInputs(unittest.TestCase):
+    """The timestep helpers refuse an operand for its own reason and use any other exact Real as given."""
+
+    def _bounds(self, **changed):
+        for function in (engine.hex_cfl_max_dt, engine.hex_positivity_max_dt):
+            yield function, {"h": 1.0, "D_v": 1.0, "safety": 1.0, **changed}
+
+    def test_refusals_name_the_operand_and_the_reason(self):
+        def not_finite(_):
+            raise OverflowError("no ratio")
+
+        for value, reason in ((0, "must be > 0"), (0.0, "must be > 0"), (-1.0, "must be > 0"),
+                              (float("nan"), "must be finite"), (float("inf"), "must be finite"),
+                              (np.float32("nan"), "has no exact rational representation"),
+                              (_real(not_finite), "has no exact rational representation"),
+                              (_real(lambda _: (1, 0)), "has no exact rational representation"),
+                              (_real(None), r"has no exact rational representation \(OtherReal\)"),
+                              ("1", "must be a real numeric scalar, got str"),
+                              (np.bool_(True), "must be a real numeric scalar, got bool"),
+                              (1 + 0j, "must be a real numeric scalar, got complex")):
+            with self.subTest(value=repr(value), reason=reason):
+                with self.assertRaisesRegex(ValueError, "^h " + reason):
+                    engine.hex_laplacian_stencil_weight(value)
+                for name in ("h", "D_v"):
+                    for function, arguments in self._bounds(**{name: value}):
+                        with self.assertRaisesRegex(ValueError, f"^{name} " + reason):
+                            function(**arguments)
+
+    def test_safety_is_in_the_half_open_unit_interval(self):
+        for safety in (0, -0.5, 1.0000001, 2):
+            for function, arguments in self._bounds(safety=safety):
+                with self.subTest(function=function.__name__, safety=safety), \
+                        self.assertRaisesRegex(ValueError, "safety must satisfy 0 < safety <= 1"):
+                    function(**arguments)
+
+    def test_the_stencil_weight_is_the_nearest_double(self):
+        # A weight is no bound: it is rounded to nearest, up or down (the timestep bounds round toward zero).
+        directions = set()
+        for h in (0.1, 0.3, 0.7, 1.0, 1.1, 1.9, 3.0):
+            exact = Fraction(2) / (3 * Fraction(h) ** 2)
+            with self.subTest(h=h):
+                self.assertEqual(engine.hex_laplacian_stencil_weight(h), float(exact))
+            directions.add(Fraction(float(exact)) > exact)
+        self.assertEqual(directions, {False, True})
+
+    def test_another_exact_real_is_used_as_given(self):
+        three_halves = _real(lambda _: (3, 2))
+        for value in (three_halves, np.float32(1.5), np.longdouble(1.5)):
+            with self.subTest(type=type(value).__name__):
+                self.assertEqual(engine.hex_positivity_max_dt(value, 1.0), 0.5625)    # h^2 / 4
+        self.assertEqual(engine.hex_cfl_max_dt(np.int64(3), np.uint8(1), safety=1), 3.0)
+        self.assertEqual(engine.hex_cfl_max_dt(1.5, 1.0), engine.hex_cfl_max_dt(1.5, 1.0, safety=0.85))
+
+
+class TestSafeTrainStep(_InTempDir):
+    def _step(self, fn):
+        return engine.safe_train_step(fn, global_step=6, failure_dir=self.dir)
+
+    @staticmethod
+    def _raising(error):
+        def step():
+            raise error
+        return step
+
+    def test_a_good_step_hands_loss_and_prediction_on(self):
+        prediction = object()
+        self.assertEqual(self._step(lambda: (np.float32(0.5), prediction)),
+                         {"status": "ok", "loss": 0.5, "pred": prediction, "failure_signature": None})
+        self.assertEqual(self.names(), [])
+
+    def test_every_failure_is_returned_and_recorded(self):
+        cases = {
+            "inf": (lambda: (float("inf"), 1), "nan", "NaN_or_Inf_Loss", "Loss value: inf"),
+            "-inf": (lambda: (float("-inf"), 1), "nan", "NaN_or_Inf_Loss", "Loss value: -inf"),
+            "nan": (lambda: (float("nan"), 1), "nan", "NaN_or_Inf_Loss", "Loss value: nan"),
+            "oom": (self._raising(RuntimeError("CUDA Out Of Memory")), "oom", "CUDA_OOM", "CUDA Out Of Memory"),
+            "other": (self._raising(RuntimeError("shape")), "error", "Unknown", "shape"),
+        }
+        for name, (step, status, kind, observable) in cases.items():
+            with self.subTest(case=name):
+                result = self._step(step)
+                signature = result.pop("failure_signature")
+                self.assertEqual(result, {"status": status, "loss": None, "pred": None})
+                self.assertEqual((signature.kind, signature.step, signature.locus, signature.observable),
+                                 (kind, 6, "safe_train_step", observable))
+                record = json.loads((self.dir / f"failure_6_{kind}.json").read_text(encoding="utf-8"))
+                self.assertEqual(record, dataclasses.asdict(signature))
+
+    def test_an_error_of_another_type_is_not_swallowed(self):
+        with self.assertRaisesRegex(KeyError, "batch"):
+            self._step(self._raising(KeyError("batch")))
+        self.assertEqual(self.names(), [])
+
+
+class TestGAOTConfig(unittest.TestCase):
+    def test_a_single_other_field_is_no_paper_default(self):
+        self.assertIs(engine.GAOTConfig().matches_paper_default(), True)
+        for field, value in {"tokenization": "low_dim_projection", "latent_grid_shape": (64, 64),
+                             "ball_radii_relative": (0.08, 0.16, 0.33), "geometry_embed_dim": 33, "patch_size": 8,
+                             "vit_depth": 9, "vit_heads": 4, "vit_hidden_dim": 128}.items():
+            with self.subTest(field=field):
+                self.assertIs(engine.GAOTConfig(**{field: value}).matches_paper_default(), False)
+
+    def test_radii_reach_the_whole_domain_and_strictly_increase(self):
+        self.assertEqual(engine.GAOTConfig(n_scales=2, ball_radii_relative=(0.5, 1.0)).ball_radii_relative, (0.5, 1.0))
+        for radii in ((0.5, 1.0000001), (0.0, 0.5), (-0.1, 0.5)):
+            with self.subTest(radii=radii), self.assertRaisesRegex(ValueError, r"must be in \(0,1\]"):
+                engine.GAOTConfig(n_scales=2, ball_radii_relative=radii)
+        for radii in ((0.2, 0.2, 0.3), (0.1, 0.3, 0.2), (0.1, 0.2, 0.2)):
+            with self.subTest(radii=radii), self.assertRaisesRegex(ValueError, "strictly increasing"):
+                engine.GAOTConfig(ball_radii_relative=radii)
+        with self.assertRaisesRegex(ValueError, "has length 2, expected 3"):
+            engine.GAOTConfig(ball_radii_relative=(0.1, 0.2))
+
+    def test_every_size_may_be_one(self):
+        smallest = engine.GAOTConfig(latent_grid_shape=(1,), n_scales=1, ball_radii_relative=(1.0,), patch_size=1,
+                                     geometry_embed_dim=1, vit_depth=1, vit_heads=1, vit_hidden_dim=1)
+        self.assertEqual((smallest.dim(), smallest.matches_paper_default()), (1, False))
+
+    def test_the_other_refusals_name_their_field_and_a_config_is_immutable(self):
+        with self.assertRaisesRegex(ValueError, "tokenization must be one of"):
+            engine.GAOTConfig(tokenization="grid")
+        for shape in ((30, 32), (32, 30)):
+            with self.subTest(shape=shape), self.assertRaisesRegex(ValueError, "not divisible by patch_size 4"):
+                engine.GAOTConfig(latent_grid_shape=shape)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            engine.GAOTConfig().patch_size = 1
+
+
+class TestOperatorContext(unittest.TestCase):
+    """Every accepted shape passes and every refused one is refused for its own reason."""
+
+    def _validate(self, kind="GINO", **fields):
+        context = {"x": np.zeros((2, 10, 3)), "coords": np.random.default_rng(1).random((10, 2)), **fields}
+        engine.OperatorContext(**context).validate(engine.OperatorType[kind])
+
+    def test_accepted(self):
+        per_sample = np.random.default_rng(2).random((2, 10, 2))
+        config = engine.GAOTConfig()
+        for name, fields in {
+            "shared": {}, "GINOT": {"kind": "GINOT"}, "coords per sample": {"coords": per_sample},
+            "not shared": {"kind": "GINOT", "coords": per_sample, "shared_geometry": False},
+            "GNO": {"kind": "GNO", "edge_index": np.zeros((2, 0), dtype=int)},
+            "sdf per point": {"sdf": np.zeros(10)}, "sdf per sample": {"sdf": np.zeros((2, 10))},
+            "mask per point": {"boundary_mask": np.zeros(10, dtype=bool)},
+            "mask per sample": {"boundary_mask": np.zeros((2, 10), dtype=bool)},
+            "GAOT": {"kind": "GAOT", "gaot_config": config},
+            "GAOT per sample": {"kind": "GAOT", "gaot_config": config, "coords": per_sample},
+            "a ball as large as the domain": {"kind": "GAOT", "gaot_config": engine.GAOTConfig(
+                n_scales=2, ball_radii_relative=(0.5, 1.0))},
+            # a diameter per sample is not estimated: no density, no warning
+            "sparse per sample": {"kind": "GAOT", "coords": per_sample, "gaot_config": engine.GAOTConfig(
+                n_scales=1, ball_radii_relative=(0.01,))},
+        }.items():
+            with self.subTest(case=name), self.assertNoLogs(engine.logger, "WARNING"):
+                self._validate(**fields)
+
+    def test_refused(self):
+        config = engine.GAOTConfig()
+        for message, cases in {
+            "x must be 3D": [{"x": np.zeros((10, 3))}, {"x": np.zeros((2, 10, 3, 1))}],
+            "coords 2D must have 10 points": [{"coords": np.zeros((9, 2))}],
+            "2D coords implies shared_geometry=True": [{"kind": "GINOT", "shared_geometry": False}],
+            "coords 3D shape must be": [{"coords": np.zeros((3, 10, 2))}, {"coords": np.zeros((2, 9, 2))}],
+            "coords must be 2D or 3D, got 1D": [{"coords": np.zeros(10)}],
+            "coords must be 2D or 3D, got 4D": [{"coords": np.zeros((2, 10, 2, 1))}],
+            "GINO requires shared_geometry=True": [{"coords": np.zeros((2, 10, 2)), "shared_geometry": False}],
+            "GNO requires edge_index": [{"kind": "GNO"}],
+            "GAOT requires gaot_config": [{"kind": "GAOT"}],
+            "coords dim=3 does not match": [{"kind": "GAOT", "gaot_config": config, "coords": np.zeros((10, 3))},
+                                            {"kind": "GAOT", "gaot_config": config, "coords": np.zeros((2, 10, 3))}],
+            "sdf 1D shape must be": [{"sdf": np.zeros(9)}],
+            "sdf 2D shape must be": [{"sdf": np.zeros((3, 10))}, {"sdf": np.zeros((2, 9))}],
+            "sdf must be 1D or 2D, got 3D": [{"sdf": np.zeros((2, 10, 1))}],
+            "boundary_mask 1D shape must be": [{"boundary_mask": np.zeros(9, dtype=bool)}],
+            "boundary_mask 2D shape must be": [{"boundary_mask": np.zeros((3, 10), dtype=bool)},
+                                               {"boundary_mask": np.zeros((2, 9), dtype=bool)}],
+        }.items():
+            for index, fields in enumerate(cases):
+                with self.subTest(message=message, case=index), self.assertRaisesRegex(ValueError, message):
+                    self._validate(**fields)
+
+    def test_a_ball_with_too_few_points_warns_at_the_documented_density(self):
+        # r_min * n / diameter with r_min relative to the diameter: below half a point per ball.
+        for smallest, warns in ((0.049, True), (0.05, False)):
+            config = engine.GAOTConfig(ball_radii_relative=(smallest, 0.16, 0.32))
+            for scale in (0.01, 1.0, 100.0):                      # the density does not depend on the units
+                line = np.column_stack([np.linspace(0.0, scale, 10), np.zeros(10)])
+                with self.subTest(smallest=smallest, scale=scale):
+                    if warns:
+                        with self.assertLogs(engine.logger, "WARNING") as caught:
+                            self._validate("GAOT", gaot_config=config, coords=line)
+                        self.assertIn(f"smallest radius {smallest * scale:.4f} with 10 points", caught.output[0])
+                    else:
+                        with self.assertNoLogs(engine.logger, "WARNING"):
+                            self._validate("GAOT", gaot_config=config, coords=line)
+
+    def test_two_points_are_the_smallest_density(self):
+        config = engine.GAOTConfig(n_scales=1, ball_radii_relative=(0.2,))
+        with self.assertLogs(engine.logger, "WARNING"):
+            self._validate("GAOT", x=np.zeros((2, 2, 3)), coords=np.array([[0.0, 0.0], [1.0, 0.0]]), gaot_config=config)
+
+    def test_points_without_an_extent_have_no_density(self):
+        config = engine.GAOTConfig(ball_radii_relative=(0.01, 0.16, 0.32))
+        for x, coords in ((np.zeros((2, 10, 3)), np.ones((10, 2))), (np.zeros((2, 1, 3)), np.ones((1, 2)))):
+            with self.subTest(points=len(coords)), self.assertNoLogs(engine.logger, "WARNING"):
+                self._validate("GAOT", x=x, coords=coords, gaot_config=config)
+
+
+if __name__ == "__main__":
+    unittest.main()

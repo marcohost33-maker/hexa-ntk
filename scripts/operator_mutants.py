@@ -51,6 +51,10 @@ for every input) cannot be killed, so no threshold is enforced and no score is a
     python scripts/operator_mutants.py ema_hex_v3 --list               # sites only
     python scripts/operator_mutants.py ema_hex_v3 --jobs 4 --json out.json
     python scripts/operator_mutants.py ema_hex_v3 --recheck out.json --json out2.json
+    python scripts/operator_mutants.py scripts/verify_sources --tests test_verify_sources_gate
+
+A name with a slash is a path from the repository root without ``.py``: the gate scripts
+and the engine decide what counts as evidence, so their tests are worth the same question.
 
 ``--recheck`` runs only the survivors of an earlier report of the same module bytes and
 takes over its other verdicts: for new tests, or for slower test modules after the quick
@@ -492,22 +496,29 @@ def up_to_the_failure(tests: list[str], output: str) -> list[str]:
     return tests[:tests.index(first[1]) + 1] if first and first[1] in tests else tests
 
 
-def _profile(pool: concurrent.futures.Executor, runners: list[Runner], file_name: str) -> tuple[Profile, bool]:
+def _profile(pool: concurrent.futures.Executor, runners: list[Runner],
+             relative: pathlib.Path) -> tuple[Profile, bool]:
     """(what each test executes of the module, is the suite also green in reversed order).
 
     Two runs, at the same time if there are two trees (else ``pool`` has one worker).
     """
-    recorded = pool.submit(runners[0].run, 1200.0, profile=str(runners[0].tree / TOOLKIT / file_name))
+    recorded = pool.submit(runners[0].run, 1200.0, profile=str(runners[0].tree / relative))
     reversed_ = pool.submit(runners[-1].run, 1200.0, reverse=True)
     if recorded.result()[0] != 0:
         return {}, False
     return runners[0].profile(), reversed_.result()[0] == 0
 
 
+def module_path(name: str) -> pathlib.Path:
+    """``ema_hex_v3`` -> ``src/toolkit/ema_hex_v3.py``; ``scripts/verify_sources`` -> that file from the root."""
+    return pathlib.Path(f"{name}.py") if "/" in name else TOOLKIT / f"{name}.py"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("module", help="toolkit module without .py, e.g. ema_hex_v3")
-    parser.add_argument("--tests", nargs="+", help="test modules (default: test_<module>)")
+    parser.add_argument("module", help="toolkit module without .py, e.g. ema_hex_v3, or a path "
+                        "from the repository root, e.g. scripts/verify_sources")
+    parser.add_argument("--tests", nargs="+", help="test modules (default: test_<file name>)")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--fresh", action="store_true", default=not hasattr(os, "fork"),
                         help="a new interpreter per mutant instead of a fork (slower; the only way on Windows)")
@@ -516,8 +527,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=pathlib.Path, help="write every result here")
     parser.add_argument("--recheck", type=pathlib.Path, help="an earlier --json report: run only its survivors")
     args = parser.parse_args(argv)
-    relative = TOOLKIT / f"{args.module}.py"
-    if not (REPO / relative).is_file() or args.jobs < 1:
+    relative = module_path(args.module)
+    # a path that leaves the repository would leave the throw-away copy too: the original would be mutated
+    outside = relative.is_absolute() or ".." in relative.parts
+    if outside or not (REPO / relative).is_file() or args.jobs < 1:
         parser.error(f"no such module: {relative}" if args.jobs >= 1 else "--jobs must be >= 1")
     source = (REPO / relative).read_bytes().decode("utf-8")
     found = sites(source)
@@ -526,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         for site in found:
             print(f"{site.line}: {site.kind}: {lines[site.line - 1].strip()[:90]} -> {site.replacement[:90]}")
         return 0
-    tests = args.tests or [f"test_{args.module}"]
+    tests = args.tests or [f"test_{relative.stem}"]
     digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
     rows = [_row(source, site) for site in found]
     tests_before: list[str] = []
@@ -584,7 +597,7 @@ def main(argv: list[str] | None = None) -> int:
                         print("[OPERATOR-MUTANTS] baseline not green - no result is valid")
                         return 3
                     limit = _LIMIT[0] + _LIMIT[1] * (time.monotonic() - started)
-                    profile, ordered = ({}, False) if args.fresh else _profile(pool, every, relative.name)
+                    profile, ordered = ({}, False) if args.fresh else _profile(pool, every, relative)
                     if profile and not ordered:
                         print("[OPERATOR-MUTANTS] not green in reversed order: the tests depend on their order, "
                               "so every mutant runs all of them in the original one")

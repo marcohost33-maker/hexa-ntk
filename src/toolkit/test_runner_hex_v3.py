@@ -37,6 +37,7 @@ from runner_hex_v3 import (
     NonFiniteParameterError,
     RunnerConfig,
     TrainingAnomalyDetector,
+    _TRUSTED_OPTIMIZERS,
     dump_replay_capsule_safe,
     _config_digest,
     _norm_running_stats,
@@ -405,6 +406,51 @@ class TestRunnerConstruction(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ReduceLROnPlateau needs a metric"):
                 _make_runner(out, scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer))
             self.assertFalse(out.exists())
+
+    def test_every_built_in_optimizer_trains_or_is_refused_before_the_first_step(self) -> None:
+        # LBFGS and SparseAdam failed at the first update, with a message about a missing
+        # argument and about dense gradients.
+        refused = {"LBFGS": "LBFGS needs a closure", "SparseAdam": "SparseAdam takes sparse gradients only"}
+        for cls in _TRUSTED_OPTIMIZERS:
+            with self.subTest(optimizer=cls.__name__), tempfile.TemporaryDirectory() as tmpdir:
+                out, model = Path(tmpdir) / "run", _TinyModel()
+                args = (RunnerConfig(output_dir=str(out), num_epochs=1), model, cls(model.parameters(), lr=0.01),
+                        *_make_loaders())
+                if cls.__name__ in refused:
+                    with self.assertRaisesRegex(ValueError, refused[cls.__name__]):
+                        HexTrainingRunner(*args)
+                    self.assertFalse(out.exists())
+                    continue
+                before = [p.detach().clone() for p in model.parameters()]
+                HexTrainingRunner(*args).run()
+                self.assertFalse(any(torch.equal(a, b) for a, b in zip(before, model.parameters())))
+
+    def test_a_sparse_gradient_is_refused_with_the_parameter_named(self) -> None:
+        # clip_grad_norm_ failed with "Could not run 'aten::linalg_vector_norm' ... 'SparseCPU'", also without clipping.
+        class _Embedded(nn.Module):
+            def __init__(self, sparse: bool) -> None:
+                super().__init__()
+                self.lin = nn.Linear(4, 2)
+                self.table = nn.Embedding(2, 2, sparse=sparse)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.lin(x) + self.table(torch.zeros(len(x), dtype=torch.long))
+
+        for sparse in (False, True):
+            with self.subTest(sparse=sparse), tempfile.TemporaryDirectory() as tmpdir:
+                model = _Embedded(sparse)
+                cfg = RunnerConfig(output_dir=tmpdir, num_epochs=1, grad_clip_max_norm=math.inf)
+                runner = HexTrainingRunner(cfg, model, torch.optim.SGD(model.parameters(), lr=0.1), *_make_loaders())
+                before = {k: v.clone() for k, v in model.state_dict().items()}
+                if not sparse:
+                    runner.run()  # negative control: the same model with dense gradients trains
+                    self.assertFalse(torch.equal(before["table.weight"], model.table.weight))
+                    continue
+                with self.assertRaises(Exception) as caught:
+                    runner.run()
+                self.assertIs(type(caught.exception), ValueError)
+                self.assertIn("'table.weight' has a gradient of layout torch.sparse_coo", str(caught.exception))
+                self.assertTrue(all(torch.equal(before[k], v) for k, v in model.state_dict().items()))
 
     def test_the_ema_averages_buffers_too(self) -> None:
         # Gap found by scripts/operator_mutants.py (2026-12-24): with copied instead of averaged running

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _ROOT / "scripts" / "verify_action_pins.py"
@@ -104,6 +105,63 @@ class TestVerifyActionPinsOffline(unittest.TestCase):
                           f"uses: o/light@{_C1} # v1/../../x"),    # path traversal in the comment
             ["UNRESOLVED"] * 4)
 
+    def test_the_tag_chain_limit_and_malformed_answers(self):
+        # Gaps found by scripts/operator_mutants.py (2026-12-25).
+        depth = pins.MAX_TAG_DEPTH
+
+        def chain(levels):
+            """A tag that needs ``levels`` dereferences to reach the commit."""
+            shas = [f"{i:040x}" for i in range(1, levels + 1)]
+            steps = ["ref/tags/v1.0.0", *(f"tags/{sha}" for sha in shas)]
+            answers = [*map(_tag, shas), _commit(_C1)]
+            return {f"repos/o/deep/git/{step}": answer for step, answer in zip(steps, answers)}
+
+        line = [f"uses: o/deep@{_C1} # v1.0.0"]
+        self.assertEqual(depth, 5)
+        for levels, verdict in ((0, "OK"), (depth, "OK"), (depth + 1, "UNRESOLVED")):
+            with self.subTest(levels=levels):
+                [check] = _check(line, chain(levels))
+                self.assertEqual(check.verdict, verdict)
+        self.assertIn(f"more than {depth} annotated tag levels", check.detail)
+        for answer, detail in (({"object": {"type": "commit", "sha": _C1[:39]}}, "not a 40-hex sha"),
+                               ({"object": {"type": "commit", "sha": 7}}, "not a 40-hex sha"),
+                               ({"object": {"type": "commit"}}, "unexpected API answer"),
+                               ({"object": None}, "unexpected API answer"),
+                               ({"message": "moved"}, "unexpected API answer")):
+            with self.subTest(answer=answer):
+                [check] = _check(line, {"repos/o/deep/git/ref/tags/v1.0.0": answer})
+                self.assertEqual(check.verdict, "UNRESOLVED")
+                self.assertIn(detail, check.detail)
+
+    def test_a_finding_names_its_line_and_what_it_compared(self):
+        checks = _check([f"uses: o/light@{_C1} # v1.0.0 pinned by hand", f"uses: o/moved@{_C1} # v4.0.0"])
+        self.assertEqual([(c.file, c.line, c.tag) for c in checks], [("w.yml", 4, "v1.0.0"), ("w.yml", 5, "v4.0.0")])
+        self.assertEqual(checks[1].detail, f"tag v4.0.0 -> {_C2}, pinned {_C1}")
+
+    def test_the_live_call_never_turns_a_failure_into_an_answer(self):
+        # The live path runs in no test above: gh itself is replaced here, no network.
+        def gh(returncode=0, stdout="", stderr=""):
+            return subprocess.CompletedProcess(["gh"], returncode, stdout, stderr)
+
+        good = json.dumps(_commit(_C1))
+        with mock.patch.object(pins.subprocess, "run", return_value=gh(stdout=good)) as run:
+            self.assertEqual(pins.gh_fetch("repos/o/r"), _commit(_C1))
+        args, kwargs = run.call_args
+        self.assertEqual((args[0][:2], args[0][-1]), (["gh", "api"], "repos/o/r"))
+        self.assertNotIn("-X", args[0])  # read-only
+        self.assertGreater(kwargs["timeout"], 0)
+        self.assertEqual((kwargs["capture_output"], kwargs["text"], kwargs["check"]), (True, True, False))
+        for outcome, detail in ((gh(1, good, "HTTP 404: Not Found\nsecond line"), "exit 1 ['HTTP 404: Not Found']"),
+                                (gh(1, "only stdout"), "exit 1 ['only stdout']"),
+                                (gh(stdout="<html>"), "no JSON"),
+                                (gh(stdout="[1]"), "expected an object, got list"),
+                                (OSError("no gh"), "no gh"),
+                                (subprocess.TimeoutExpired("gh", 60), "TimeoutExpired")):
+            with self.subTest(outcome=outcome), mock.patch.object(pins.subprocess, "run", side_effect=[outcome]), \
+                    self.assertRaises(pins.Unresolved) as caught:
+                pins.gh_fetch("repos/o/r")
+            self.assertIn(detail, str(caught.exception))
+
     def test_structural_findings(self):
         self.assertEqual(
             self.verdicts("uses: o/light@v1.0.0",                  # tag, not a sha
@@ -138,8 +196,10 @@ class TestVerifyActionPinsOffline(unittest.TestCase):
             self.assertIn("OFFLINE fixture", ok.stderr)  # never readable as a live result
             (wf / "b.yml").write_text(f"- uses: o/moved@{_C1} # v4.0.0\n", encoding="utf-8")
             self.assertEqual(run("--offline", str(fixture)).returncode, 1)
-            fixture.write_text("[1]", encoding="utf-8")
-            self.assertEqual(run("--offline", str(fixture)).returncode, 2)
+            for text in ("[1]", "{"):
+                fixture.write_text(text, encoding="utf-8")
+                self.assertEqual(run("--offline", str(fixture)).returncode, 2)
+            self.assertEqual(run("--offline", str(root / "absent.json")).returncode, 2)
             for f in wf.iterdir():
                 f.unlink()
             (wf / "c.yml").write_text("on: push\n", encoding="utf-8")

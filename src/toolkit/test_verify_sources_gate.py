@@ -166,6 +166,7 @@ class TestVerifySourcesFilesystem(_GateLayout):
         rc, out = self._run(self._row("spec", CONTRACT, "LINK.md"))
         self.assertEqual(rc, 2, out)
         self.assertIn("[GAP ] spec/LINK.md: symbolischer Link", out)
+
     def test_filesystem_target_root_symlink_is_a_gap(self) -> None:
         with tempfile.TemporaryDirectory() as outside_tmp:
             outside = Path(outside_tmp)
@@ -178,6 +179,53 @@ class TestVerifySourcesFilesystem(_GateLayout):
             rc, out = self._run()
             self.assertEqual(rc, 2, out)
             self.assertIn("spec: Zielverzeichnis ist symbolischer Link", out)
+
+    def test_a_directory_symlink_is_reported_and_not_followed(self) -> None:
+        # Gap found by scripts/operator_mutants.py (2026-12-25), like the next three tests.
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            (Path(outside_tmp) / "HIDDEN.md").write_bytes(CONTRACT)
+            (self.root / "spec" / "real").mkdir()
+            try:
+                (self.root / "spec" / "linked").symlink_to(outside_tmp, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"directory symlink creation not permitted: {exc}")
+            mode, files = gate.enumerate_files(self.root)
+            self.assertEqual((mode, files), ("filesystem", {
+                "src/toolkit/mod.py": False, "spec/CONTRACT_v1.md": False, "spec/linked": True}))
+            rc, out = self._run()
+            self.assertEqual(rc, 2, out)
+            self.assertIn("[GAP ] spec/linked: symbolischer Link", out)
+
+    def test_an_unusable_sources_file_fails_closed(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gate.main(self.root), 3)
+        self.assertIn("SOURCES.md fehlt", out.getvalue())
+        rc, text = self._run(f"| {'0' * 16} | 2026-09-23 00:00 | spec | in-repo: no file name |")
+        self.assertEqual(rc, 3, text)
+        self.assertIn("ohne erkennbaren Dateinamen", text)
+        self.rows = self.rows[1:]  # a spec row alone: nothing is claimed about the toolkit
+        rc, text = self._run()
+        self.assertEqual(rc, 3, text)
+        self.assertIn("keine src/toolkit-Eintraege", text)
+
+    def test_only_an_archive_without_git_metadata_is_walked(self) -> None:
+        def answer(returncode: int, stdout: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+            return subprocess.CompletedProcess(["git"], returncode, stdout, b"stderr of git")
+
+        for outcome, why in ((FileNotFoundError("git"), "git executable is unavailable"),
+                             (answer(128), "rev-parse failed: stderr of git"),
+                             (answer(0, b"\n"), "empty toplevel"),
+                             (answer(0, str(self.root.parent).encode() + b"\n"), "does not match repository root")):
+            for marker in (False, True):
+                with self.subTest(why=why, marker=marker), tempfile.TemporaryDirectory() as tmp, \
+                        mock.patch.object(gate, "_git", side_effect=[outcome]):
+                    if marker:
+                        (Path(tmp) / ".git").mkdir()
+                        with self.assertRaisesRegex(gate.EnumerationError, why):
+                            gate._is_git_worktree(Path(tmp))
+                    else:
+                        self.assertIs(gate._is_git_worktree(Path(tmp)), False)
 
     def test_filesystem_walk_error_fails_closed(self) -> None:
         def broken_walk(*_args, **kwargs):
@@ -283,6 +331,41 @@ class TestVerifySourcesGit(_GateLayout):
         rc, out = self._run(self._row("spec", CONTRACT, "LINK.md"))
         self.assertEqual(rc, 2, out)
         self.assertIn("[GAP ] spec/LINK.md: symbolischer Link", out)
+
+    def test_a_pinned_file_must_be_listed_by_git_and_present(self) -> None:
+        # Gap found by scripts/operator_mutants.py (2026-12-25), like the next two tests.
+        path = self.root / "spec" / "CONTRACT_v1.md"
+        path.unlink()  # still in the index
+        rc, out = self._run()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("SOURCES-Eintrag spec/CONTRACT_v1.md: Datei fehlt im Repo", out)
+        path.write_bytes(CONTRACT)  # present and unchanged, but no clone would hold it
+        (self.root / ".gitignore").write_text("spec/CONTRACT_v1.md\n", encoding="utf-8")
+        self._git("rm", "-q", "--cached", "spec/CONTRACT_v1.md")
+        rc, out = self._run()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("SOURCES-Eintrag spec/CONTRACT_v1.md: Datei fehlt im Repo", out)
+
+    def test_a_listed_path_outside_the_targets_is_a_gap(self) -> None:
+        listed = {"src/toolkit/mod.py": False, "spec/CONTRACT_v1.md": False, "docs/x.md": False}
+        with mock.patch.object(gate, "enumerate_files", return_value=("git", listed)):
+            rc, out = self._run()
+        self.assertEqual(rc, 2, out)
+        self.assertIn("[GAP ] docs/x.md: ausserhalb der Ziele gelistet", out)
+
+    def test_a_failing_ls_files_fails_closed(self) -> None:
+        real = gate._git
+        for option in ("-s", "--others"):
+            def failing(root: Path, *args: str, option: str = option) -> subprocess.CompletedProcess[bytes]:
+                done = real(root, *args)
+                if option in args:  # the list so far looks complete; only the exit code says otherwise
+                    done = subprocess.CompletedProcess(done.args, 128, done.stdout, b"index file corrupt")
+                return done
+
+            with self.subTest(option=option), mock.patch.object(gate, "_git", failing):
+                rc, out = self._run()
+                self.assertEqual(rc, 3, out)
+                self.assertIn("Dateiliste nicht bestimmbar: index file corrupt", out)
 
     def test_untracked_script_is_a_gap_before_git_add(self) -> None:
         (self.root / "scripts").mkdir()
