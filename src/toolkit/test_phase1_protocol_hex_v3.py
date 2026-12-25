@@ -3356,6 +3356,16 @@ class TestComparatorSplitProbe(unittest.TestCase):
                 rows = set(pp._row_hashes(np.array(trained)))
                 np.testing.assert_array_equal(pp._replacement_inputs(x, keep, rows), expected)
 
+    def test_the_replacement_inputs_near_the_limit_are_halved_and_shifted_by_the_step_count(self):
+        # 2 x overflows, so x / 2 is taken. Shift 2^(e - 3 - L), e = 1023, L = bit length of 2 * rows * train + 1.
+        for units, trained, bits in (([1.0, 1.25, 1.5], 1, 3), ([1.0, 1.25], 2, 4)):        # 7 and 9 steps
+            x = np.ldexp(np.array(units)[:, None], 1023)
+            rows = set(pp._row_hashes(np.arange(7.0, 7.0 + trained)[:, None]))
+            expected = np.ldexp(np.array(units)[::-1, None], 1022) + math.ldexp(1.0, 1020 - bits)
+            expected[0] = x[0]
+            with self.subTest(rows=len(units), trained=trained):
+                np.testing.assert_array_equal(pp._replacement_inputs(x, 0, rows), expected)
+
     def test_the_substitutes_come_in_the_documented_order(self):
         lattice = triangle_hex_lattice(3)
         for given, expected in (([[1.0], [2.0], [4.0]], [[-4.0], [-2.0], [-1.0]]),     # reversed and negated
@@ -3368,6 +3378,9 @@ class TestComparatorSplitProbe(unittest.TestCase):
         np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y[::-1])
         y = np.array([[1.2e153], [1.2e153]])
         np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y / 2.0)
+        # Near underflow the energy of y / 2 is zero and the relative error against -y overflows: only 2 y is left.
+        y = np.full((2, 1), 2.0 ** -539)
+        np.testing.assert_array_equal(pp._substitute_targets(y, np.full((2, 1), 2.0 ** -60), lattice), 2.0 * y)
 
     def test_the_norm_of_the_order_relation_at_its_ends(self):
         for matrix, norm in ((np.zeros((2, 2)), 0.0), (np.empty((0, 3)), 0.0), (np.array([[3.0, 4.0]]), 5.0),
