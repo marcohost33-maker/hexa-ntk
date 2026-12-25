@@ -9,7 +9,7 @@ project: HexaNTK
 KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventions > §3 Don't > §4 When stuck.
 
 ## Project
-- **Was:** Trainings-/Experiment-Infrastruktur fuer Neural-Operator-Laeufe auf hexagonalen Gittern: Checkpoint/EMA/DDP-Integration, Dataset-Split, Failure-Signatures, Benchmark. **Die Operatoren GINO/GINOT/GAOT sind NICHT implementiert** — nur Config-Vertrag + Shape-Validierung (src/hexantk_v3.py:901-904). Keine Paper-Ergebnisse nachgemessen.
+- **Was:** Trainings-/Experiment-Infrastruktur fuer Neural-Operator-Laeufe auf hexagonalen Gittern: Checkpoint/EMA/DDP-Integration, Dataset-Split, Failure-Signatures, Benchmark. **Die Operatoren GINO/GINOT/GAOT sind NICHT implementiert** — nur Config-Vertrag + Shape-Validierung (src/hexantk_v3.py:960-963). Keine Paper-Ergebnisse nachgemessen.
 - **Stack:** Python >= 3.12 (py3.10/3.11 gedroppt, Commit 7e06ad9; CI faehrt 3.12 mit torch==2.6.0 CPU-Wheel).
 - **Provenance:** `SOURCES.md` ist der Provenance-/Integritaets-Index — Quelle + mtime + ein
   16-hex **SHA-256-Prefix** (64 bit, LF-normalisiert) der **aktuellen Repo-Bytes** jeder
@@ -35,6 +35,8 @@ KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventio
   Mit #131 (Issue #129, NaN-Gates der Engine, 2026-12-17) wurde der Blob c22affb; Stand 2026-12-18
   ist die Gleichheit wieder per git-Blob belegt: beide `main` tragen c22affb (hexa-ntk 81d980d,
   coworker-dde 1d2e5a0 nach coworker-dde #58); zwischen den beiden Merges trug coworker-dde noch 7b2c475.
+  Mit #143 (Engine-Runde 2026-12-25: `_raw`-Checkpoints, `load_raw`, `OperatorContext`) aendert sich der Blob
+  erneut; ab dessen Merge sind die Kopien ungleich, bis die Datei nach coworker-dde gespiegelt ist.
 
 ## Working agreements
 1. **Reality-Anchor.** "Tests N/N PASS (verified <date>)" statt "sollte gehen". Gate-Logs in `results/` sind die Evidenz.

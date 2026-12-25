@@ -9,9 +9,10 @@ gate ``scripts/engine_gate.py``.
 Written on 2026-12-25 against the mutants the engine's own selftests and
 ``test_hex_timestep_contract`` let live (``scripts/operator_mutants.py
 src/hexantk_v3``). The values of the timestep bounds and the NaN gates stay in
-``test_hex_timestep_contract``. The engine bytes are not changed by this
-module (mirror rule, AGENTS.md); what the review found wrong in the engine is
-an open item in ``docs/ROADMAP.md``, not a test that pins it.
+``test_hex_timestep_contract``. What the review found wrong in the engine was
+corrected on the same day: ``_raw`` checkpoints refuse what JSON does not give
+back, ``load_raw`` needs an expected kind, ``edge_index`` and
+``boundary_mask`` are checked against their documented contract.
 
 The engine is loaded by path (it is not a toolkit module).
 """
@@ -283,10 +284,10 @@ class TestCheckpointManager(_InTempDir):
         expected = {"checkpoint_type": "best_model", "checkpoint_semantics": "best_model",
                     "version": engine.__version__, "module_hash": engine.module_hash(), "metric_name": "loss",
                     "metric_value": 1.0, "epoch": 7, "model_state_dict": {"w": [1.0]}}
-        self.assertEqual(self.manager.load_raw(path), expected)
+        self.assertEqual(self.manager.load_raw(path, "best_model"), expected)
         self.assertEqual(self._best(self.manager, 2.0),
                          {"saved": False, "path": None, "is_improvement": False, "best_metric": 1.0})
-        self.assertEqual(self.manager.load_raw(path), expected)     # the worse one wrote nothing
+        self.assertEqual(self.manager.load_raw(path, "best_model"), expected)     # the worse one wrote nothing
         self._best(self.manager, 0.5, extra={}, ema_state_dict={})
         loaded = self.manager.load_raw(path, "best_model")
         self.assertEqual((set(loaded) - set(expected), loaded["extra"], loaded["ema_state_dict"]),
@@ -316,6 +317,12 @@ class TestCheckpointManager(_InTempDir):
         with self.assertRaisesRegex(ValueError, "must be 'resume_full'"):
             self.manager.save_resume_raw(resume_payload={"model_state_dict": {}})
 
+    def test_the_kind_of_a_file_is_not_left_unchecked_by_accident(self):
+        last = self.manager.save_last_model_raw(model_state_dict={}, epoch=0)["path"]
+        with self.assertRaisesRegex(TypeError, "expected_semantics"):
+            self.manager.load_raw(last)
+        self.assertEqual(self.manager.load_raw(last, None)["checkpoint_semantics"], "last_model_only")   # said so
+
     def test_another_rank_writes_nothing(self):
         worker = engine.CheckpointIntegrationManager(self.out, is_main_process=False)
         self.assertEqual(self._best(worker, 0.5), {"saved": False, "path": None, "is_improvement": False,
@@ -324,6 +331,104 @@ class TestCheckpointManager(_InTempDir):
         self.assertEqual(worker.save_last_model_raw(model_state_dict={}, epoch=0), refused)
         self.assertEqual(worker.save_resume_raw(resume_payload={"checkpoint_semantics": "resume_full"}), refused)
         self.assertEqual(self.names(self.out), [])
+
+
+class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
+    """The ``_raw`` files are JSON: what JSON does not give back is refused, on every rank, before anything changes."""
+
+    NOT_JSON = {
+        "numpy array": (np.zeros(3), r"\['w'\] is a numpy\.ndarray;"),
+        "numpy float32": (np.float32(0.1), r"\['w'\] is a numpy\.float32;"),
+        "numpy integer": (np.int64(3), r"\['w'\] is a numpy\.int64;"),
+        "a set": ({1}, r"\['w'\] is a builtins\.set;"),
+        "bytes": (b"x", r"\['w'\] is a builtins\.bytes;"),
+        "deep inside": ([1.0, {"a": (2, [Path("x")])}], r"\['w'\]\[1\]\['a'\]\[1\]\[0\] is a pathlib"),
+        "an integer key": ({"state": {0: 1.0}}, r"\['w'\]\['state'\] has the key 0 \(int\); .* give back '0'"),
+        "a key None": ({None: 1.0}, r"\['w'\] has the key None \(NoneType\)"),
+        "a key in a list": ([{1.5: 0}], r"\['w'\]\[0\] has the key 1.5 \(float\)"),
+    }
+
+    def _saves(self, manager):
+        """The four places a state enters a ``_raw`` file by, and the name it has in the message."""
+        def best(**state):
+            return manager.save_best_model_checkpoint_raw(
+                **{"model_state_dict": {}, "metric_value": 0.5, "metric_name": "loss", "epoch": 0,
+                   "policy": engine.BestCheckpointPolicy(min_delta=0.0), **state})
+
+        def resume(state):
+            return manager.save_resume_raw(resume_payload=engine.build_resume_payload(
+                model_state_dict={}, optimizer_state_dict=state, epoch=0, global_step=0))
+        return {"model_state_dict": lambda state: best(model_state_dict=state),
+                "extra": lambda state: best(extra=state), "ema_state_dict": lambda state: best(ema_state_dict=state),
+                r"resume_payload\['optimizer_state_dict'\]": resume,
+                "model_state_dict ": lambda state: manager.save_last_model_raw(model_state_dict=state, epoch=0)}
+
+    def test_refused_on_every_rank_and_nothing_is_written_or_remembered(self):
+        for main in (True, False):
+            manager = engine.CheckpointIntegrationManager(self.dir / "out", is_main_process=main)
+            for place, save in self._saves(manager).items():
+                for name, (value, message) in self.NOT_JSON.items():
+                    with self.subTest(main=main, place=place, value=name), \
+                            self.assertRaisesRegex(TypeError, "^" + place.strip() + message):
+                        save({"w": value})
+            self.assertEqual(self.names(self.dir / "out"), [])
+            self.assertEqual((manager._best_metric, manager._best_epoch), ({}, {}))
+
+    def test_the_message_names_the_way_out(self):
+        manager = engine.CheckpointIntegrationManager(self.dir)
+        with self.assertRaisesRegex(TypeError, r"\.tolist\(\).*save_torch_payload_atomic"):
+            manager.save_last_model_raw(model_state_dict={"w": np.zeros(3)}, epoch=0)
+
+    def test_another_kind_of_payload_is_refused_on_every_rank(self):
+        worker = engine.CheckpointIntegrationManager(self.dir, is_main_process=False)
+        with self.assertRaisesRegex(ValueError, "semantics 'best_model', must be 'resume_full'"):
+            worker.save_resume_raw(resume_payload={"checkpoint_semantics": "best_model"})
+
+    def test_a_tensor_and_the_state_of_an_optimizer(self):
+        try:
+            import torch
+        except ImportError:  # pragma: no cover - the CI installs it
+            self.skipTest("needs torch")
+        manager = engine.CheckpointIntegrationManager(self.dir)
+        # its text had 433 letters, "..." instead of most of the 2000 weights
+        with self.assertRaisesRegex(TypeError, r"^model_state_dict\['weight'\] is a torch\.Tensor;"):
+            manager.save_last_model_raw(model_state_dict=dict(torch.nn.Linear(100, 20).state_dict()), epoch=0)
+        # the keys of the state are parameter numbers: as strings torch loads them and finds no parameter
+        parameter = torch.nn.Parameter(torch.zeros(1))
+        optimizer = torch.optim.SGD([parameter], lr=0.1, momentum=0.9)
+        parameter.grad = torch.ones(1)
+        optimizer.step()
+        state = optimizer.state_dict()
+        state["state"] = {number: {"momentum_buffer": entry["momentum_buffer"].tolist()}
+                          for number, entry in state["state"].items()}
+        payload = engine.build_resume_payload(model_state_dict={}, optimizer_state_dict=state, epoch=0, global_step=1)
+        with self.assertRaisesRegex(TypeError, r"\['optimizer_state_dict'\]\['state'\] has the key 0 \(int\)"):
+            manager.save_resume_raw(resume_payload=payload)
+        self.assertEqual(self.names(), [])
+        as_json = json.loads(json.dumps(state))              # what the file would have held
+        optimizer.load_state_dict(as_json)
+        self.assertEqual(dict(optimizer.state[parameter]), {})   # no error, and no momentum
+
+    def test_whatever_is_accepted_comes_back(self):
+        random = np.random.default_rng(20261225)
+
+        def state(depth):
+            kind = int(random.integers(0, 9 if depth else 7))
+            if kind == 7:
+                return [state(depth - 1) for _ in range(int(random.integers(0, 4)))]
+            if kind == 8:
+                return {f"k{n}": state(depth - 1) for n in range(int(random.integers(0, 4)))}
+            return (None, True, int(random.integers(-2 ** 62, 2 ** 62)) * 2 ** 40, float(random.normal() * 1e-300),
+                    float("inf"), "\u00e4\ud800\n\"", np.float64(random.random()))[kind]
+
+        manager = engine.CheckpointIntegrationManager(self.dir)
+        for _ in range(200):
+            given = {"w": state(4), "v": state(4)}
+            path = manager.save_last_model_raw(model_state_dict=given, epoch=0)["path"]
+            self.assertEqual(manager.load_raw(path, "last_model_only")["model_state_dict"], given)
+        # the one conversion: a tuple is a list
+        path = manager.save_last_model_raw(model_state_dict={"betas": (0.9, 0.999)}, epoch=0)["path"]
+        self.assertEqual(manager.load_raw(path, "last_model_only")["model_state_dict"], {"betas": [0.9, 0.999]})
 
 
 class TestWarmstart(unittest.TestCase):
@@ -495,6 +600,8 @@ class TestOperatorContext(unittest.TestCase):
             "shared": {}, "GINOT": {"kind": "GINOT"}, "coords per sample": {"coords": per_sample},
             "not shared": {"kind": "GINOT", "coords": per_sample, "shared_geometry": False},
             "GNO": {"kind": "GNO", "edge_index": np.zeros((2, 0), dtype=int)},
+            "first and last point": {"kind": "GNO", "edge_index": np.array([[0, 9], [9, 0]], dtype=np.int32)},
+            "unsigned edges": {"kind": "GNO", "edge_index": np.array([[0], [9]], dtype=np.uint8)},
             "sdf per point": {"sdf": np.zeros(10)}, "sdf per sample": {"sdf": np.zeros((2, 10))},
             "mask per point": {"boundary_mask": np.zeros(10, dtype=bool)},
             "mask per sample": {"boundary_mask": np.zeros((2, 10), dtype=bool)},
@@ -520,6 +627,13 @@ class TestOperatorContext(unittest.TestCase):
             "coords must be 2D or 3D, got 4D": [{"coords": np.zeros((2, 10, 2, 1))}],
             "GINO requires shared_geometry=True": [{"coords": np.zeros((2, 10, 2)), "shared_geometry": False}],
             "GNO requires edge_index": [{"kind": "GNO"}],
+            r"edge_index must be \(2, E\)": [{"kind": "GNO", "edge_index": np.zeros(shape, dtype=int)}
+                                             for shape in ((2,), (7, 2), (3, 2), (2, 4, 1))],
+            "edge_index must have an integer dtype, got (float64|bool)": [
+                {"kind": "GNO", "edge_index": np.zeros((2, 4), dtype=dtype)} for dtype in (float, bool)],
+            # -1 would take the last point; the field is checked for every kind that carries it
+            r"edge_index must lie in \[0, 10\), got \[-1, 0\]": [{"kind": "GNO", "edge_index": np.array([[0], [-1]])}],
+            r"edge_index must lie in \[0, 10\), got \[0, 10\]": [{"edge_index": np.array([[0], [10]])}],
             "GAOT requires gaot_config": [{"kind": "GAOT"}],
             "coords dim=3 does not match": [{"kind": "GAOT", "gaot_config": config, "coords": np.zeros((10, 3))},
                                             {"kind": "GAOT", "gaot_config": config, "coords": np.zeros((2, 10, 3))}],
@@ -527,6 +641,11 @@ class TestOperatorContext(unittest.TestCase):
             "sdf 2D shape must be": [{"sdf": np.zeros((3, 10))}, {"sdf": np.zeros((2, 9))}],
             "sdf must be 1D or 2D, got 3D": [{"sdf": np.zeros((2, 10, 1))}],
             "boundary_mask 1D shape must be": [{"boundary_mask": np.zeros(9, dtype=bool)}],
+            "boundary_mask must be 1D or 2D, got 0D": [{"boundary_mask": np.array(True)}],
+            "boundary_mask must be 1D or 2D, got 3D": [{"boundary_mask": np.zeros((2, 10, 2), dtype=bool)}],
+            # as integers 0 and 1 would select the points 0 and 1
+            "boundary_mask must have dtype bool, got (int64|float64)": [
+                {"boundary_mask": np.zeros(10, dtype=dtype)} for dtype in (np.int64, float)],
             "boundary_mask 2D shape must be": [{"boundary_mask": np.zeros((3, 10), dtype=bool)},
                                                {"boundary_mask": np.zeros((2, 9), dtype=bool)}],
         }.items():

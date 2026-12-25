@@ -22,6 +22,19 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Engine-Runde: `_raw`-Checkpoints, `load_raw`, `OperatorContext` (2026-12-25).** Die beiden offenen Engine-Punkte
+  (Befund 2026-12-25 und NR-Sweep 2026-11-10) sind umgesetzt; der Merge ist der Owner-Entscheid dazu.
+  _Speichern:_ `save_best_model_checkpoint_raw`, `save_last_model_raw` und `save_resume_raw` schrieben mit `default=str`: ein Tensor wurde zu
+  seinem gedruckten Text (433 Zeichen statt 2000 Gewichte), der Bericht sagte `saved: True`. Bei der Arbeit daran gefunden und
+  schwerwiegender: JSON macht aus den Parameternummern eines Optimizer-Zustands Strings; torch laedt ihn dann ohne Fehler, aber
+  ohne Momentum. Jetzt `TypeError` mit der Stelle im Zustand, auf jedem Rang, bevor etwas gemerkt oder geschrieben wird.
+  `save_resume_raw` prueft auch die Semantik auf jedem Rang.
+  _Laden:_ `load_raw` hat keine Vorgabe fuer `expected_semantics` mehr; `None` ist der ausdrueckliche Verzicht (Muster SF-R46-01).
+  _`OperatorContext.validate`:_ `boundary_mask` muss `bool` und 1D oder 2D sein, `edge_index` (2, E), ganzzahlig und in `[0, N)`; ein
+  Index -1 haette still den letzten Punkt genommen.
+  Runner und Toolkit benutzen diese Methoden nicht. _Evidenz:_ `results/2026-12-25_engine-round_local-gate.log` (jeder Fall vorher und
+  nachher), Engine-Gate 51/51 und 26/26, 10 von 10 neuen Mutanten getoetet.
+
 - [x] **Runner unter torch 2.12.1, Lauf mit jedem eingebauten Optimizer, Messung von Engine, Gate-Skripten und
   `phase1_protocol` (2026-12-25).** Kritische Durchsicht des Standes nach #141; gestapelt auf #142.
   _Runner (`spec/DDP_RUNNER_v1.md` v1.12), jeder Fehler unter torch 2.6.0 und 2.12.1 rot reproduziert:_ (1) `torch.compile` vor dem Import
@@ -41,7 +54,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Pruefwirkung, kein beobachtbarer Unterschied oder eine exakte Gleitkommagrenze.
   Der Code von `phase1_protocol` war richtig. Haeufigste Luecke: Tests verlangten bei einer Ablehnung nur die Fehlerklasse, so
   dass der zufaellige Fehler einer spaeteren Zeile genuegte und die Pruefung selbst fehlen durfte. Sie verlangen jetzt den Grund.
-  Neu ist `src/toolkit/test_engine_hex_v3.py`; dabei zwei Fehler der Engine gefunden, die hier offen bleiben (unten unter "Engine").
+  Neu ist `src/toolkit/test_engine_hex_v3.py`; dabei zwei Fehler der Engine gefunden, behoben in der Engine-Runde (oben).
   _Geprueft und in Ordnung:_ `SOURCES.md` wurde auf main in der ganzen Historie nur verlaengert. Das Gate prueft das nicht selbst; es
   braeuchte dafuer die Historie, die der flache CI-Klon nicht hat.
   _Nicht gemessen:_ `scripts/ci_local.py` (604 Mutanten). CUDA, NCCL und Windows nicht gelaufen.
@@ -1434,20 +1447,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   steht, der Runner lehnt GINO unter jeder Version ab. Neu ist nur: Wer GINO dort ohne Runner in DDP huellt, bekommt keinen
   Fehler mehr. _Evidenz:_ `results/2026-12-25_gino_ddp_gloo_torch212.json`, Spec Abschnitt 8a.
 
-- [ ] **Engine: die `_raw`-Checkpoints speichern Tensoren als gedruckten Text (Befund 2026-12-25).**
-  `save_best_model_checkpoint_raw`, `save_last_model_raw` und `save_resume_raw` schreiben JSON mit `default=str`. Ein
-  Tensor oder NumPy-Array im Zustand wird zu seinem gedruckten Text, ab etwa 1000 Werten mit `...` gekuerzt, und der Bericht sagt
-  `saved: True`; beim Laden kommt ein `str` zurueck. Gemessen mit `torch.nn.Linear(100, 20).state_dict()`: 433 Zeichen
-  statt 2000 Gewichte, nicht wiederherstellbar. Der Runner und das Toolkit sind nicht betroffen (sie benutzen diese Methoden
-  nicht), jeder andere Nutzer der Engine schon. Vorschlag: `default=str` weglassen, dann bricht `json.dumps` mit `TypeError` ab, bevor eine
-  Datei entsteht. In derselben Runde: `OperatorContext.validate` nimmt eine `boundary_mask` mit 0 oder 3 Dimensionen
-  ungeprueft an (`sdf` wird abgelehnt), und der naechste Punkt. Nicht geaendert, weil die Engine nach coworker-dde gespiegelt wird
-  (Issue #74): Owner-Entscheid ueber eine Engine-Runde mit Spiegel-Lauf.
-
-- [ ] **Engine `load_raw(expected_semantics=None)` ueberspringt die Semantik-Pruefung (NR-Sweep
-  2026-11-10).** Gleiches Muster wie SF-R46-01 (Typverwechslung last/best/resume nur geprueft, wenn der
-  Aufrufer es verlangt). Nicht geaendert: `src/hexantk_v3.py` ist kanonisch und wird nach coworker-dde
-  gespiegelt (Issue #74); eine Aenderung braucht den Spiegel-Lauf. Owner-Entscheid.
+- [ ] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hat hier Blob e17cd75, in
+  coworker-dde noch c22affb. Dieselben Bytes dorthin uebernehmen (Issue #74), danach den Blob-Stand in `AGENTS.md` nachtragen. Eigenes
+  Repo, eigener PR, eigener Entscheid.
 
 ## Zurueckgestellt (bewusst, mit Begruendung)
 

@@ -162,6 +162,8 @@ CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
 EN = "src/hexantk_v3.py"
 EG = "scripts/engine_gate.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
+ENR = "test_engine_hex_v3.TestRawCheckpointGivesBackWhatItWasGiven"
+ENO = "test_engine_hex_v3.TestOperatorContext"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
 AG = "abstain_gate_hex_v3.py"
 AGR = "test_abstain_gate_hex_v3.TestAlphaAndRank"
@@ -1605,6 +1607,34 @@ MUTANTS = (
            expect=("test_the_ends_of_the_frontier_are_inside_the_measured_range",)),
     Mutant(P1, "    if not callable(clock):\n", "    if False:\n", "test_phase1_protocol_hex_v3.TestMeasureLatency",
            expect=("test_backwards_clock_and_bad_arguments_fail_closed",)),
+    # engine round of 2026-12-25: _raw checkpoints give back what they were given, or refuse it on every rank
+    Mutant(EN, "            if not isinstance(key, str):\n", "            if False:\n", ENR,
+           expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",
+           "test_a_tensor_and_the_state_of_an_optimizer")),
+    Mutant(EN, "            if not isinstance(item, (int, float)):\n", "            if isinstance(item, dict):\n",
+           ENR, expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
+    Mutant(EN, "        _require_json_state(ema_state_dict, \"ema_state_dict\")\n", "", ENR,
+           expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
+    Mutant(EN, "        _require_json_state(model_state_dict, \"model_state_dict\")\n"
+           "        if not self.is_main_process:\n            return {\"saved\": False, \"reason\": \"not_main\"}\n",
+           "        if not self.is_main_process:\n            return {\"saved\": False, \"reason\": \"not_main\"}\n"
+           "        _require_json_state(model_state_dict, \"model_state_dict\")\n", ENR,
+           expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
+    Mutant(EN, "        _require_json_state(resume_payload, \"resume_payload\")\n"
+           "        if not self.is_main_process:\n            return {\"saved\": False, \"reason\": \"not_main\"}\n",
+           "        if not self.is_main_process:\n            return {\"saved\": False, \"reason\": \"not_main\"}\n"
+           "        _require_json_state(resume_payload, \"resume_payload\")\n", ENR,
+           expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
+    Mutant(EN, "        expected_semantics: Optional[str],\n", "        expected_semantics: Optional[str] = None,\n",
+           "test_engine_hex_v3.TestCheckpointManager",
+           expect=("test_the_kind_of_a_file_is_not_left_unchecked_by_accident",)),
+    Mutant(EN, "            if edges.size and (edges.min() < 0 or edges.max() >= n_points):\n",
+           "            if edges.size and edges.max() >= n_points:\n", ENO, expect=("test_refused",)),
+    Mutant(EN, "edges.max() >= n_points", "edges.max() > n_points", ENO, expect=("test_refused",)),
+    Mutant(EN, "            if edges.ndim != 2 or edges.shape[0] != 2:\n", "            if edges.ndim != 2:\n",
+           ENO, expect=("test_refused",)),
+    Mutant(EN, "            if self.boundary_mask.dtype != np.bool_:\n", "            if False:\n", ENO,
+           expect=("test_refused",)),
     Mutant(EN, "        if not _is_finite_real(self.min_delta) or self.min_delta < 0:\n",
            "        if self.min_delta < 0:\n", ENG,
            expect=("test_min_delta_must_be_a_finite_real_at_least_zero",)),

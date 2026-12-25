@@ -1,0 +1,74 @@
+Engine round (src/hexantk_v3.py): _raw checkpoints, load_raw, OperatorContext. Local gate log, 2026-12-25.
+Before: git blob c22affb (main 37b9783). Now: git blob e17cd75. Linux container, Python 3.12.3, torch 2.6.0, numpy 2.5.3, CPU only.
+
+A. Each defect with the old and with the new engine (one script, both runs in this session)
+ tensor, last
+    before: ('str', 433, True)
+    now:    TypeError: model_state_dict['weight'] is a torch.Tensor; a _raw checkpoint is JSON and cannot give it back. Convert it (e.g. .tolist()) or use AtomicCheckpointWriter.save_torch_payl
+ np.float32, last
+    before: {'w': '0.1'}
+    now:    TypeError: model_state_dict['w'] is a numpy.float32; a _raw checkpoint is JSON and cannot give it back. Convert it (e.g. .tolist()) or use AtomicCheckpointWriter.save_torch_payload_
+ np.int64, last
+    before: {'w': '3'}
+    now:    TypeError: model_state_dict['w'] is a numpy.int64; a _raw checkpoint is JSON and cannot give it back. Convert it (e.g. .tolist()) or use AtomicCheckpointWriter.save_torch_payload_at
+ set, last
+    before: {'w': '{1}'}
+    now:    TypeError: model_state_dict['w'] is a builtins.set; a _raw checkpoint is JSON and cannot give it back. Convert it (e.g. .tolist()) or use AtomicCheckpointWriter.save_torch_payload_a
+ int keys, last
+    before: {'0': 2.0}
+    now:    TypeError: model_state_dict has the key 0 (int); JSON would give back '0'
+ optimizer state with int keys
+    before: ('loaded without error, state of the parameter:', {}, 'keys', ['0'])
+    now:    TypeError: resume_payload['optimizer_state_dict']['state'] has the key 0 (int); JSON would give back '0'
+ rank 1, wrong semantics
+    before: {'saved': False, 'reason': 'not_main'}
+    now:    ValueError: save_resume_raw: payload has semantics 'best_model', must be 'resume_full' (use build_resume_payload)
+ load last as if resume, no expectation
+    before: last_model_only
+    now:    TypeError: CheckpointIntegrationManager.load_raw() missing 1 required positional argument: 'expected_semantics'
+ mask 0-d
+    before: None
+    now:    ValueError: boundary_mask must be 1D or 2D, got 0D
+ mask 3-d
+    before: None
+    now:    ValueError: boundary_mask must be 1D or 2D, got 3D
+ mask int
+    before: None
+    now:    ValueError: boundary_mask must have dtype bool, got int64
+ edges (E,2)
+    before: None
+    now:    ValueError: edge_index must be (2, E), got shape (7, 2)
+ edges 1-d
+    before: None
+    now:    ValueError: edge_index must be (2, E), got shape (4,)
+ edges float
+    before: None
+    now:    ValueError: edge_index must have an integer dtype, got float64
+ edges -1
+    before: None
+    now:    ValueError: edge_index must lie in [0, 5), got [-1, 0]
+ edges 5 of 5
+    before: None
+    now:    ValueError: edge_index must lie in [0, 5), got [0, 5]
+ The case that costs most is the sixth: torch loads a state whose parameter numbers became strings without an error, and the
+ momentum of every parameter is gone. A resumed run then differs from an uninterrupted one and nothing says so.
+
+B. What the round changes
+ B1 save_best_model_checkpoint_raw, save_last_model_raw, save_resume_raw: a state that JSON does not give back is a TypeError that
+    names the place in the state. On every rank, before the metric is remembered and before a file is written. A tuple comes back as a
+    list: the one conversion that is accepted.
+ B2 save_resume_raw checks checkpoint_semantics on every rank (it was checked on the main rank only).
+ B3 load_raw(path, expected_semantics) has no default any more; None is the explicit waiver.
+ B4 OperatorContext.validate: edge_index must be (2, E), of an integer dtype, with values in [0, N); boundary_mask must be bool, 1D or 2D.
+ Callers: neither the toolkit nor the runner uses the _raw methods or load_raw (they write torch files). An outside caller that
+ passed tensors gets an error where it got an unusable file; one that called load_raw(path) has to name the kind.
+
+C. Checks
+ C1 scripts/engine_gate.py: doctests 51/51, selftests 26/26, PASS.
+ C2 the new tests against the old engine: 62 failures in 6 of 15 tests (subtests counted); against the new one none.
+ C3 what is accepted comes back: 200 random nested states (integers up to 2**102, floats down to 1e-300, inf, a lone surrogate, NumPy
+    float64) written and read, equal.
+ C4 10 catalogue mutants on the new checks, all killed by the test they name.
+ C5 cost: 1,048,576 floats are checked in 0.049 s; json.dumps of the same state takes 0.388 s (best of 3).
+
+Open: the same bytes have to go to coworker-dde (issue #74). Until then the two copies differ: coworker-dde has c22affb.
