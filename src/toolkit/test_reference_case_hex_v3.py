@@ -445,17 +445,18 @@ class TestHexMmsTriStudyGate(unittest.TestCase):
     def test_i1_level_rule_fails_closed(self) -> None:
         ok = {"cg_returned": True, "cg_status": "at_rounding_floor", "cg_relative_residual": 2e-13,
               "cg_tol_eff": 4e-12, "iterative_to_discretisation_ratio": 1e-6}
-        self.assertTrue(rc._i1_level_holds(ok, "v2"))
-        self.assertFalse(rc._i1_level_holds(ok, "v1"))  # V1 accepts only "converged" at rtol
+        # assertIs: the answer goes into the gate's JSON, where None would read "not decided" and not "failed"
+        self.assertIs(rc._i1_level_holds(ok, "v2"), True)
+        self.assertIs(rc._i1_level_holds(ok, "v1"), False)  # V1 accepts only "converged" at rtol
         for change in ({"cg_relative_residual": 5e-12}, {"cg_relative_residual": math.nan},
                        {"cg_tol_eff": math.nan}, {"cg_status": "not_converged"}, {"cg_returned": False},
                        {"iterative_to_discretisation_ratio": math.nan},
                        {"iterative_to_discretisation_ratio": 2e-3}):
             with self.subTest(change=change):
-                self.assertFalse(rc._i1_level_holds({**ok, **change}, "v2"))
+                self.assertIs(rc._i1_level_holds({**ok, **change}, "v2"), False)
         v1_ok = {**ok, "cg_status": "converged", "cg_relative_residual": 9e-14, "cg_tol_eff": 1e-13}
-        self.assertTrue(rc._i1_level_holds(v1_ok, "v1"))
-        self.assertFalse(rc._i1_level_holds({**v1_ok, "cg_relative_residual": 1.1e-13}, "v1"))
+        self.assertIs(rc._i1_level_holds(v1_ok, "v1"), True)
+        self.assertIs(rc._i1_level_holds({**v1_ok, "cg_relative_residual": 1.1e-13}, "v1"), False)
 
     def test_manufactured_solution_and_source(self) -> None:
         cfg = HexMmsTriConfig()

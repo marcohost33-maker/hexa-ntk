@@ -114,14 +114,17 @@ def run_all_tests():
     def test_only_a_checked_engine_passes(self):
         code, out = self._gate(self._ENGINE)
         self.assertEqual((code, "doctests 1/1 | selftests_ok=True | overall=PASS" in out), (0, True), out)
-        for name, broken in {
-            "doctest": self._ENGINE.replace("    4\n", "    5\n"),
-            "selftest": self._ENGINE.replace("return True", "return False"),
-            "no doctests": self._ENGINE.replace(">>>", "..."),
+        # the line it prints is what a reader of the CI log has: the counts in it are checked, not only the verdict
+        for name, (broken, line) in {
+            "doctest": (self._ENGINE.replace("    4\n", "    5\n"), "doctests 0/1 | selftests_ok=True"),
+            "one of two doctests": (self._ENGINE.replace("    4\n", "    4\n    >>> double(1)\n    3\n"),
+                                    "doctests 1/2 | selftests_ok=True"),
+            "selftest": (self._ENGINE.replace("return True", "return False"), "doctests 1/1 | selftests_ok=False"),
+            "no doctests": (self._ENGINE.replace(">>>", "..."), "doctests 0/0 | selftests_ok=True"),
         }.items():
             with self.subTest(broken=name):
                 code, out = self._gate(broken)
-                self.assertEqual((code, "overall=FAIL" in out), (1, True), out)
+                self.assertEqual((code, f"[ENGINE-GATE] {line} | overall=FAIL" in out), (1, True), out)
 
     def test_an_optimized_interpreter_is_refused(self):
         # -O strips every assert of the selftests, -OO the docstrings too: the gate passed with 0/0 doctests.
@@ -361,10 +364,11 @@ class TestExactInputs(unittest.TestCase):
 
         for value, reason in ((0, "must be > 0"), (0.0, "must be > 0"), (-1.0, "must be > 0"),
                               (float("nan"), "must be finite"), (float("inf"), "must be finite"),
-                              (np.float32("nan"), "has no exact rational representation"),
-                              (_real(not_finite), "has no exact rational representation"),
-                              (_real(lambda _: (1, 0)), "has no exact rational representation"),
-                              (_real(None), r"has no exact rational representation \(OtherReal\)"),
+                              # "$": the refusal after this one starts with the same words and adds the type
+                              (np.float32("nan"), "has no exact rational representation$"),
+                              (_real(not_finite), "has no exact rational representation$"),
+                              (_real(lambda _: (1, 0)), "has no exact rational representation$"),
+                              (_real(None), r"has no exact rational representation \(OtherReal\)$"),
                               ("1", "must be a real numeric scalar, got str"),
                               (np.bool_(True), "must be a real numeric scalar, got bool"),
                               (1 + 0j, "must be a real numeric scalar, got complex")):

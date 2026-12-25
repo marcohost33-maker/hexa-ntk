@@ -508,7 +508,8 @@ class TestOperatorMutantGaps(unittest.TestCase):
             ("source.bound", False, "survey source.bound"), ("source.worktree_dirty", True, "worktree_dirty"),
             ("source.git_sha", "a" * 40, "survey source git SHA"), ("environment.torch", "2.7.0", "environment.torch"),
             ("environment.python", "3.12.3", "environment.python"), ("survey.passed", False, "survey.passed"),
-            ("survey.positive_control.default_flips_total", 0, "default_flips_total: integer"),
+            ("survey.positive_control.default_flips_total", 0, r"default_flips_total: integer in \[1,1000000\]"),
+            ("survey.positive_control.default_flips_total", 1000001, "default_flips_total: integer"),
             (rows, tuple(nine), "candidate count"), (rows, nine[:8], "candidate count"),
             (rows, [*nine[:8], nine[0]], "duplicate survey margin"), (rows, without_grid_point, "grid incomplete"),
             (rows, [at_the_error, *nine[1:]], "too close to float32"),
@@ -516,7 +517,8 @@ class TestOperatorMutantGaps(unittest.TestCase):
         ):
             with self.subTest(path=path, text=text), self.assertRaisesRegex(audit.EvidenceError, text):
                 audit.verify_radius_survey(_put(survey_like(), path, value))
-        audit.verify_radius_survey(_put(survey_like(), "survey.positive_control.default_flips_total", 1))
+        for inside in (1, 1000000):
+            audit.verify_radius_survey(_put(survey_like(), "survey.positive_control.default_flips_total", inside))
 
     def test_each_of_the_two_byte_pins_decides_alone(self) -> None:
         raw = b"evidence"

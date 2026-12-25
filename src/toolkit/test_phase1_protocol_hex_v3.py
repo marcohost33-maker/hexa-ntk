@@ -1794,6 +1794,10 @@ class TestRunManifest(unittest.TestCase):
                                        "commit.gpgsign=false", *args], cwd=tmp, check=True, capture_output=True,
                                       text=True, stdin=subprocess.DEVNULL).stdout.strip()
             git("init", "-q")
+            # No commit yet: git fails and prints the word HEAD. The failure is the answer, not the word, and
+            # only the first of the two calls fails here ("status" answers in a repository without a commit).
+            with self.assertRaisesRegex(pp.RunManifestError, "git did not answer in .* returned non-zero"):
+                pp.source_revision(pathlib.Path(tmp))
             git("commit", "-q", "--allow-empty", "-m", "one")
             head = git("rev-parse", "HEAD")
             self.assertEqual(pp.source_revision(pathlib.Path(tmp)), {"git_sha": head, "worktree_dirty": False})

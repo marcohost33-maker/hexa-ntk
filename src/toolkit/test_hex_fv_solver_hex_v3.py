@@ -690,6 +690,43 @@ class TestConjugateGradient(unittest.TestCase):
         self.assertAlmostEqual(exc.best_relative_residual / best_true, 1.0, places=9)
         self.assertGreater(exc.best_relative_residual, 1e-15)
 
+    def test_fifty_checks_without_a_new_minimum_end_the_solve(self) -> None:
+        # An operator that is the identity where CG asks for A p and answers a constant where CG asks for the true
+        # residual: every number below is a power of two or a sum of two, so the run is the same on every machine.
+        # Check 1 finds the residual 2^-10 (the first minimum), checks 2 to 51 find it again: 50 without a new one.
+        calls = []
+
+        def apply_a(v: np.ndarray) -> np.ndarray:
+            calls.append(v.copy())
+            return v.copy() if len(calls) % 2 else np.array([0.5 - 2.0**-11])
+
+        with self.assertRaises(ConvergenceError) as caught:
+            conjugate_gradient(apply_a, np.array([1.0]), rtol=2.0**-20, maxiter=1000)
+        exc = caught.exception
+        self.assertEqual(str(exc), "conjugate_gradient: true residual stagnated at 9.766e-04 > "
+                                   "rtol=9.5367431640625e-07 (no new minimum in 50 checks, 51 iterations)")
+        self.assertEqual((exc.iterations, len(calls), exc.best_relative_residual), (51, 102, 2.0**-10))
+        np.testing.assert_array_equal(exc.best, [1.0])  # the first iterate: an equal residual is no new minimum
+
+    def test_the_cheap_check_and_the_true_residual_use_the_same_scale(self) -> None:
+        # A = diag(1, 2), b = ones: after one step the residual is a third of ||b||, after two it is rounding.
+        # The solver scales b so that its largest entry is 0.5; then ||b|| is below 1 for two entries and above 1
+        # for eight. A tolerance times ||b|| and one divided by it part there, in opposite directions.
+        for copies, rtol, iterations in ((1, 0.25, 2), (4, 0.5, 1)):
+            with self.subTest(entries=2 * copies):
+                diagonal, calls = np.repeat([1.0, 2.0], copies), []
+
+                def apply_a(v: np.ndarray, diagonal: np.ndarray = diagonal, calls: list = calls) -> np.ndarray:
+                    calls.append(1)
+                    return diagonal * v
+
+                x, info = conjugate_gradient(apply_a, np.ones(2 * copies), rtol=rtol, maxiter=50)
+                self.assertEqual(info["iterations"], iterations)
+                self.assertEqual(len(calls), iterations + 1)       # A p per step, and the true residual once
+                self.assertLessEqual(info["relative_residual"], rtol)
+                expected = 1.0 / diagonal if iterations == 2 else np.full(2 * copies, 2.0 / 3.0)
+                np.testing.assert_allclose(x, expected, rtol=1e-14)
+
     def test_unrepresentable_rhs_norm_is_solved_by_exact_rescaling(self) -> None:
         # Codex P2 on #61: ||b||_2 of finite entries can overflow (1e200 -> inf:
         # x = 0 after 0 iterations with a NaN residual) or underflow (1e-200 ->
@@ -967,6 +1004,7 @@ class TestConjugateGradientV2(unittest.TestCase):
         b = np.array([1.0, 2.0**-600])
         _, info = self._v2(lambda v: v, lambda v: v, b, rtol=1e-300, x0=np.array([1.0, 0.0]))
         self.assertEqual((info["status"], info["stop_reason"]), ("at_rounding_floor", "underflow"))
+        self.assertEqual(info["iterations"], 0)  # r . r underflows for x0 itself: no step was taken
 
     def test_a_real_residual_above_the_floor_is_rejected(self) -> None:
         # Defect: the operator is applied in float32. The true residual then

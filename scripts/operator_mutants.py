@@ -46,11 +46,56 @@ need a sharper assertion.
 A survivor is a question, not a verdict: read it. An equivalent mutant (same behaviour
 for every input) cannot be killed, so no threshold is enforced and no score is a gate.
 
+``--explain`` answers the first half of that question by measurement. For every survivor that
+is executed it records what the code outside the module receives from it while the tests run:
+every value returned, yielded or raised to a caller in another file, and the objects that call
+was given as they are then (what the function wrote into one of them, ``self`` included; not
+numbers and strings, nothing can be written into them).
+It compares that with two recordings without the mutant, one of them with a comment added to
+the module:
+
+    other   a test received another value and passed: the input is there, the assertion
+            is not (a weak oracle). The line names the test, the function, the place
+            inside the value where the two part (``.attribute``, ``[key]``, ``[index]``)
+            and what stands there. Read it: the last digits of a float, or the wording
+            of a message, may be nothing a test should pin.
+    same    every value that left the module was the same: no input of the tests shows a
+            difference. The mutant is equivalent, or the input that tells it apart is missing.
+
+In the words of the literature on mutants (reach, infect, propagate, reveal): "other" has
+propagated to the caller and was not revealed, "same" has not propagated as far as these
+records go, and "never executed" was not reached.
+
+What differs between the two recordings without the mutant is left out, and only that part
+of a value: a clock, a temporary path, an address (each recording comes from another server
+process), and whatever follows the bytes of the module and not its behaviour (a digest of its
+own source). Where a survivor shows a difference, a third recording without the mutant is
+made then, so that a date that has changed since the first two is not taken for it. Every
+survivor runs with all tests in their order, as the recordings do, not only with those that
+execute its line: what it leaves behind reaches other tests too. A value whose record is
+longer than 20000 letters is compared as a whole: if it differs between the recordings, it
+says nothing. A value of more than 200000 parts is compared up to there.
+
+"same" is a statement about these records, not about everything. Not seen: what the module
+hands to a function it calls (a callback), what a test reads from the module without calling
+it (a constant, an attribute of an object it got earlier), what the module writes to a file
+or prints, what happens in another process or thread, an object that keeps its state where
+``shape`` cannot read it (a compiled pattern, a random generator), and a generator or
+coroutine that another one of the module drives with ``throw`` (its values are then recorded
+although they stay inside). ``**names`` are read as the caller passed them.
+
+The recording runs inside the tests. It holds the objects a call was given until the call
+ends, by a weak reference where their class has one; a test that watches the lifetime of a
+list or a tuple it passed, one that leaves no room on the stack for two more frames, or one
+that takes every tool id of ``sys.monitoring``, does not pass while it is recorded. The tool
+says so ("the recording run was not green") and explains nothing then.
+
     python scripts/operator_mutants.py ema_hex_v3                      # its test_<module>
     python scripts/operator_mutants.py ema_hex_v3 --tests test_ema_hex_v3 test_runner_hex_v3
     python scripts/operator_mutants.py ema_hex_v3 --list               # sites only
     python scripts/operator_mutants.py ema_hex_v3 --jobs 4 --json out.json
     python scripts/operator_mutants.py ema_hex_v3 --recheck out.json --json out2.json
+    python scripts/operator_mutants.py ema_hex_v3 --recheck out.json --explain --json out3.json
     python scripts/operator_mutants.py scripts/verify_sources --tests test_verify_sources_gate
 
 A name with a slash is a path from the repository root without ``.py``: the gate scripts
@@ -69,6 +114,7 @@ import argparse
 import ast
 import concurrent.futures
 import hashlib
+import inspect
 import json
 import os
 import pathlib
@@ -81,7 +127,7 @@ import sys
 import tempfile
 import time
 import types
-from typing import Iterator, NamedTuple
+from typing import Iterator, NamedTuple, Sequence
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TOOLKIT = pathlib.PurePosixPath("src/toolkit")
@@ -91,6 +137,7 @@ _COMPARE = {ast.Lt: ("<=", ">="), ast.LtE: ("<", ">"), ast.Gt: (">=", "<="), ast
             ast.In: ("not in",), ast.NotIn: ("in",)}
 _ARITH = {ast.Add: "-", ast.Sub: "+", ast.Mult: "/", ast.Div: "*", ast.FloorDiv: "/", ast.Mod: "*", ast.Pow: "*"}
 _LIMIT = (10.0, 5.0)  # seconds, plus this multiple of the unmutated run
+_LIMIT_SEEN = 20  # --explain: so many limits of a run for the two recordings
 _MESSAGE_CALLS = frozenset({"print", "warn", "debug", "info", "warning", "error", "exception", "critical"})
 
 
@@ -214,6 +261,236 @@ def _row(source: str, site: Site) -> dict:
             "original": data[site.start:site.end].decode("utf-8"), "mutated": site.replacement}
 
 
+def shape(value: object, level: int = 0, state: list | None = None, *, _dumps=json.dumps,
+          _sha256=hashlib.sha256, _path=pathlib.PurePath,
+          _kinds=(types.FunctionType, types.BuiltinFunctionType, types.MethodType, type, types.ModuleType)) -> object:
+    """A JSON value that is equal for equal results, for ``--explain``.
+
+    It runs inside the tests, between two lines of the code under test, so it calls no ``repr``,
+    ``==``, ``str`` or ``__iter__`` of a foreign class: they could show an address, run the
+    module itself or change the object (a mock records every call). An object is the name of
+    its class and its attributes, an array its dtype, shape and bytes, a float its exact hex
+    digits (0.0 and -0.0, 1 and 1.0, True and 1 stay apart).
+
+    ``[class, [item, ...]]`` is a sequence, ``[class, "items", [[key, value], ...]]`` a mapping and
+    ``[class, "attributes", [[name, value], ...]]`` any other object: ``parted`` walks these three.
+    An object that contains itself ends in ``"cycle"``, one with more than 200000 parts or 40
+    levels in ``"..."``: equal there, whatever follows.
+
+    The functions it needs are bound when it is defined: a test may replace ``json.dumps`` by a
+    trap for the code under test, and this runs inside that test.
+    """
+    kind = type(value)
+    name = f"{kind.__module__}.{kind.__qualname__}"
+    if value is None or kind in (bool, int, str):
+        return value
+    if kind is complex:
+        return [name, value.real.hex(), value.imag.hex()]
+    if kind in (bytes, bytearray):
+        return [name, value.hex()]
+    if state is None:
+        state = [200000, set()]  # parts left, the objects on the way down to this one
+    deeper = level + 1
+    try:
+        # numpy array or scalar, torch tensor: no parts. By its base class: any class may have a "dtype".
+        if any(base.__module__ in ("numpy", "torch") and base.__name__ in ("ndarray", "generic", "Tensor")
+               for base in kind.__mro__):
+            dims, word = [int(n) for n in value.shape], str(value.dtype)
+            if hasattr(value, "detach"):
+                word += " requires_grad" if value.requires_grad else ""
+                word += " grad_fn" if value.grad_fn is not None else ""
+                word += "" if value.device.type == "cpu" else f" {value.device}"
+                if value.is_leaf or value.retains_grad:  # asked of any other tensor, .grad warns
+                    grad = value.grad
+                    if grad is not None:  # what backward() left for the caller
+                        word += " grad " + _sha256(_dumps(shape(grad, deeper, state)).encode()).hexdigest()[:16]
+                value = value.detach().cpu()
+                if str(value.layout) != "torch.strided":  # sparse: its entries, wherever they are stored
+                    word += f" {value.layout}"
+                    value = value.to_dense()
+                try:
+                    value = value.contiguous().numpy()
+                except (TypeError, RuntimeError):  # a dtype numpy does not have: its values as a list
+                    pass
+            if hasattr(value, "tobytes") and not value.dtype.hasobject:
+                if value.size > 16:
+                    return [name, word, dims, _sha256(value.tobytes()).hexdigest()[:16]]
+                return [name, word, dims, value.tobytes().hex()]
+            return [name, word, dims, shape(value.tolist(), deeper, state)]
+        if isinstance(value, int):  # a subclass (an IntEnum): its class and its number
+            return [name, int.__index__(value)]
+        if isinstance(value, float):  # 0.0 and -0.0, and every bit of the last place
+            return [name, float.hex(value)]
+        if isinstance(value, str):
+            return [name, str.__str__(value)]
+        if isinstance(value, (bytes, bytearray)):
+            return [name, bytes(value).hex()]
+        if isinstance(value, _kinds):
+            return [name, getattr(value, "__qualname__", getattr(value, "__name__", ""))]
+        if isinstance(value, _path):
+            return [name, _path.__str__(value)]
+        if kind in (range, slice) or kind.__module__ in ("decimal", "fractions", "datetime", "uuid") \
+                or (kind.__module__, kind.__name__) in (("torch", "dtype"), ("torch", "device")):
+            return [name, str(value)]
+        if kind.__module__ == "unittest.mock":  # every attribute of a mock is a new mock
+            return [name, "mock"]
+        if level > 40 or state[0] <= 0:
+            return [name, "..."]
+        if id(value) in state[1]:
+            return [name, "cycle"]
+        state[0] -= 1
+        state[1].add(id(value))
+        try:
+            if isinstance(value, (list, tuple)):
+                items = list.__iter__(value) if isinstance(value, list) else tuple.__iter__(value)
+                return [name, [shape(item, deeper, state) for item in items]]
+            if (kind.__module__, kind.__name__) == ("collections", "deque"):
+                return [name, [shape(item, deeper, state) for item in value]]
+            if isinstance(value, dict):
+                return [name, "items", [[shape(key, deeper, state), shape(item, deeper, state)]
+                                        for key, item in dict.items(value)]]
+            if isinstance(value, (set, frozenset)):
+                items = set.__iter__(value) if isinstance(value, set) else frozenset.__iter__(value)
+                return [name, sorted(_dumps(shape(item, deeper, state), sort_keys=True) for item in items)]
+            parts: list = []
+            if isinstance(value, BaseException):  # its message, and what a caller may read besides
+                parts.append(("args", BaseException.args.__get__(value)))
+                if isinstance(value, OSError):
+                    parts.append(("filename", OSError.filename.__get__(value)))
+                if value.__cause__ is not None:
+                    parts.append(("__cause__", type(value.__cause__)))
+            try:
+                parts.extend(object.__getattribute__(value, "__dict__").items())
+            except AttributeError:
+                pass
+            for base in kind.__mro__:
+                slots = base.__dict__.get("__slots__", ())
+                for key in (slots,) if isinstance(slots, str) else slots:
+                    mangled = key.startswith("__") and not key.endswith("__")
+                    member = base.__dict__.get(f"_{base.__name__.lstrip('_')}{key}" if mangled else key)
+                    if key not in ("__dict__", "__weakref__") and hasattr(member, "__get__"):
+                        try:
+                            parts.append((key, member.__get__(value, kind)))
+                        except AttributeError:  # a slot nothing was stored in
+                            pass
+            return [name, "attributes", [[key, shape(item, deeper, state)] for key, item in parts]]
+        finally:
+            state[1].discard(id(value))
+    except Exception as exc:  # an object that cannot be read is its class; never an error inside a test
+        return [name, f"unreadable: {type(exc).__name__}"]
+
+
+_NOT_GREEN = ("all tests in their order do not pass with this mutant (or not in time), those that execute its "
+              "line do: a test depends on what another one leaves behind")
+
+# test id ("" = outside any test) -> one record for every time a frame of the file handed over to code
+# outside: [function, "returned" | "yielded" | "raised", digest of the value, digest of the arguments as they
+# were then, the value's shape as JSON, the arguments' shape as JSON]; a shape of more than _SHOWN letters is
+# null (only its digest is compared then), no arguments are "".
+Seen = dict[str, list[list]]
+_SHOWN = 20000
+
+
+def parted(one: object, two: object, path: str = "") -> list[tuple[str, object, object]]:
+    """Every place where two shapes part: (path, part of ``one``, part of ``two``).
+
+    ``.name`` steps into an attribute, ``[key]`` into a mapping, ``[n]`` into a sequence. Two
+    values of another class, another length or with other keys are one place as a whole, as are a
+    float and an array.
+    """
+    if one == two:
+        return []
+    if isinstance(one, list) and isinstance(two, list) and one[:-1] == two[:-1]:
+        a, b, pairs = one[-1], two[-1], len(one) == 3  # with a list at its end: a mapping or an object
+        if (pairs or len(one) == 2) and isinstance(a, list) and isinstance(b, list) and len(a) == len(b) \
+                and (not pairs or all(x[0] == y[0] for x, y in zip(a, b))):
+            places = []
+            for index, (x, y) in enumerate(zip(a, b)):
+                if not pairs:
+                    places += parted(x, y, f"{path}[{index}]")
+                else:
+                    places += parted(x[1], y[1], path + (f".{x[0]}" if one[1] == "attributes" else f"[{_plain(x[0])}]"))
+            return places
+    return [(path, one, two)]
+
+
+def where(one: object, two: object, path: str = "") -> tuple[str, object, object]:
+    """The first place of ``parted``; the two values themselves if they are equal."""
+    return (parted(one, two, path) or [(path, one, two)])[0]
+
+
+def _plain(part: object) -> str:
+    if isinstance(part, list) and len(part) == 2 and part[0] == "builtins.float":
+        return repr(float.fromhex(part[1]))
+    text = json.dumps(part)
+    return text if len(text) <= 160 else text[:157] + "..."
+
+
+def _under(path: str, places: list[str]) -> bool:
+    """Is ``path`` one of ``places`` or inside one of them?"""
+    return any(path == place or (path.startswith(place) and path[len(place)] in ".[") for place in places)
+
+
+def _told_apart(test: str, without: Sequence[list], mutant: list) -> str:
+    """"" if the record with the mutant tells nothing that those without it do not, else one line.
+
+    Where the recordings differ from each other (a clock, a temporary path), only that place
+    inside the value says nothing; the rest of it still counts.
+    """
+    label, first = test or "outside the tests", without[0]
+    if any(record[:2] != first[:2] for record in without):  # another function or another way out from run to run
+        return ""
+    if mutant[:2] != first[:2]:
+        shown = [_plain(json.loads(record[4])) if record[4] else "a value too large to show"
+                 for record in (first, mutant)]
+        return f"{label}: {first[0]} {first[1]} {shown[0]}, with the mutant {mutant[0]} {mutant[1]} {shown[1]}"
+    for digest, text, said in ((2, 4, f"{first[0]} {first[1]}"), (3, 5, f"{first[0]} left its argument")):
+        if mutant[digest] == first[digest]:
+            continue
+        others = [record for record in without if record[digest] != first[digest]]
+        if first[text] is None or mutant[text] is None or any(record[text] is None for record in others):
+            if not others:
+                return f"{label}: {said} another value (too large to show)"
+            continue  # too large to say which part of it differs from run to run
+        one, with_mutant = (json.loads(record[text]) if record[text] else None
+                            for record in (first, mutant))  # "": the frame was given nothing
+        noise = [path for record in others
+                 for path, _, _ in parted(one, json.loads(record[text]) if record[text] else None)]
+        for path, a, b in parted(one, with_mutant):
+            if not _under(path, noise):
+                if text == 5 and path:  # ["arguments", "items", [[name, shape], ...]]: it starts with ["name"]
+                    name, _, rest = path[2:].partition('"]')
+                    return f"{label}: {said} {name}{rest} as {_plain(a)}, with the mutant {_plain(b)}"
+                return f"{label}: {said}{'s' * (text == 5)}{' at ' + path if path else ''} {_plain(a)}, " \
+                       f"with the mutant {_plain(b)}"
+    return ""
+
+
+def differences(without: Sequence[Seen], mutant: Seen) -> dict[tuple[str, int], str]:
+    """What the callers of the module received with the mutant and not without it, per (test, position).
+
+    ``without`` are two or more recordings without the mutant: what differs between any two of
+    them says nothing. That is a test whose number of values differs, and inside a value the
+    places that differ. A test without a value in one of them has none there: that is a number too.
+    """
+    found: dict[tuple[str, int], str] = {}
+    for test in sorted({*mutant}.union(*without)):
+        runs, records = [recording.get(test, []) for recording in without], mutant.get(test, [])
+        if len({len(run) for run in runs}) > 1:
+            continue
+        for index, (record, *same_place) in enumerate(zip(records, *runs)):
+            text = _told_apart(test, same_place, record)
+            if text:
+                found[test, index] = text
+                break  # after the first one the positions may be shifted
+        else:
+            if len(records) != len(runs[0]):
+                found[test, min(len(records), len(runs[0]))] = (
+                    f"{test or 'outside the tests'}: {len(runs[0])} values left the module, "
+                    f"with the mutant {len(records)}")
+    return found
+
+
 def _copy_repo(target: pathlib.Path) -> None:
     listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO,
                             check=True, capture_output=True).stdout.decode("utf-8").split("\0")
@@ -227,15 +504,18 @@ def _copy_repo(target: pathlib.Path) -> None:
         subprocess.run(["git", *command], cwd=target, check=True, stdout=subprocess.DEVNULL)
 
 
-_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"}
+# PYTHONHASHSEED: the order of a set of strings is then the same in every tree, as --explain needs it
+_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "PYTHONHASHSEED": "0"}
 
 # One long-lived process per tree: it imports the slow third-party packages once and forks a
 # child per run, which then imports the (mutated) toolkit modules itself. Protocol: one JSON
 # object per line in, {"limit": seconds, "tests": [test ids] or null, "profile": path or null,
-# "reverse": bool}, one exit code (or "timeout") per line out; the output goes to argv[1], the
-# profile (test id -> [seconds, lines, opaque]; "" = outside any test) to argv[1] + ".json".
+# "reverse": bool, "observe": path or null}, one exit code (or "timeout") per line out; the output
+# goes to argv[1], the profile (test id -> [seconds, lines, opaque]; "" = outside any test) to
+# argv[1] + ".json", what left the observed file (``Seen``) to argv[1] + ".seen.json". The source
+# of ``shape`` stands before this text.
 _FORK_SERVER = """
-import json, os, signal, sys, time
+import signal, sys, time
 def stop(signum, frame):
     raise SystemExit(128 + signum)
 signal.signal(signal.SIGTERM, stop)
@@ -249,13 +529,22 @@ for name in ("numpy", "torch"):
 def run_tests(job):
     import linecache, unittest
     seen, profile, mon, opaque = set(), {"": [0.0, set(), False]}, sys.monitoring, []
+
+    # What follows runs inside the tests, between two lines of the code under test. So it calls no
+    # function a test may have replaced by a trap (json.dumps, os.fspath and with it all of
+    # os.path) where it can do without, and lets no error of its own into the test.
+    def same_file(name, target, known, realpath=os.path.realpath):
+        if name not in known:
+            try:
+                known[name] = realpath(name) == target
+            except Exception:  # replaced for the length of a test: asked again after it
+                return False
+        return known[name]
+
     if job["profile"]:
         target, known = os.path.realpath(job["profile"]), {}
         def line_event(code, line):
-            name = code.co_filename
-            if name not in known:
-                known[name] = os.path.realpath(name) == target
-            if known[name]:
+            if same_file(code.co_filename, target, known):
                 seen.add(line)
             return mon.DISABLE
         mon.use_tool_id(mon.COVERAGE_ID, "operator_mutants")
@@ -266,8 +555,10 @@ def run_tests(job):
         def audit(event, args):
             if event in ("subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.system"):
                 opaque.append(event)
-            elif event == "open" and isinstance(args[0], str) and stem in os.path.basename(args[0]):
-                opaque.append(os.path.basename(args[0]))
+            elif event == "open" and type(args[0]) is str:
+                name = args[0].replace(os.sep, "/").rsplit("/", 1)[-1]
+                if stem in name:
+                    opaque.append(name)
         sys.addaudithook(audit)
         import _posixsubprocess  # multiprocessing starts its children with it, without an audit event
         start = _posixsubprocess.fork_exec
@@ -286,6 +577,141 @@ def run_tests(job):
             shared.update(".".join(side[:depth]) + "." for side in sides if len(side) == 3)
         last[0] = name
         opaque.clear()
+
+    # --explain: every value that leaves the file for a caller in another file, in the main thread.
+    # Frames of the file that are running: +1 where one starts or resumes, -1 where it returns,
+    # yields or is left by an exception; at 0 the value goes to code outside.
+    # What ``shape`` itself calls in the file is not counted.
+    received, current, depth, busy = {"": []}, [""], [0], [False]
+    if job.get("observe"):
+        import threading
+        dumps, sha256, ident, shown = json.dumps, hashlib.sha256, threading.get_ident, job["shown"]
+        home, mine, main_thread = os.path.realpath(job["observe"]), {}, ident()
+
+        def inside(code):
+            return same_file(code.co_filename, home, mine) and not busy[0] and ident() == main_thread
+
+        import weakref
+        new_ref = weakref.ref
+        # id of a frame that can hand over to code outside -> [name, reference or object, is a reference] for
+        # the objects it was given. A weak reference where the class has one: the function may let go of the
+        # object, and a test may ask whether it is gone.
+        held = {}
+        scalars = (type(None), bool, int, float, complex, str, bytes)
+
+        def fixed(item):  # nothing can be written into it: a default of the function, which no caller sees
+            return type(item) in scalars or type(item) is tuple and all(map(fixed, item))
+
+        def given(code, frame):
+            count = code.co_argcount + code.co_kwonlyargcount + bool(code.co_flags & 4) + bool(code.co_flags & 8)
+            if not count or not code.co_flags & 1:  # a class body or a module: its names are no arguments
+                return None
+            local, objects = frame.f_locals, []
+            for index, name in enumerate(code.co_varnames[:count]):
+                if name not in local:  # a cell: read by an inner function
+                    continue
+                item = local[name]
+                if code.co_flags & 8 and index == count - 1:  # **names: the dict is new, the caller sees its values
+                    item = {key: one for key, one in item.items() if not fixed(one)}
+                    objects.extend([[name, item, False]] if item else [])
+                    continue
+                if fixed(item):
+                    continue
+                try:
+                    objects.append([name, new_ref(item), True])
+                except TypeError:
+                    objects.append([name, item, False])
+            if type(local) is dict:
+                local.clear()  # the frame keeps this copy of its names, and with it every object in it
+            return objects
+
+        def note(code, how, value, objects):
+            busy[0] = True
+            try:
+                try:
+                    text = dumps(shape(value))
+                except Exception as exc:  # RecursionError at the limit, a value json has no word for
+                    text = dumps(["unreadable", type(exc).__name__])
+                left = ""
+                if objects:  # as they are now: what the function wrote into them leaves the file too
+                    try:
+                        left = dumps(["arguments", "items", [
+                            [name, shape(item() if weak else item)] for name, item, weak in objects]])
+                    except Exception as exc:
+                        left = dumps(["unreadable", type(exc).__name__])
+            finally:
+                busy[0] = False
+            received.setdefault(current[0], []).append(
+                [code.co_qualname, how, sha256(text.encode()).hexdigest()[:16],
+                 sha256(left.encode()).hexdigest()[:16] if left else "",
+                 text if len(text) <= shown else None, left if len(left) <= shown else None])
+
+        def enter(code, offset):
+            if not inside(code):
+                return mon.DISABLE if mine.get(code.co_filename) is False else None
+            # From outside, or a generator or coroutine: that one can hand over to outside later.
+            if depth[0] == 0 or code.co_flags & 0x2A0:
+                frame = sys._getframe(1)
+                held.pop(id(frame), None)  # of an earlier frame at this address
+                if frame.f_code is code:
+                    objects = given(code, frame)
+                    if objects:
+                        held[id(frame)] = objects
+            depth[0] += 1
+
+        def resume(code, offset):
+            if not inside(code):
+                return mon.DISABLE if mine.get(code.co_filename) is False else None
+            depth[0] += 1
+
+        def leave(how, last):
+            def event(code, offset, value):
+                if not inside(code):
+                    return mon.DISABLE if mine.get(code.co_filename) is False else None
+                depth[0] -= 1
+                if depth[0] == 0:
+                    frame = id(sys._getframe(1))
+                    note(code, how, value, held.pop(frame, None) if last else held.get(frame))
+                elif last and code.co_flags & 0x2A0:
+                    held.pop(id(sys._getframe(1)), None)
+            return event
+
+        def thrown(code, offset, exception):  # a generator resumed by throw(); cannot be disabled
+            if inside(code):
+                depth[0] += 1
+
+        def unwound(code, offset, exception):
+            if inside(code):
+                depth[0] -= 1
+                if depth[0] == 0 or code.co_flags & 0x2A0:
+                    trace = exception.__traceback__  # the frame has left the stack: it is the newest entry here
+                    objects = None
+                    if trace is not None and trace.tb_frame.f_code is code:
+                        objects = held.pop(id(trace.tb_frame), None)
+                    if depth[0] == 0:
+                        note(code, "raised", exception, objects)
+
+        events = mon.events
+        # Not the profiler's or the coverage tool's id: a test may start one of them.
+        tool = next((number for number in (4, 3) if mon.get_tool(number) is None), None)
+        if tool is None:
+            raise RuntimeError("--explain: sys.monitoring has no free tool id in this test process")
+        mon.use_tool_id(tool, "operator_mutants_explain")
+        for event, callback in ((events.PY_START, enter), (events.PY_RESUME, resume), (events.PY_THROW, thrown),
+                                (events.PY_RETURN, leave("returned", True)),
+                                (events.PY_YIELD, leave("yielded", False)), (events.PY_UNWIND, unwound)):
+            mon.register_callback(tool, event, callback)
+        mon.set_events(tool, events.PY_START | events.PY_RESUME | events.PY_THROW | events.PY_RETURN
+                       | events.PY_YIELD | events.PY_UNWIND)
+
+    class Watch(unittest.TextTestResult):
+        def startTest(self, test):
+            current[0] = test.id()
+            super().startTest(test)
+
+        def stopTest(self, test):
+            super().stopTest(test)
+            current[0] = ""
 
     class Result(unittest.TextTestResult):
         def startTest(self, test):
@@ -324,8 +750,13 @@ def run_tests(job):
         tests.sort(key=lambda test: rank.get(test.id(), -1))
     if job["reverse"]:
         tests.reverse()
-    runner = unittest.TextTestRunner(failfast=True, resultclass=Result if job["profile"] else None)
+    resultclass = Result if job["profile"] else Watch if job.get("observe") else None
+    runner = unittest.TextTestRunner(failfast=True, resultclass=resultclass)
     result = runner.run(unittest.TestSuite(tests))
+    if job.get("observe"):
+        mon.set_events(tool, 0)
+        with open(sys.argv[1] + ".seen.json", "w", encoding="utf-8") as report:
+            json.dump(received, report)
     if job["profile"]:
         mon.set_events(mon.COVERAGE_ID, 0)
         profile[""][1].update(seen)
@@ -371,14 +802,17 @@ class Runner:
         self._stopped = False
         self._process: subprocess.Popen | None = None  # the current run of a fresh interpreter
         self._server = None if fresh else subprocess.Popen(
-            [sys.executable, "-c", _FORK_SERVER, str(tree / "output.txt"), *tests], cwd=tree / TOOLKIT,
+            [sys.executable, "-c",
+             "import hashlib, json, os, pathlib, types\n" + inspect.getsource(shape) + _FORK_SERVER,
+             str(tree / "output.txt"), *tests],
+            cwd=tree / TOOLKIT,
             env={**os.environ, **_ENV}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def run(self, timeout: float, tests: list[str] | None = None, profile: str | None = None,
-            reverse: bool = False) -> tuple[int | None, str]:
+            reverse: bool = False, observe: str | None = None) -> tuple[int | None, str]:
         """(exit code, output) of these tests in this order, None = all; exit code None = over the time limit.
 
-        A fresh interpreter always runs all.
+        A fresh interpreter always runs all, and records nothing.
         """
         if self._server is None:
             with subprocess.Popen([sys.executable, "-m", "unittest", "-f", *self.tests], cwd=self.tree / TOOLKIT,
@@ -393,8 +827,9 @@ class Runner:
                     return None, ""
                 return self._process.returncode, output.decode("utf-8", "replace")
         assert self._server.stdin is not None and self._server.stdout is not None
+        (self.tree / "output.txt.seen.json").unlink(missing_ok=True)  # never the record of an earlier run
         self._server.stdin.write(json.dumps({"limit": timeout, "tests": tests, "profile": profile,
-                                             "reverse": reverse}) + "\n")
+                                             "reverse": reverse, "observe": observe, "shown": _SHOWN}) + "\n")
         self._server.stdin.flush()
         answer = self._server.stdout.readline().strip()
         if not answer:
@@ -405,6 +840,13 @@ class Runner:
     def profile(self) -> "Profile":
         """What the last run with ``profile`` recorded."""
         return json.loads((self.tree / "output.txt.json").read_text(encoding="utf-8"))
+
+    def seen(self) -> Seen | None:
+        """What the last run with ``observe`` recorded; None if it ended before it had written that."""
+        try:
+            return json.loads((self.tree / "output.txt.seen.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
 
     def stop(self) -> None:
         """End the current run from another thread; it then fails or reports a killed process."""
@@ -526,7 +968,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the sites, run nothing")
     parser.add_argument("--json", type=pathlib.Path, help="write every result here")
     parser.add_argument("--recheck", type=pathlib.Path, help="an earlier --json report: run only its survivors")
+    parser.add_argument("--explain", action="store_true",
+                        help="per survivor: did a test receive another value and pass (see above; needs the fork)")
     args = parser.parse_args(argv)
+    if args.explain and args.fresh:
+        parser.error("--explain records inside the forked test process: not with --fresh")
     relative = module_path(args.module)
     # a path that leaves the repository would leave the throw-away copy too: the original would be mutated
     outside = relative.is_absolute() or ".." in relative.parts
@@ -583,6 +1029,64 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 runners.put(runner)
 
+        def record(runner: Runner, text: str, limit: float) -> Seen | None:
+            (runner.tree / relative).write_bytes(text.encode("utf-8"))
+            code, _ = runner.run(limit, None, observe=str(runner.tree / relative))
+            return runner.seen() if code == 0 else None
+
+        def watch(text: str, limit: float) -> Seen | None:
+            """What left the module with this text while all tests ran in their order; None if they did not pass."""
+            runner = runners.get()
+            try:
+                return record(runner, text, limit)
+            finally:
+                runners.put(runner)
+
+        def recordings(limit: float) -> tuple[Seen | None, Seen | None]:
+            """Two recordings without the mutant, each from another server process.
+
+            The second with other bytes and the same behaviour: what follows the bytes alone (a digest of the
+            module's own source) differs there too. Another process, so that what follows the addresses of
+            objects differs as well: the runs of one server start from the same memory.
+            """
+            neutral = source + ("" if source.endswith("\n") else "\n") + "# operator_mutants\n"
+            one = runners.get()
+            twin = Runner(one.tree, tests, False) if runners.empty() else None
+            two = twin or runners.get()
+            if twin:
+                every.append(twin)  # so that a stop reaches it
+            try:
+                if twin:  # one tree: one after the other
+                    return record(one, source, limit), record(two, neutral, limit)
+                first, second = pool.submit(record, one, source, limit), pool.submit(record, two, neutral, limit)
+                return first.result(), second.result()
+            finally:
+                runners.put(one)
+                if twin:
+                    twin.stop()
+                else:
+                    runners.put(two)
+
+        def explain(site: Site, limit: float, twice: tuple[Seen, Seen]) -> str | None:
+            """"" = the same values, a text = the first other one, None = the tests do not pass with it.
+
+            All tests in their order, as in the two recordings, and not only those that execute the line: a
+            value another test left behind arrives otherwise where a part of them runs alone, and what the
+            mutant leaves behind reaches tests that never execute its line.
+            """
+            with_mutant = watch(apply(source, site), limit)
+            if with_mutant is None:
+                return None
+            if not differences(twice, with_mutant):
+                return ""
+            # The recordings are minutes old by now. A third one, of this moment: what has changed since then
+            # for every run (a date, a counter in a file) is not the mutant's doing.
+            today = watch(source, limit)
+            if today is None:
+                return None
+            found = differences((*twice, today), with_mutant)
+            return found[min(found)] if found else ""
+
         try:
             for index in range(args.jobs):
                 _copy_repo(pathlib.Path(folder, str(index)))
@@ -598,6 +1102,9 @@ def main(argv: list[str] | None = None) -> int:
                         return 3
                     limit = _LIMIT[0] + _LIMIT[1] * (time.monotonic() - started)
                     profile, ordered = ({}, False) if args.fresh else _profile(pool, every, relative)
+                    if not profile and not args.fresh:
+                        print("[OPERATOR-MUTANTS] not green while it was recorded which test executes which line "
+                              "(a test that notices the recording?): every mutant runs all tests")
                     if profile and not ordered:
                         print("[OPERATOR-MUTANTS] not green in reversed order: the tests depend on their order, "
                               "so every mutant runs all of them in the original one")
@@ -614,6 +1121,7 @@ def main(argv: list[str] | None = None) -> int:
                     for done, (row, near, outcome) in enumerate(zip(open_rows, lines_of, outcomes), 1):
                         status, by = judge(*outcome)
                         row.update(status=status, by=by, executed=bool(near & executed) if profile and near else None)
+                        row.pop("received", None), row.pop("difference", None)  # of an earlier report
                         survived += status == "SURVIVED"
                         if status != "KILLED":  # at once: a stopped run keeps what it has found
                             never = " (never executed)" if row["executed"] is False else ""
@@ -622,6 +1130,30 @@ def main(argv: list[str] | None = None) -> int:
                         if done % 50 == 0:
                             print(f"[OPERATOR-MUTANTS] {done}/{len(found)} run, {survived} survived, "
                                   f"{time.monotonic() - started:.0f} s", file=sys.stderr, flush=True)
+                    if args.explain:
+                        asked = [(site, row) for site, row in zip(found, open_rows)  # None: not known, so measured
+                                 if row["status"] == "SURVIVED" and row["executed"] is not False]
+                        if asked:
+                            # Recording costs time, the more the larger the values are: its own limit, from
+                            # its own duration.
+                            began, patience = time.monotonic(), _LIMIT_SEEN * limit
+                            twice = recordings(patience)
+                            limit = max(limit, _LIMIT[0] + _LIMIT[1] * (time.monotonic() - began))
+                            if None in twice:
+                                print("[OPERATOR-MUTANTS] the recording run was not green (or not in "
+                                      f"{patience:.0f} s): nothing explained")
+                                asked = []
+                            answers = pool.map(explain, *zip(*((site, limit, twice)
+                                                               for site, _ in asked))) if asked else []
+                            for (site, row), answer in zip(asked, answers):
+                                row["received"] = None if answer is None else "other" if answer else "same"
+                                place = f"{args.module}.py:{row['line']}:{row['column']} [{row['kind']}]"
+                                if answer:
+                                    row["difference"] = answer
+                                    print(f"RECEIVED {place} {row['mutated'][:60]!r}: {answer}", flush=True)
+                                elif answer is None:
+                                    row["difference"] = _NOT_GREEN
+                                    print(f"NOT GREEN {place} {row['mutated'][:60]!r}: {_NOT_GREEN}", flush=True)
                 except BaseException:  # Ctrl+C or SIGTERM: do not wait for the mutants still queued or running
                     pool.shutdown(wait=False, cancel_futures=True)
                     for runner in every:
@@ -632,6 +1164,12 @@ def main(argv: list[str] | None = None) -> int:
                 runner.close()
     counts = {status: sum(r["status"] == status for r in rows)
               for status in ("KILLED", "UNLOADED", "TIMEOUT", "SURVIVED")}
+    if args.explain:
+        left = [row for row in rows if row["status"] == "SURVIVED"]
+        other, same = (sum(row.get("received") == answer for row in left) for answer in ("other", "same"))
+        print(f"[OPERATOR-MUTANTS] of {len(left)} survivors: {other} a test received another value and passed "
+              f"(no assertion on it) | {same} the same values in every test | {len(left) - other - same} not measured "
+              "(never executed in the test process, or the run did not pass)")
     if args.json:
         report = {"module": args.module, "module_sha256": digest, "tests": list(dict.fromkeys(tests_before + tests)),
                   "counts": counts, "mutants": rows}
