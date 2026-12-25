@@ -1,0 +1,24 @@
+Mirror of src/hexantk_v3.py in coworker-dde: local gate log, 2026-12-25. Linux container, CPU only.
+
+A. What the first report on the mirror (coworker-dde PR #60) claimed and what holds
+ A1 "All checks green" said nothing about the engine: no workflow, test or tool of coworker-dde started or compared a file of src/.
+    Now tests/test_src_bundle.py there starts the engine and compares its bytes, size and hashes with the records.
+ A2 "Self-test 26/26" was measured with numpy 2.5.3 in an environment that has torch. The environment of coworker-dde has numpy 2.4.6
+    and no torch. Measured there now: Python 3.11.18, 3.12.3 and 3.13.18, each 26/26, exit 0.
+ A3 "Byte for byte the file of hexa-ntk main": confirmed against github itself, not against the local copy:
+    raw.githubusercontent.com at 0c75b34 and at main: blob e17cd75903408f053ca4b1c7c1434fb2299c15a3, 76909 bytes.
+ A4 found on the way in coworker-dde: 3 of 7 rows of src/MANIFEST.md did not describe the files (hex_hqst_v3, u6_bifurcation_v3: hash of a
+    CRLF working copy since 2026-06-04; u2_dualspec_v3: row of 2026-05-25, file of 2026-06-05). Corrected there with the history.
+
+B. Why the check is on this side too
+ The copy was stale from 2026-09-28 to 2026-10-20 and from the merge of #143 on. A difference begins with a change here, and the CI
+ here cannot read the private repository. AGENTS.md now has one line with both blobs, compared by
+ test_hex_timestep_contract.TestDocsContract.test_the_recorded_engine_mirror_state_is_current: an engine change without a new line
+ is red, and a recorded difference without an open ROADMAP task is red. It does not prove what coworker-dde holds; that is asked there
+ by tools/check_src_bundle.py --upstream.
+
+C. Red first
+ AGENTS.md without the line: "AGENTS.md: 0 mirror lines instead of 1".
+ One byte appended to src/hexantk_v3.py: "AGENTS.md records blob e17cd75..., the engine is ...".
+ The ROADMAP task closed while the blobs differ: "coworker-dde holds another blob and the ROADMAP has no open task to mirror the engine".
+Not run: Windows, CUDA.

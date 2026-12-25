@@ -1464,7 +1464,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 - [ ] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hat hier Blob e17cd75, in
   coworker-dde noch c22affb. Dieselben Bytes dorthin uebernehmen (Issue #74), danach den Blob-Stand in `AGENTS.md` nachtragen. Eigenes
-  Repo, eigener PR, eigener Entscheid.
+  Repo, eigener PR, eigener Entscheid. _Stand 2026-12-25:_ coworker-dde #60 liegt vor. Neu dort: ein Test, der die gespiegelte Engine startet
+  und Bytes, Groesse und Hashes gegen `src/MANIFEST.md` und den Herkunftsnachweis prueft, und `tools/check_src_bundle.py --upstream`, das
+  hexa-ntk selbst fragt. Neu hier: `TestDocsContract.test_the_recorded_engine_mirror_state_is_current` haelt die Zeile „Engine-Spiegel“
+  in `AGENTS.md` und diese Aufgabe am Stand der Datei fest. _Evidenz:_ `results/2026-12-25_engine-mirror_local-gate.log`.
 
 ## Zurueckgestellt (bewusst, mit Begruendung)
 
