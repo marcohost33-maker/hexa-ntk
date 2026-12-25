@@ -15,6 +15,7 @@ The engine is loaded by path (it is not a toolkit module).
 from __future__ import annotations
 
 import doctest
+import hashlib
 import importlib.util
 import json
 import os
@@ -549,6 +550,49 @@ class TestDocsContract(unittest.TestCase):
                     self.assertFalse({"E", "F", "W", "ALL"} & set(codes), f"{key!r} ignores {codes} on the engine")
         ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertRegex(ci, r"run: ruff check src scripts\b")
+
+    # Issue #74: this repository is canonical, coworker-dde holds a byte copy. The copy was stale from 2026-09-28 to
+    # 2026-10-20 and nobody noticed. coworker-dde is private, so the CI here cannot read it. It can refuse an engine
+    # change that leaves the recorded state behind, and a recorded difference without an open task in the ROADMAP.
+    @staticmethod
+    def _engine_mirror_problems(engine: bytes, agents: str, roadmap: str) -> list[str]:
+        data = engine.replace(b"\r\n", b"\n")
+        blob = hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+        lines = re.findall(r"^ *\*\*Engine-Spiegel \(vom Test geprueft\):\*\* hexa-ntk Blob `([0-9a-f]{40})`, "
+                           r"coworker-dde Blob `([0-9a-f]{40})`", agents, re.M)
+        if len(lines) != 1:
+            return [f"AGENTS.md: {len(lines)} mirror lines instead of 1"]
+        here, mirror = lines[0]
+        problems = [] if here == blob else [f"AGENTS.md records blob {here}, the engine is {blob}"]
+        if mirror != blob and not re.search(r"^- \[ \] \*\*Engine nach coworker-dde spiegeln", roadmap, re.M):
+            problems.append("coworker-dde holds another blob and the ROADMAP has no open task to mirror the engine")
+        return problems
+
+    def test_the_recorded_engine_mirror_state_is_current(self):
+        self.assertEqual(self._engine_mirror_problems(
+            _ENGINE.read_bytes(), (_ROOT / "AGENTS.md").read_text(encoding="utf-8"),
+            (_ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8")), [])
+
+    def test_an_engine_change_without_the_mirror_record_is_refused(self):
+        # printf 'hello\n' | git hash-object --stdin
+        hello, other = "ce013625030ba8dba906f756967f9e9ca394464a", "0" * 40
+        line = "  **Engine-Spiegel (vom Test geprueft):** hexa-ntk Blob `{}`, coworker-dde Blob `{}` (x)\n"
+        todo = "- [ ] **Engine nach coworker-dde spiegeln.** x\n"
+        done = todo.replace("[ ]", "[x]")
+        stale = [f"AGENTS.md records blob {other}, the engine is {hello}"]
+        behind = ["coworker-dde holds another blob and the ROADMAP has no open task to mirror the engine"]
+        for name, engine, agents, roadmap, expected in (
+                ("mirrored", b"hello\n", line.format(hello, hello), done, []),
+                ("mirrored, CRLF checkout", b"hello\r\n", line.format(hello, hello), "", []),
+                ("engine changed", b"hello\n", line.format(other, hello), done, stale),
+                ("behind with a task", b"hello\n", line.format(hello, other), todo, []),
+                ("behind, task closed", b"hello\n", line.format(hello, other), done, behind),
+                ("engine changed after a mirror", b"hello\n", line.format(other, other), done, stale + behind),
+                ("no line", b"hello\n", "", todo, ["AGENTS.md: 0 mirror lines instead of 1"]),
+                ("two lines", b"hello\n", line.format(hello, hello) * 2, todo,
+                 ["AGENTS.md: 2 mirror lines instead of 1"])):
+            with self.subTest(name):
+                self.assertEqual(self._engine_mirror_problems(engine, agents, roadmap), expected)
 
     # Issue #123 (rest of #119): every workflow step that installs numpy pins the same version
     # inline; an unpinned numpy changed the CI without a commit (ROADMAP). #120 pinned only
