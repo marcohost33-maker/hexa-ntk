@@ -1,0 +1,68 @@
+Runner under torch 2.12.1, engine tests, gate scripts, operator mutants third part: local gate log, 2026-12-25.
+Base: 82b3158 (head of PR #142, which is main 37b9783 + 3 commits). Linux container, 4 cores, Python 3.12.3, CPU only.
+torch 2.6.0+cu124 (the version of CI) and torch 2.12.1+cu130, both from PyPI, neuraloperator 2.0.0, ruff 0.17.7.
+
+A. Whole toolkit suite under torch 2.12.1 (before this change; until now only parts had run there)
+ A1 main 37b9783: 2130 run, 2 failures: AdamW refused after torch.compile (fixed in PR #142) and
+    TestRealBackend.test_ddp_on_gloo_refuses_the_complex_spectral_weights.
+ A2 82b3158: 2133 run, 1 failure, the second one. Its premise "gloo does not take complex tensors" holds for 2.6.0 only: under 2.12.1
+    DDP(GinoRunnerModule) constructs on two gloo ranks and the backward pass runs through DDP's own reducer
+    (results/2026-12-25_gino_ddp_gloo_torch212.json: premise_as_recorded and init_sync_false_as_recorded FAIL as expected, all
+    other parts PASS, refusal_as_decided among them). The runner refuses GINO data parallel under every version: decision unchanged.
+
+B. Defects of the runner, each red with the old code (82b3158) and green with the new one, under torch 2.6.0 and 2.12.1
+ B1 torch.compile before the import of runner_hex_v3: 0 of 43 held classes admitted (every optimizer, scheduler, GradScaler
+    refused); now 43 of 43.
+ B2 torch.compiler.set_stance("default") rebinds dynamo's _stance: every later step was refused. The stance is now compared by what
+    it does to a function under "disable".
+ B3 guard gaps: a foreign __dynamo_disable cache on an admitted wrapper, param_groups or state in a container class of another
+    type, an attribute assigned to the held stance or a property added to its class: accepted before, refused now.
+ B4 every built-in optimizer trained through the runner: 12 of 14 work. LBFGS (step() without closure) and SparseAdam (dense clipping)
+    failed at the first update: ValueError at construction now. A sparse gradient failed with every optimizer inside
+    clip_grad_norm_ ("Could not run 'aten::linalg_vector_norm' ... 'SparseCPU'"): ValueError that names the parameter now.
+ B5 new tests against the old runner: 21 failures and 1 error; against the new one none.
+ B6 census of the behaviour graph: 2.6.0 316 functions and 2 carriers, 2.12.1 326 and 2; after torch.compile 334 and 20,
+    343 and 19; nothing unheld.
+
+C. Gate scripts
+ C1 scripts/engine_gate.py under "python -O": exit 0, PASS, although the selftests are assert statements that -O removes; under "-OO"
+    even "doctests 0/0". Now exit 1 with the reason; without the flags 49/49 and 26/26 as before.
+ C2 scripts/verify_sources.py: parse_toolkit_rows had no caller, removed.
+ C3 whole history of main read: SOURCES.md was only ever appended to. The gate itself does not check that.
+
+D. Engine src/hexantk_v3.py: bytes unchanged (git blob c22affb). Two defects found by the new tests, reproduced, left open (docs/ROADMAP.md):
+ D1 save_best_model_checkpoint_raw, save_last_model_raw, save_resume_raw write JSON with default=str: the weight of
+    torch.nn.Linear(100, 20) is stored as printed text with "..." (433 characters for 2000 numbers) and the report says saved: True.
+ D2 OperatorContext.validate accepts a boundary_mask with 0 or 3 dimensions (sdf is refused).
+
+E. Operator mutants (scripts/operator_mutants.py), survivors before -> after, every survivor in
+   results/2026-12-25_operator-mutants-3.json
+                                before                    after
+   scripts/verify_action_pins   30 of  102                 6 of  102
+   scripts/verify_sources       30 of  118                 3 of  117   (one dead function removed)
+   src/hexantk_v3               14 of the first 50         9 of  346   (sites before the engine's own selftests, line 1225;
+                                                                         "before" was stopped there)
+   phase1_protocol             116 of the first 939      40 of 1345
+ E1 phase1_protocol: the former tests ran on sites 0 to 938, the rest was measured with the new tests only. Sites that the former tests
+    killed were not run again: tests were only added or made stricter. All former survivors were run again with the final tests.
+ E2 what the survivors had in common: the test asked for the exception class, and the accidental error of a later line satisfied it.
+    Examples of checks that could be deleted without a red test: the registered shape of the error table, equal shapes of
+    inputs and targets, the finite check of the truth, "git status" failing in source_revision (an unreadable index would have been
+    recorded as a clean tree). The code was right in every case.
+ E3 the remaining survivors were read one by one: a flag, limit or help text that carries no check (frozen, timeout 60 s, a chunk
+    size), no observable difference (a value nobody reads, a branch whose condition cannot occur, an additional factor of two in a
+    scaling that is divided out again), or an exact floating-point boundary.
+ E4 test_phase1_protocol_hex_v3.py started directly had skipped its last class (it stood below unittest.main()); moved.
+ Not measured: scripts/ci_local.py (604 sites).
+
+F. Mutation probe at 5489d13: 644/644 killed, no survivor, 45 of them only by an exception instead of a failed assertion; eight parts on clean clones.
+
+G. Whole local chain and both torch versions at c3428ee
+G1 python scripts/ci_local.py --group all: exit 0; toolkit suite under torch 2.6.0: 2220 run, OK (3 skipped: the two classes
+   for TORCH_DISTRIBUTED_DEBUG=DETAIL, which their own step of the chain runs, and one test that needs CUDA); engine 49/49 and 26/26.
+G2 toolkit suite under torch 2.12.1 at 5489d13: 2213 run, OK, in four parts, and the five replays of PR #91, whose commit
+   one test clone did not have, on their own in another: OK. Not run there: the two DETAIL classes (torch's own logger crashes there,
+   results/2026-11-16_r14-ddp-detail-isolation.log).
+   The two tests added and the one extended after that commit were run on their own under 2.12.1: OK.
+G3 the GitHub checks of the pull request run the same chain again on its head.
+Not run: CUDA, NCCL, Windows.
