@@ -162,6 +162,13 @@ class TestVerifyActionPinsOffline(unittest.TestCase):
                 pins.gh_fetch("repos/o/r")
             self.assertIn(detail, str(caught.exception))
 
+    def test_the_defaults_read_this_repository_and_the_fixture_names_what_it_lacks(self):
+        self.assertEqual(pins.ROOT, _ROOT)  # one level higher there is no workflow to check
+        for fixture in ({}, {"repos/o/r": [1]}):
+            with self.subTest(fixture=fixture), \
+                    self.assertRaisesRegex(pins.Unresolved, "^offline fixture has no object for repos/o/r$"):
+                pins.fixture_fetch(fixture)("repos/o/r")
+
     def test_structural_findings(self):
         self.assertEqual(
             self.verdicts("uses: o/light@v1.0.0",                  # tag, not a sha

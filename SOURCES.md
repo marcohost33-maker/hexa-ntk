@@ -1333,7 +1333,7 @@
 | 363D7C7CF49C1DA4 | 2026-12-25 08:01 | spec | v1.12: compile before import, stance held by effect, dynamo cache and containers checked, LBFGS, SparseAdam and sparse gradients refused: DDP_RUNNER_v1.md |
 | 7F13F0111ADCA28B | 2026-12-25 08:03 | spec | v1.6: under torch 2.12.1 gloo takes the complex weights; decision unchanged: GINO_TRAINING_PHASE1_v1.md |
 | 873C7ADDDFDA8C7A | 2026-12-25 07:48 | src/toolkit | v1.12: compile before import, stance held by effect, dynamo cache and containers checked, LBFGS, SparseAdam and sparse gradients refused: runner_hex_v3.py |
-| 5599BF3C1BEE6F99 | 2026-12-25 07:57 | src/toolkit | survivors of operator_mutants in verify_action_pins: test_actions_supply_chain.py |
+| 10541F070FA34583 | 2026-12-25 09:27 | src/toolkit | survivors of operator_mutants in verify_action_pins: test_actions_supply_chain.py |
 | C96C2B7B1822A7B9 | 2026-12-25 07:52 | src/toolkit | compile before import, stances, foreign dynamo cache, foreign containers: test_ddp_hex_v3.py |
 | 5587CB62B8791B95 | 2026-12-25 08:12 | src/toolkit | new: tests of the engine and of its gate under python -O: test_engine_hex_v3.py |
 | 3F9A93150C7E1F68 | 2026-12-25 07:50 | src/toolkit | the gloo premise is asked of the installed torch instead of assumed: test_gino_training_hex_v3.py |
