@@ -1327,7 +1327,7 @@
 | 118AD8759AE78AC2 | 2026-12-24 20:43 | src/toolkit | AdamW after torch.compile no longer refused (torch 2.12.1 adds _init_group to a class that inherits it): runner_hex_v3.py |
 | 973BB50B5BA08BA6 | 2026-12-24 20:43 | src/toolkit | wrapper of the inherited method admitted, of a foreign or overridden function refused; every optimizer after torch.compile: test_ddp_hex_v3.py |
 | AE6A0FE2AE9080DB | 2026-12-25 08:06 | scripts | refuses python -O and an empty doctest run (the selftests are assert statements): engine_gate.py |
-| CE008D659F08B267 | 2026-12-25 12:47 | scripts | 714 mutants (+96): runner v1.12, gate scripts, engine, phase1_protocol, operator_mutants --explain, local chain: mutation_probe.py |
+| 0160DC8F0BE8AEE8 | 2026-12-25 12:57 | scripts | 715 mutants (+97): runner v1.12, gate scripts, engine, phase1_protocol, operator_mutants --explain, local chain: mutation_probe.py |
 | 239470CB1F3732AE | 2026-12-25 12:30 | scripts | takes any file of the repository by its path from the root; --explain measures what the tests received from each survivor (values and arguments, noise masked part by part): operator_mutants.py |
 | A5FDD597D5E58737 | 2026-12-25 07:59 | scripts | parse_toolkit_rows removed (no caller): verify_sources.py |
 | 363D7C7CF49C1DA4 | 2026-12-25 08:01 | spec | v1.12: compile before import, stance held by effect, dynamo cache and containers checked, LBFGS, SparseAdam and sparse gradients refused: DDP_RUNNER_v1.md |
@@ -1335,11 +1335,11 @@
 | 873C7ADDDFDA8C7A | 2026-12-25 07:48 | src/toolkit | v1.12: compile before import, stance held by effect, dynamo cache and containers checked, LBFGS, SparseAdam and sparse gradients refused: runner_hex_v3.py |
 | 10541F070FA34583 | 2026-12-25 09:27 | src/toolkit | survivors of operator_mutants in verify_action_pins: test_actions_supply_chain.py |
 | C11241A6CD4F3062 | 2026-12-25 10:47 | src/toolkit | --explain: the number of timesteps of a forecast-only run is asserted: test_benchmark_hex_v3.py |
-| 78DDE70478809853 | 2026-12-25 12:47 | src/toolkit | the local chain is run by a test for the first time (exit code, selection, environment), each refusal of the workflow reader by its own reason: test_ci_parity.py |
+| 952D41CC22C04BEF | 2026-12-25 12:48 | src/toolkit | the local chain is run by a test for the first time (exit code, selection, environment), each refusal of the workflow reader by its own reason: test_ci_parity.py |
 | C96C2B7B1822A7B9 | 2026-12-25 07:52 | src/toolkit | compile before import, stances, foreign dynamo cache, foreign containers: test_ddp_hex_v3.py |
 | 699D9250AF899A53 | 2026-12-25 12:34 | src/toolkit | new: tests of the engine, of what its _raw checkpoints refuse and of its gate under python -O: test_engine_hex_v3.py |
 | 3F9A93150C7E1F68 | 2026-12-25 07:50 | src/toolkit | the gloo premise is asked of the installed torch instead of assumed: test_gino_training_hex_v3.py |
-| 65034F7BD1DE1A52 | 2026-12-25 10:46 | src/toolkit | --explain: stagnation after fifty checks, one scale for both residual checks, zero iterations at x0: test_hex_fv_solver_hex_v3.py |
+| 989606E568555BA9 | 2026-12-25 12:55 | src/toolkit | --explain: stagnation after fifty checks, one scale for both residual checks, zero iterations at x0, an underflow only the true residual sees: test_hex_fv_solver_hex_v3.py |
 | 186CE0A29D5701D9 | 2026-12-25 12:47 | src/toolkit | --explain: a state that changed after the check is refused for its dtype: test_ntk_trajectory_hex_v3.py |
 | 89725813017B84BD | 2026-12-25 12:30 | src/toolkit | files outside the toolkit, refused paths, --explain (values and arguments compared part by part, order, state left behind, control run): test_operator_mutants.py |
 | 3009955CB03FFB39 | 2026-12-25 10:47 | src/toolkit | --explain: the default seed of the difference check: test_param_ntk_hex_v3.py |

@@ -1612,6 +1612,12 @@ MUTANTS = (
     Mutant(NT, "        _check_state(snapshot, reference, step)\n        twin", "        twin",
            "test_ntk_trajectory_hex_v3.TestCodexRound8761e55",
            expect=("test_mapping_that_changes_before_the_preflight_digest_is_checked_again",)),
+    Mutant(FV, '        if rr == 0.0:\n'
+               '            return give_up(_cg_underflow(best, exponent, best_relative, iteration), "underflow")\n'
+               '        p = r.copy()',
+           "        p = r.copy()",
+           "test_hex_fv_solver_hex_v3.TestConjugateGradient",
+           expect=("test_an_underflow_seen_by_the_true_residual_only_is_not_convergence",)),
     # the local chain itself: until 2026-12-25 no test ran run_chain
     Mutant(CIL, "    return 1 if failed or not results else 0\n", "    return 0\n", CIX,
            expect=("test_the_chain_is_green_only_if_every_selected_step_is", "test_which_steps_run")),

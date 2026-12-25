@@ -782,6 +782,22 @@ class TestConjugateGradient(unittest.TestCase):
             self.fail(f"reported convergence (relative_residual={info['relative_residual']!r}) although the "
                       f"true relative residual is {true_relative!r} > rtol 1e-250")
 
+    def test_an_underflow_seen_by_the_true_residual_only_is_not_convergence(self) -> None:
+        # The recursive residual is exactly 0 after one step; the true one is 1e-200 (r . r
+        # underflows) because the operator answers its second call differently, as a
+        # rounded one may. Without this exit the next step calls the operator "not SPD".
+        calls = []
+
+        def apply_a(v):
+            calls.append(v.copy())
+            return v if len(calls) == 1 else v + np.array([0.0, 1e-200 * v[0]])
+
+        with self.assertRaisesRegex(ConvergenceError, "below the binary64 range") as caught:
+            conjugate_gradient(apply_a, np.array([1.0, 0.0]), rtol=1e-250, maxiter=10)
+        self.assertEqual(caught.exception.iterations, 1)
+        self.assertEqual(caught.exception.best.tolist(), [1.0, 0.0])
+        self.assertAlmostEqual(caught.exception.best_relative_residual / 1e-200, 1.0, places=12)
+
     def test_scaled_norm_agrees_bitwise_with_the_unscaled_one_in_range(self) -> None:
         # The pre-check and the true-residual decision keep their old arithmetic
         # wherever r . r is safely in range, so converged solves are unchanged.

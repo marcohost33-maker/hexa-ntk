@@ -421,7 +421,7 @@ class TestReader(unittest.TestCase):
 
     def test_unsupported_constructs_fail_closed(self):
         # short labels: the YAML of a case is not a readable subtest id; each case is refused for its
-        # own reason and names its line (2026-12-25: a case another check refused had hidden 14 of them)
+        # own reason and names its line (until 2026-12-25 no test reached 16 of these refusals)
         head = "jobs:\n  j:\n    steps:\n"
         run = "    steps:\n      - run: echo a\n"
         cases = {
