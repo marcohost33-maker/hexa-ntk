@@ -1322,3 +1322,7 @@
 | 5E42762599FD925F | 2026-12-24 12:55 | src/toolkit | test selection, kills by order, processes started outside the tests, survivors of a stopped run, recheck: test_operator_mutants.py |
 | 8FE32772550461B9 | 2026-12-24 12:53 | src/toolkit | divergence, oscillation and asymptotic range on both triplets, survivors of operator_mutants: test_reference_case_hex_v3.py |
 | D42BACD4EEA7D322 | 2026-12-24 14:37 | src/toolkit | warm-up, spike baseline, replay capsules, shapes, configuration limits and digest, AMP mode, loader generators, adapter context, what a resume restores and says: test_runner_hex_v3.py |
+| A0BB92D5BF9945AF | 2026-12-24 20:43 | spec | v1.11: torch's wrapper is admitted on a class that only inherited the wrapped method: DDP_RUNNER_v1.md |
+| CCF532F44FD694C8 | 2026-12-24 20:43 | scripts | 618 mutants (+5): torch's wrapper on a class that inherits the method: mutation_probe.py |
+| 118AD8759AE78AC2 | 2026-12-24 20:43 | src/toolkit | AdamW after torch.compile no longer refused (torch 2.12.1 adds _init_group to a class that inherits it): runner_hex_v3.py |
+| 973BB50B5BA08BA6 | 2026-12-24 20:43 | src/toolkit | wrapper of the inherited method admitted, of a foreign or overridden function refused; every optimizer after torch.compile: test_ddp_hex_v3.py |

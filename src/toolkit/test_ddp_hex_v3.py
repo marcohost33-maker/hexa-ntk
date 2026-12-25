@@ -1470,6 +1470,78 @@ class TestBehaviourGuardR12(unittest.TestCase):
                                 or getattr(cls.__dict__["step"].__closure__[0].cell_contents,
                                            "_torchdynamo_disable", False))
                 self._admitted(_build_optimizer(cls, 0.1)[1])
+        # setattr reaches classes that only inherit the method (torch 2.12.1: AdamW)
+        for cls in _TRUSTED_OPTIMIZERS:
+            with self.subTest(after_compile=cls.__name__):
+                self._admitted(_build_optimizer(cls, 0.1)[1])
+
+    def test_b_wrapper_set_on_a_class_that_inherits_the_method(self) -> None:
+        # In torch 2.6.0 no optimizer inherits _init_group, so the case is built here.
+        from torch._dynamo import disable
+
+        class Base:
+            def run(self) -> int:
+                return 1
+
+        class Middle(Base):
+            def run(self) -> int:
+                return 2
+
+        class Leaf(Middle):
+            pass
+
+        def foreign(self: Any) -> int:
+            return 3
+
+        with mock.patch.dict(_HELD, {Leaf: _snapshot(Leaf)}):
+            for case, name, value, admitted in (
+                ("wrapper of the inherited method", "run", disable(Middle.run), True),
+                ("wrapper of a foreign function", "run", disable(foreign), False),
+                ("foreign function", "run", foreign, False),
+                ("wrapper of a method that is overridden", "run", disable(Base.run), False),
+                ("wrapper under a name nobody had", "other", disable(Middle.run), False),
+            ):
+                with self.subTest(case), mock.patch.object(Leaf, name, value, create=True):
+                    drift = _class_drift(Leaf)
+                    self.assertEqual([d.rsplit(".", 1)[-1] for d in drift], [] if admitted else [f"{name} (added)"])
+            self.assertEqual(_class_drift(Leaf), [])
+
+    def test_b_wrapper_added_between_two_bases_keeps_what_the_class_runs(self) -> None:
+        # The class runs Right.run. A new entry on Left comes first, so it must wrap
+        # Right.run, not the Base.run that Left inherits on its own.
+        from torch._dynamo import disable
+
+        class Base:
+            def run(self) -> int:
+                return 1
+
+        class Left(Base):
+            pass
+
+        class Right(Base):
+            def run(self) -> int:
+                return 2
+
+        class Leaf(Left, Right):
+            pass
+
+        with mock.patch.dict(_HELD, {Leaf: _snapshot(Leaf)}):
+            for wrapped, result, admitted in ((Right.run, 2, True), (Base.run, 1, False)):
+                with self.subTest(wrapped=wrapped.__qualname__), \
+                        mock.patch.object(Left, "run", disable(wrapped), create=True):
+                    self.assertEqual(Leaf().run(), result)
+                    drift = _class_drift(Leaf)
+                    self.assertEqual([d.rsplit(".", 1)[-1] for d in drift], [] if admitted else ["run (added)"])
+
+    def test_b_wrapper_set_on_a_real_optimizer_that_inherits_the_method(self) -> None:
+        from torch._dynamo import disable
+        opt = self._opt()
+        self.assertNotIn("zero_grad", vars(torch.optim.SGD))  # premise: inherited from Optimizer
+        with mock.patch.object(torch.optim.SGD, "zero_grad", disable(torch.optim.Optimizer.zero_grad)):
+            self._admitted(opt)
+        with mock.patch.object(torch.optim.SGD, "zero_grad", disable(lambda self, *a, **k: None)):
+            self._refused(opt, r"SGD\.zero_grad \(added\)")
+        self._admitted(opt)
 
 
 class TestCarriersWP3(unittest.TestCase):
