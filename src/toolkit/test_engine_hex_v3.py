@@ -220,8 +220,11 @@ class TestAtomicWriter(_InTempDir):
                 except OSError:  # pragma: no cover - Windows without long paths
                     self.skipTest("no file names of 255 bytes here")
                 os.unlink(self.dir / name)
-                self.writer.save_bytes_atomic(b"1", folder / name)
-                self.writer.save_bytes_atomic(b"2", folder / name)
+                try:
+                    self.writer.save_bytes_atomic(b"1", folder / name)
+                    self.writer.save_bytes_atomic(b"2", folder / name)
+                except OSError as refusal:
+                    self.fail(f"the file fits, its temporary file does not: {type(refusal).__name__}")
                 self.assertEqual((self.names(folder), (folder / name).read_bytes()), ([name], b"2"))
                 os.unlink(folder / name)
 
@@ -510,8 +513,11 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
         for limit in (640, 4300, 0):                       # 640 is the lowest, 0 is none
             sys.set_int_max_str_digits(limit)
             with self.subTest(limit=limit):
-                path = manager.save_last_model_raw(model_state_dict=state, epoch=2 ** 2126 - 1)["path"]
-                loaded = manager.load_raw(path, "last_model_only")
+                try:
+                    path = manager.save_last_model_raw(model_state_dict=state, epoch=2 ** 2126 - 1)["path"]
+                    loaded = manager.load_raw(path, "last_model_only")
+                except ValueError as refusal:
+                    self.fail(f"refused, though every limit reads it: {refusal}")
                 self.assertTrue(loaded["model_state_dict"] == state and loaded["epoch"] == 2 ** 2126 - 1)
 
     def _counting(self, manager):
@@ -564,8 +570,11 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
             for place in range(4):
                 manager = engine.CheckpointIntegrationManager(self.dir / "out")
                 name, save = self._counting(manager)[place]
-                loaded = manager.load_raw(save(value)["path"], None)
                 with self.subTest(place=place, value=repr(value)):
+                    try:
+                        loaded = manager.load_raw(save(value)["path"], None)
+                    except TypeError as refusal:
+                        self.fail(f"an integer is refused: {refusal}")
                     self.assertEqual((loaded[name], type(loaded[name])), (int(value), int))
                     self.assertEqual([(best, type(best)) for best in manager._best_epoch.values()],
                                      [(int(value), int)] if place == 1 else [])

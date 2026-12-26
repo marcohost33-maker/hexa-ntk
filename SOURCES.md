@@ -1354,3 +1354,4 @@
 | 2988FDBD89A2BF57 | 2026-12-26 10:23 | scripts | 742 mutants (+27 to main, three adapted): integers, counters, metric names, long file names and UTF-8 of the JSON checkpoints: mutation_probe.py |
 | 66B068032C2A6AE2 | 2026-12-26 10:22 | src/toolkit | JSON checkpoints: integers beyond 640 digits, counters that are none and metric names that are no file name are refused on every rank: test_engine_hex_v3.py |
 | EE7C02B54B20E363 | 2026-12-26 10:21 | src/toolkit | without fork nothing records executed lines, and 3 s are too short for a new interpreter per mutant: test_operator_mutants.py |
+| C9E27D0D5D77A929 | 2026-12-26 10:38 | src/toolkit | JSON checkpoints: three tests of accepted values fail by an assertion, not by the error of the engine: test_engine_hex_v3.py |
