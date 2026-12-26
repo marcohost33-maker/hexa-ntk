@@ -506,12 +506,16 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
         manager = engine.CheckpointIntegrationManager(self.dir)
         resume = engine.build_resume_payload(model_state_dict=state, optimizer_state_dict=state, epoch=0, global_step=0)
         policy = engine.BestCheckpointPolicy()
-        for path, names in (
+        try:
+            files = (
                 (manager.save_last_model_raw(model_state_dict=state, epoch=0)["path"], ["model_state_dict"]),
                 (manager.save_resume_raw(resume_payload=resume)["path"], ["model_state_dict", "optimizer_state_dict"]),
                 (manager.save_best_model_checkpoint_raw(
                     model_state_dict=state, metric_value=-0.0, metric_name="m\u00e4", epoch=0, policy=policy,
-                    extra=state, ema_state_dict=state)["path"], ["model_state_dict", "extra", "ema_state_dict"])):
+                    extra=state, ema_state_dict=state)["path"], ["model_state_dict", "extra", "ema_state_dict"]))
+        except ValueError as refusal:
+            self.fail(f"refused, though JSON gives it back: {refusal}")
+        for path, names in files:
             loaded = manager.load_raw(path, None)
             for name in names:
                 with self.subTest(file=Path(path).name, name=name):   # == holds for -0.0 and 0.0, True and 1

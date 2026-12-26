@@ -1349,3 +1349,5 @@
 | 452E52DF6624D225 | 2026-12-25 07:55 | src/toolkit | every built-in optimizer trains or is refused at construction, sparse gradients name the parameter: test_runner_hex_v3.py |
 | 418734677E9C88B3 | 2026-12-25 07:58 | src/toolkit | survivors of operator_mutants in verify_sources: test_verify_sources_gate.py |
 | C806281C4528454B | 2026-12-25 15:03 | src/toolkit | the recorded engine mirror state (AGENTS.md, ROADMAP) follows the engine: test_hex_timestep_contract.py |
+| C7274158FDA70217 | 2026-12-26 01:47 | src/toolkit | JSON checkpoints: what is not finite, given twice, split or no object is refused and files stay, the rest comes back to the bit: test_engine_hex_v3.py |
+| 72B9221B605FA850 | 2026-12-26 01:41 | scripts | 723 mutants (+8, one adapted): JSON checkpoints of the engine: mutation_probe.py |

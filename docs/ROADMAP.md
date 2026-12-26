@@ -22,6 +22,19 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **JSON-Checkpoints der Engine: was geschrieben wird, kommt bedeutungsgleich zurueck (2026-12-26).**
+  _Speichern:_ NaN und Infinity gingen als `NaN` und `Infinity` in die Datei, was kein JSON ist. Ein Zeichen jenseits von U+FFFF, das als zwei
+  Surrogate im Text steht, kam als eines zurueck; als Schluessel fiel es mit einem anderen zusammen und ein Eintrag fehlte. Beides ist jetzt
+  `ValueError` mit der Stelle im Zustand, auf jedem Rang, auch im Namen der Metrik; die vorhandene Datei und der gemerkte Bestwert bleiben.
+  _Laden:_ `load_raw` lehnt doppelte Felder, nicht endliche Zahlen (auch `1e9999`) und eine Datei ohne Objekt auf oberster Ebene ab und
+  liest auf jeder Plattform UTF-8. Eine aeltere Datei mit NaN laedt damit nicht mehr.
+  _Kosten:_ Laden dauert je nach Form des Zustands das 1,2- bis 2,0-Fache; Speichern aendert sich kaum.
+  _Evidenz:_ `results/2026-12-26_json-checkpoints_local-gate.log`.
+
+- [ ] **Engine nach coworker-dde spiegeln (Folge der JSON-Checkpoints 2026-12-26).** `src/hexantk_v3.py` hat hier Blob 50834f8, in
+  coworker-dde e17cd75. Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
+  Eigenes Repo, eigener PR, eigener Entscheid.
+
 - [x] **Ueberlebende Mutanten gemessen statt nur gelesen (`operator_mutants.py --explain`), lokale CI-Kette selbst getestet
   (2026-12-25).** Kritische Durchsicht des eigenen Berichts zu #143. Dessen Satz, kein Ueberlebender verdecke eine fehlende Pruefung, war gelesen,
   nicht gemessen, und in Einzelfaellen falsch.
@@ -1462,7 +1475,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   steht, der Runner lehnt GINO unter jeder Version ab. Neu ist nur: Wer GINO dort ohne Runner in DDP huellt, bekommt keinen
   Fehler mehr. _Evidenz:_ `results/2026-12-25_gino_ddp_gloo_torch212.json`, Spec Abschnitt 8a.
 
-- [x] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hat hier Blob e17cd75, in
+- [x] **Engine nach coworker-dde spiegeln (Folge der Engine-Runde 2026-12-25).** `src/hexantk_v3.py` hatte hier Blob e17cd75, in
   coworker-dde noch c22affb. Dieselben Bytes dorthin uebernehmen (Issue #74), danach den Blob-Stand in `AGENTS.md` nachtragen. Eigenes
   Repo, eigener PR, eigener Entscheid. **Erledigt 2026-12-25:** coworker-dde #60 ist gemergt (7777d0c),
   beide `main` tragen Blob e17cd75. Neu dort: ein Test, der die gespiegelte Engine startet
