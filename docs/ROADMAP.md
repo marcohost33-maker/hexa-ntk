@@ -32,7 +32,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   _Laden:_ `load_raw` lehnt doppelte Felder, nicht endliche Zahlen (auch `1e9999`), dieselben ganzen Zahlen und Zaehler und eine Datei ohne
   Objekt auf oberster Ebene ab und liest auf jeder Plattform UTF-8. Aeltere Dateien mit NaN, Infinity oder doppelten Feldern laden nicht mehr.
   _Kosten:_ Laden dauert je nach Form des Zustands das 1,2- bis 2,8-Fache; Speichern aendert sich kaum.
-  _Evidenz:_ `results/2026-12-26_json-checkpoints_local-gate.log`.
+  _Evidenz:_ `results/2026-12-26_json-checkpoints_local-gate.log`. Offen, darum noch nicht abgehakt: 14 der 56 Engine-Mutanten, die
+  FV-Suiten unter den OpenBLAS-Kernen und die DDP-Klassen unter `TORCH_DISTRIBUTED_DEBUG=DETAIL`.
 
 - [ ] **Engine nach coworker-dde spiegeln (Folge der JSON-Checkpoints 2026-12-26).** `src/hexantk_v3.py` hat hier Blob c0a2ed6, in
   coworker-dde e17cd75. Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
