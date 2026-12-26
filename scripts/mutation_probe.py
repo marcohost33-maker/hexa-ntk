@@ -166,6 +166,7 @@ CIL = "scripts/ci_local.py"
 CIX = "test_ci_parity.TestChainExecution"
 ENR = "test_engine_hex_v3.TestRawCheckpointGivesBackWhatItWasGiven"
 ENO = "test_engine_hex_v3.TestOperatorContext"
+ENL = "test_engine_hex_v3.TestLoadRefusesWhatNoSaveWrites"
 SV = "test_dataset_split_hex_v3.TestSplitValidation"
 AG = "abstain_gate_hex_v3.py"
 AGR = "test_abstain_gate_hex_v3.TestAlphaAndRank"
@@ -1637,8 +1638,27 @@ MUTANTS = (
     Mutant(EN, "            if not isinstance(key, str):\n", "            if False:\n", ENR,
            expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",
            "test_a_tensor_and_the_state_of_an_optimizer")),
-    Mutant(EN, "            if not isinstance(item, (int, float)):\n", "            if isinstance(item, dict):\n",
+    Mutant(EN, "            if not (math.isfinite(item) if isinstance(item, float) else isinstance(item, int)):\n",
+           "            if isinstance(item, dict):\n",
            ENR, expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
+    # 2026-12-26: only what JSON gives back is written and read (finite, one name once, an object at the top)
+    Mutant(EN, "(math.isfinite(item) if isinstance(item, float) else isinstance(item, int))",
+           "isinstance(item, (int, float))", ENR,
+           expect=("test_a_number_that_is_not_finite_is_refused_and_every_file_stays",)),
+    Mutant(EN, "        if not math.isfinite(value):\n", "        if False:\n", ENR,
+           expect=("test_a_number_that_is_not_finite_is_refused_and_every_file_stays",)),
+    Mutant(EN, "        if not value.isascii() and _SPLIT_CHARACTER.search(value):\n", "        if False:\n", ENR,
+           expect=("test_a_character_split_into_two_is_refused_and_every_file_stays",)),
+    Mutant(EN, "            if not key.isascii():\n", "            if False:\n", ENR,
+           expect=("test_a_character_split_into_two_is_refused_and_every_file_stays",)),
+    Mutant(EN, "        _require_json_state(metric_name, \"metric_name\")\n", "", ENR,
+           expect=("test_the_name_of_the_metric_is_checked_like_a_state",)),
+    Mutant(EN, "    if len(fields) != len(pairs):\n", "    if False:\n", ENL,
+           expect=("test_a_field_given_twice",)),
+    Mutant(EN, "        if not isinstance(payload, dict):\n", "        if False:\n", ENL,
+           expect=("test_no_object_at_the_top",)),
+    Mutant(EN, "            _require_json_state(value, name)\n", "            pass\n", ENL,
+           expect=("test_a_number_that_is_not_finite",)),
     Mutant(EN, "        _require_json_state(ema_state_dict, \"ema_state_dict\")\n", "", ENR,
            expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
     Mutant(EN, "        _require_json_state(model_state_dict, \"model_state_dict\")\n"

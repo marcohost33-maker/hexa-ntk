@@ -80,6 +80,7 @@ import logging
 import math
 import numbers
 import os
+import re
 import tempfile
 import time
 from dataclasses import asdict, dataclass
@@ -392,8 +393,17 @@ class BestCheckpointPolicy:
 # ============================================================================
 
 
+# One character beyond U+FFFF, held as two: JSON writes both alike.
+_SPLIT_CHARACTER = re.compile(r"[\ud800-\udbff][\udc00-\udfff]")
+
+
 def _require_json_state(value: Any, where: str) -> None:
-    """Raise TypeError unless a JSON file gives ``value`` back as it is.
+    """Raise unless a JSON file gives ``value`` back as it is.
+
+    TypeError for a type or key JSON has no word for, ValueError for a value
+    it has none for: NaN and infinity (Python writes them, but they are not
+    JSON), and a character split into two surrogates (it comes back as one,
+    and as a key it can then collide with another).
 
     The ``_raw`` checkpoints once wrote ``str(value)`` for everything JSON has
     no word for: a tensor became its printed text, shortened to "..." above
@@ -407,21 +417,38 @@ def _require_json_state(value: Any, where: str) -> None:
     Traceback (most recent call last):
         ...
     TypeError: state['state'] has the key 0 (int); JSON would give back '0'
+    >>> _require_json_state({"w": [1.0, float("nan")]}, "state")
+    Traceback (most recent call last):
+        ...
+    ValueError: state['w'][1] is nan; a JSON checkpoint holds finite numbers only
     """
-    if value is None or isinstance(value, (str, int, float)):  # bool is an int
+    if value is None or isinstance(value, int):  # bool is an int
         return
-    if isinstance(value, dict):
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(
+                f"{where} is {value}; a JSON checkpoint holds finite numbers only"
+            )
+    elif isinstance(value, str):
+        if not value.isascii() and _SPLIT_CHARACTER.search(value):
+            raise ValueError(
+                f"{where} has a character split into two surrogates; "
+                f"JSON would give back one"
+            )
+    elif isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError(
                     f"{where} has the key {key!r} ({type(key).__name__}); "
                     f"JSON would give back {str(key)!r}"
                 )
+            if not key.isascii():
+                _require_json_state(key, f"{where}: the key {key!r}")
             _require_json_state(item, f"{where}[{key!r}]")
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             # numbers first: the path is text that only an error needs
-            if not isinstance(item, (int, float)):
+            if not (math.isfinite(item) if isinstance(item, float) else isinstance(item, int)):
                 _require_json_state(item, f"{where}[{index}]")
     else:
         raise TypeError(
@@ -430,6 +457,16 @@ def _require_json_state(value: Any, where: str) -> None:
             f"(e.g. .tolist()) or use AtomicCheckpointWriter."
             f"save_torch_payload_atomic"
         )
+
+
+def _unique_fields(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    """Build a JSON object; json.load alone keeps the last of two equal keys."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        names = [name for name, _ in pairs]
+        twice = next(name for name in names if names.count(name) > 1)
+        raise ValueError(f"duplicate field {twice!r} in JSON checkpoint")
+    return fields
 
 
 class CheckpointIntegrationManager:
@@ -491,11 +528,13 @@ class CheckpointIntegrationManager:
         Raises ValueError on every rank, before any state change, if
         ``metric_value`` is not a finite real number (issue #129): a NaN
         first observation became the best and then blocked every later one.
-        TypeError, likewise on every rank, if a state is not JSON.
+        TypeError or ValueError, likewise on every rank, if JSON does not give
+        a state back. A refusal leaves an existing file and the best as they are.
         """
         _require_json_state(model_state_dict, "model_state_dict")
         _require_json_state(extra, "extra")
         _require_json_state(ema_state_dict, "ema_state_dict")
+        _require_json_state(metric_name, "metric_name")
         metric_value = _finite_metric_value(metric_value)
         if not self.is_main_process:
             return {"saved": False, "path": None, "is_improvement": False,
@@ -522,7 +561,7 @@ class CheckpointIntegrationManager:
             payload["ema_state_dict"] = ema_state_dict
         # serialize + atomic write
         target = self.output_dir / f"best_{metric_name}.json"
-        blob = json.dumps(payload).encode("utf-8")
+        blob = json.dumps(payload, allow_nan=False).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         self._best_metric[metric_name] = float(metric_value)
         self._best_epoch[metric_name] = int(epoch)
@@ -534,7 +573,8 @@ class CheckpointIntegrationManager:
     ) -> Dict[str, Any]:
         """Save the latest model (overwrite); semantically distinct from resume.
 
-        TypeError on every rank if the state is not JSON.
+        TypeError or ValueError on every rank if JSON does not give the state
+        back; an existing file then stays as it is.
         """
         _require_json_state(model_state_dict, "model_state_dict")
         if not self.is_main_process:
@@ -548,7 +588,7 @@ class CheckpointIntegrationManager:
             "model_state_dict": model_state_dict,
         }
         target = self.output_dir / "last.json"
-        blob = json.dumps(payload).encode("utf-8")
+        blob = json.dumps(payload, allow_nan=False).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         return {"saved": True, "path": str(target)}
 
@@ -557,8 +597,9 @@ class CheckpointIntegrationManager:
     ) -> Dict[str, Any]:
         """Save a pre-built resume payload. Must have correct semantics tag.
 
-        Both refusals (tag, content that is not JSON) come on every rank: one
-        rank that raises alone leaves the others waiting for it.
+        Both refusals (tag, content that JSON does not give back) come on
+        every rank: one rank that raises alone leaves the others waiting for
+        it. An existing file then stays as it is.
         """
         sem = resume_payload.get("checkpoint_semantics")
         if sem != "resume_full":
@@ -570,7 +611,7 @@ class CheckpointIntegrationManager:
         if not self.is_main_process:
             return {"saved": False, "reason": "not_main"}
         target = self.output_dir / "resume_last.json"
-        blob = json.dumps(resume_payload).encode("utf-8")
+        blob = json.dumps(resume_payload, allow_nan=False).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         return {"saved": True, "path": str(target)}
 
@@ -583,9 +624,19 @@ class CheckpointIntegrationManager:
         ``expected_semantics`` has no default: a caller that leaves it out
         would skip the check without knowing. ``None`` is the explicit waiver
         (to look at a file of unknown kind).
+
+        ValueError also for a file that no ``save_*_raw`` writes: not UTF-8,
+        not an object, a field given twice, or a number that is not finite
+        (NaN, Infinity, or a decimal beyond binary64 such as 1e9999).
         """
-        with open(checkpoint_path, "r") as f:
-            payload = json.load(f)
+        with open(checkpoint_path, "r", encoding="utf-8") as f:
+            payload = json.load(f, object_pairs_hook=_unique_fields)
+        if not isinstance(payload, dict):
+            raise ValueError(
+                f"a JSON checkpoint is an object, got {type(payload).__name__}"
+            )
+        for name, value in payload.items():
+            _require_json_state(value, name)
         sem = payload.get("checkpoint_semantics")
         if expected_semantics is not None and sem != expected_semantics:
             raise ValueError(

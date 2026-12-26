@@ -419,7 +419,7 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
             if kind == 8:
                 return {f"k{n}": state(depth - 1) for n in range(int(random.integers(0, 4)))}
             return (None, True, int(random.integers(-2 ** 62, 2 ** 62)) * 2 ** 40, float(random.normal() * 1e-300),
-                    float("inf"), "\u00e4\ud800\n\"", np.float64(random.random()))[kind]
+                    -sys.float_info.max, "\u00e4\ud800\n\"", np.float64(random.random()))[kind]
 
         manager = engine.CheckpointIntegrationManager(self.dir)
         for _ in range(200):
@@ -429,6 +429,145 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
         # the one conversion: a tuple is a list
         path = manager.save_last_model_raw(model_state_dict={"betas": (0.9, 0.999)}, epoch=0)["path"]
         self.assertEqual(manager.load_raw(path, "last_model_only")["model_state_dict"], {"betas": [0.9, 0.999]})
+
+    def _with_one_file_of_each_kind(self):
+        """A manager with a best, a last and a resume file, and what must not change when a save is refused."""
+        manager = engine.CheckpointIntegrationManager(self.dir)
+        manager.save_best_model_checkpoint_raw(
+            model_state_dict={"w": 1.0}, metric_value=1.0, metric_name="loss", epoch=3,
+            policy=engine.BestCheckpointPolicy())       # worse than the 0.5 of _saves, which would replace it
+        manager.save_last_model_raw(model_state_dict={"w": 1.0}, epoch=3)
+        manager.save_resume_raw(resume_payload=engine.build_resume_payload(
+            model_state_dict={"w": 1.0}, optimizer_state_dict={}, epoch=3, global_step=4))
+
+        def everything():
+            return ({path.name: path.read_bytes() for path in self.dir.iterdir()},
+                    dict(manager._best_metric), dict(manager._best_epoch))
+        self.assertEqual(sorted(everything()[0]), ["best_loss.json", "last.json", "resume_last.json"])
+        return manager, everything
+
+    def _assert_refused(self, values):
+        """Every place refuses every value with its message, on every rank, and leaves files and best alone."""
+        manager, everything = self._with_one_file_of_each_kind()
+        before = everything()
+        for main in (True, False):
+            manager.is_main_process = main
+            for place, save in self._saves(manager).items():
+                for value, message in values:
+                    with self.subTest(main=main, place=place, value=ascii(value)):
+                        with self.assertRaisesRegex(ValueError, "^" + place.strip() + message):
+                            save({"w": value})
+                        self.assertEqual(everything(), before)
+
+    def test_a_number_that_is_not_finite_is_refused_and_every_file_stays(self):
+        finite_only = "; a JSON checkpoint holds finite numbers only$"
+        self._assert_refused([
+            case for number, text in ((float("nan"), "nan"), (float("inf"), "inf"), (float("-inf"), "-inf"),
+                                      (np.float64("nan"), "nan"), (np.float64("-inf"), "-inf"))
+            for case in ((number, rf"\['w'\] is {text}{finite_only}"),
+                         ([0.5, 1, number], rf"\['w'\]\[2\] is {text}{finite_only}"),
+                         ([{"a": (None, [number])}], rf"\['w'\]\[0\]\['a'\]\[1\]\[0\] is {text}{finite_only}"))])
+
+    def test_a_character_split_into_two_is_refused_and_every_file_stays(self):
+        split = " has a character split into two surrogates; JSON would give back one$"
+        self._assert_refused([
+            ("a\ud83d\ude00", r"\['w'\]" + split),
+            ([1.0, "\ud83d\ude00"], r"\['w'\]\[1\]" + split),
+            # both keys are the same text in the file: load_raw would refuse what was saved
+            ({"\U0001f600": 1, "\ud83d\ude00": 2}, r"\['w'\]: the key '\\ud83d\\ude00'" + split)])
+
+    def test_the_name_of_the_metric_is_checked_like_a_state(self):
+        manager, everything = self._with_one_file_of_each_kind()
+        before = everything()
+        for main in (True, False):
+            manager.is_main_process = main
+            with self.subTest(main=main), self.assertRaisesRegex(ValueError, "^metric_name is nan;"):
+                manager.save_best_model_checkpoint_raw(
+                    model_state_dict={}, metric_value=0.5, metric_name=float("nan"), epoch=0,
+                    policy=engine.BestCheckpointPolicy())
+        self.assertEqual(everything(), before)
+
+    def test_a_resume_payload_that_is_no_object_is_refused_and_the_file_stays(self):
+        manager, everything = self._with_one_file_of_each_kind()
+        before = everything()
+        for payload in ([], None, "resume_full", [("checkpoint_semantics", "resume_full")]):
+            with self.subTest(payload=payload), self.assertRaises((AttributeError, TypeError)):
+                manager.save_resume_raw(resume_payload=payload)
+        self.assertEqual(everything(), before)
+
+    def test_every_finite_value_comes_back_to_the_bit(self):
+        class Float(float):
+            """A float of another type, as numpy.float64 is one."""
+
+        state = {"floats": [0.0, -0.0, 0.1, 5e-324, -2.2250738585072014e-308, sys.float_info.max, 1.0, 1e16, 2.0 ** 53],
+                 "integers": [0, -1, 2 ** 53 + 1, 10 ** 400], "words": [True, False, None],
+                 "text": ["", "\u00e4", "\u4e2d", "\U0001f600", "\ud800", "\ude00\ud83d", "NaN", "\x00\n\"\\"],
+                 "empty": [[], {}, [[]], {"": []}], "\u00e4\U0001f600\ud800": 1, "NaN": {"Infinity": -0.0}}
+        manager = engine.CheckpointIntegrationManager(self.dir)
+        resume = engine.build_resume_payload(model_state_dict=state, optimizer_state_dict=state, epoch=0, global_step=0)
+        policy = engine.BestCheckpointPolicy()
+        for path, names in (
+                (manager.save_last_model_raw(model_state_dict=state, epoch=0)["path"], ["model_state_dict"]),
+                (manager.save_resume_raw(resume_payload=resume)["path"], ["model_state_dict", "optimizer_state_dict"]),
+                (manager.save_best_model_checkpoint_raw(
+                    model_state_dict=state, metric_value=-0.0, metric_name="m\u00e4", epoch=0, policy=policy,
+                    extra=state, ema_state_dict=state)["path"], ["model_state_dict", "extra", "ema_state_dict"])):
+            loaded = manager.load_raw(path, None)
+            for name in names:
+                with self.subTest(file=Path(path).name, name=name):   # == holds for -0.0 and 0.0, True and 1
+                    self.assertEqual(ascii(loaded[name]), ascii(state))
+        self.assertEqual((ascii(loaded["metric_value"]), loaded["metric_name"]), ("-0.0", "m\u00e4"))
+        for value in (np.float64(0.1), np.float64(-0.0), Float(5e-324)):
+            path = manager.save_last_model_raw(model_state_dict={"w": value, "l": [value]}, epoch=0)["path"]
+            back = manager.load_raw(path, "last_model_only")["model_state_dict"]
+            with self.subTest(value=repr(value)):
+                self.assertEqual(ascii(back), ascii({"w": float(value), "l": [float(value)]}))
+
+
+class TestLoadRefusesWhatNoSaveWrites(_InTempDir):
+    """``load_raw`` reads what ``save_*_raw`` writes; a file changed by hand or by another program is refused."""
+
+    KIND = '"checkpoint_semantics": "last_model_only"'
+
+    def _load(self, text, expected="last_model_only"):
+        path = self.dir / "x.json"
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return engine.CheckpointIntegrationManager(self.dir).load_raw(path, expected)
+
+    def _assert_refused(self, text, message):
+        for expected in ("last_model_only", None):         # None waives the kind of the file, nothing else
+            with self.subTest(text=text, expected=expected):
+                with self.assertRaises(Exception) as caught:
+                    self._load(text, expected)
+                self.assertIs(type(caught.exception), ValueError)
+                self.assertRegex(str(caught.exception), message)
+
+    def test_a_number_that_is_not_finite(self):
+        for number, shown in (("NaN", "nan"), ("Infinity", "inf"), ("-Infinity", "-inf"), ("1e9999", "inf"),
+                              ("-1e9999", "-inf"), ("1" + "0" * 400 + ".0", "inf")):
+            for field, where in ((f'"v": {number}', "v"), (f'"v": [1.0, {number}]', r"v\[1\]"),
+                                 (f'"v": {{"a": [{{"b": {number}}}]}}', r"v\['a'\]\[0\]\['b'\]")):
+                self._assert_refused(f"{{{self.KIND}, {field}}}", f"^{where} is {shown}; .* finite numbers only$")
+
+    def test_a_field_given_twice(self):
+        for fields, name in (('"v": 1, "v": 2', "v"), ('"v": 1, "v": 1', "v"), ('"v": 1, "\\u0076": 2', "v"),
+                             ('"v": {"a": 1, "b": 2, "b": 3}', "b"), ('"v": [{"a": {"c": [], "c": []}}]', "c"),
+                             (self.KIND, "checkpoint_semantics")):
+            self._assert_refused(f"{{{self.KIND}, {fields}}}", f"^duplicate field '{name}' in JSON checkpoint$")
+        # the same name in two objects is no duplicate
+        self.assertEqual(self._load(f'{{{self.KIND}, "v": {{"v": [{{"v": 1}}, {{"v": 2}}]}}}}')["v"],
+                         {"v": [{"v": 1}, {"v": 2}]})
+
+    def test_no_object_at_the_top(self):
+        for text, kind in (("[]", "list"), ("null", "NoneType"), ("1", "int"), ("NaN", "float"), ("true", "bool"),
+                           ('"last_model_only"', "str"), (f"[{{{self.KIND}}}]", "list")):
+            self._assert_refused(text, f"^a JSON checkpoint is an object, got {kind}$")
+
+    def test_the_file_is_utf_8_on_every_platform(self):
+        self.assertEqual(self._load(f'{{{self.KIND}, "v": "\u00e4\U0001f600"}}')["v"], "\u00e4\U0001f600")
+        for broken in (b'{"v": "\xe4"}', b"", b"{"):
+            with self.subTest(broken=broken), self.assertRaises(ValueError):
+                self._load(broken, None)
 
 
 class TestWarmstart(unittest.TestCase):
