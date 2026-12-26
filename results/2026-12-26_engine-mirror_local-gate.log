@@ -10,6 +10,7 @@ B. Records here
  AGENTS.md, line "Engine-Spiegel": coworker-dde blob e17cd75 -> c0a2ed6. ROADMAP task closed.
  README.md, "Verwandte Repos": it still said that the copies differ and that issue #74 decides which one is canonical.
  It is decided (this repository); the README now points to the line in AGENTS.md, which a test keeps current.
+ .github/workflows/ci.yml, comment only: it said that python src/hexantk_v3.py always exits 0. Since #77 it exits 1 on a failure.
 
 C. Red first
  ROADMAP task closed, AGENTS.md line not yet updated:
