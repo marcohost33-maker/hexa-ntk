@@ -1,0 +1,136 @@
+JSON checkpoints of src/hexantk_v3.py: local gate log, 2026-12-26.
+Measured at commit a688789a9770355b3fbc9b376302f0b0ac4c3c79, engine blob c0a2ed64a37796261546c181ef13c2abc9bf234e. Windows 11, Python 3.12.10, numpy 2.5.3, torch 2.6.0+cpu.
+The commit that adds this file changes only README and ROADMAP besides it.
+
+A. The same calls on both ranks (R0 main, R1 another rank)
+ before (2da1f55, first part of this change):
+ RANKS DIFFER    '10**4300 in list'                    R0 'ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_dig' | R1 'not saved (not_main)'
+ alike          'epoch=1.5 last'                      R0 'saved epoch=1 step=None' | R1 'not saved (not_main)'
+ RANKS DIFFER    'epoch=nan'                           R0 'ValueError: cannot convert float NaN to integer' | R1 'not saved (not_main)'
+ alike          "epoch='2'"                           R0 'saved epoch=2 step=None' | R1 'not saved (not_main)'
+ alike          'epoch=np.int64(3) last'              R0 'saved epoch=3 step=None' | R1 'not saved (not_main)'
+ RANKS DIFFER    "metric '../x'"                       R0 "FileNotFoundError: [WinError 3] Das System kann den angegebenen Pfad nicht finden: <path> | R1 'not saved (not_main)'
+ RANKS DIFFER    "metric 'a:b'"                        R0 "OSError: [WinError 87] Falscher Parameter: <path> | R1 'not saved (not_main)'
+ alike          "metric 'val/loss'"                   R0 'saved epoch=0 step=None' | R1 'not saved (not_main)'
+ RANKS DIFFER    "metric 'a'*245"                      R0 "OSError: [Errno 22] Invalid argument: <path> | R1 'not saved (not_main)'
+ RANKS DIFFER    "metric 'a'*246"                      R0 "OSError: [Errno 22] Invalid argument: <path> | R1 'not saved (not_main)'
+ now:
+ alike          '10**4300 in list'                    R0 "ValueError: model_state_dict['w'][0] is an integer of 14285 bits; a JSON checkpoint holds at most 2126" | R1 "ValueError: model_state
+ alike          'epoch=1.5 last'                      R0 'TypeError: epoch must be an integer, got 1.5' | R1 'TypeError: epoch must be an integer, got 1.5'
+ alike          'epoch=nan'                           R0 'TypeError: epoch must be an integer, got nan' | R1 'TypeError: epoch must be an integer, got nan'
+ alike          "epoch='2'"                           R0 "TypeError: epoch must be an integer, got '2'" | R1 "TypeError: epoch must be an integer, got '2'"
+ alike          'epoch=np.int64(3) last'              R0 'saved epoch=3 step=None' | R1 'not saved (not_main)'
+ alike          "metric '../x'"                       R0 "ValueError: metric_name '../x' is no part of a file name on every platform" | R1 "ValueError: metric_name '../x' is no part of a file
+ alike          "metric 'a:b'"                        R0 "ValueError: metric_name 'a:b' is no part of a file name on every platform" | R1 "ValueError: metric_name 'a:b' is no part of a file n
+ alike          "metric 'val/loss'"                   R0 "ValueError: metric_name 'val/loss' is no part of a file name on every platform" | R1 "ValueError: metric_name 'val/loss' is no part o
+ alike          "metric 'a'*245"                      R0 'saved epoch=0 step=None' | R1 'not saved (not_main)'
+ alike          "metric 'a'*246"                      R0 'ValueError: metric_name is too long: best_<metric_name>.json has more than 255 bytes' | R1 'ValueError: metric_name is too long: best
+
+B. Red first
+ test_operator_mutants.TestRun.test_a_script_outside_the_toolkit_is_measured_by_the_tests_named is red on main 7f85fcb on Windows for two
+ reasons: without os.fork nothing records executed lines (executed is None, not True), and under load the 3 s limit is too short for a new
+ interpreter ('TIMEOUT' != 'SURVIVED'). Both reproduced on the unchanged tree; with a 60 s limit only the first remains.
+ Undoing each new guard turns the test named for it red: 12/12 by an assertion (run DK-20261226T093854-21af5a09944e).
+
+C. Mutants of the engine (scripts/mutation_probe.py, 56 of 742; 27 new, 3 adapted): 56 run and killed
+ part 0: 14/14 killed, 1 by ERROR only, exit 0
+ part 1: 14/14 killed, 2 by ERROR only, exit 0
+ part 2: 14/14 killed, 1 by ERROR only, exit 0
+ part 3: 14/14 killed, 1 by ERROR only, exit 0
+ The other mutants were not run again; no toolkit module changed.
+
+D. Cost, old engine (main) -> new, median of 7
+ 1e6 floats, one list    save        2.15 s ->   2.09 s  x0.97
+ 1e6 floats, one list    load        1.11 s ->   1.31 s  x1.18
+ 1e6 ints, one list      save        0.44 s ->   0.49 s  x1.11
+ 1e6 ints, one list      load        0.59 s ->   0.84 s  x1.41
+ 1e5 small objects       save        0.36 s ->   0.37 s  x1.02
+ 1e5 small objects       load        0.28 s ->   0.79 s  x2.78
+
+E. Toolkit tests: 47 of 47 modules, 2287 of the 2289 discovered tests, 0 failed; 47 skips
+ (GINO backend, os.fork and other POSIX parts, the right to create symlinks, CUDA, PyYAML). The other 2 are two classes of
+ test_ddp_hex_v3 that skip as a whole here and belong to the DETAIL step in F.
+ One process per module (test_e1d_pilot_oracle: one per class), command as in ci.yml: coverage run -m unittest, from the repo root, with
+ HEXANTK_REQUIRE_PR91_COMMIT=1. tests / skipped / seconds:
+ test_abstain_gate_hex_v3                       116   0     9
+ test_actions_supply_chain                       16   0    10
+ test_benchmark_hex_v3                           82   0     9
+ test_checkpoint_integration_hex_v3             114   7    34
+ test_ci_parity                                  50   1    10
+ test_dataloader_utils_hex_v3                    10   0    12
+ test_dataset_split_hex_v3                       91   0    15
+ test_ddp_hex_v3                                185   2   172
+ test_distributed_checkpoint_bundle_v1           17   1     2
+ test_e1d_pilot_oracle                           56   0  2035
+ test_ema_hex_v3                                 27   0    17
+ test_engine_hex_v3                              59   0    59
+ test_extract_pr91_source_evidence_v1             9   0     6
+ test_failure_signature_hex_v3                    6   0     1
+ test_gino_adapter_hex_v3                        39   7     8
+ test_gino_training_hex_v3                       48   9    88
+ test_heat_operator_task_hex_v3                  38   0    18
+ test_hex_fv_solver_hex_v3                       91   0    18
+ test_hex_timestep_contract                      64   1   334
+ test_linear_baseline_hex_v3                     32   0    63
+ test_mid_epoch_resume_hex_v3                    22   0   360
+ test_ntk_trajectory_hex_v3                      85   0    53
+ test_operator_adapter_hex_v3                    37   0    18
+ test_operator_mutants                           53  12    79
+ test_param_ntk_hex_v3                           21   0     6
+ test_patch_synthetic_cost_oracle_v1              9   0     8
+ test_phase1_envelope_hex_v3                     32   0     6
+ test_phase1_protocol_hex_v3                    204   0   853
+ test_phase1_r4_preparation                      30   1    10
+ test_preapproval_budget_hex_v3                  24   0     1
+ test_preapproval_pr91_contract_v2               58   0     1
+ test_preregistration_candidate_hex_v3            9   0     5
+ test_r5_full_snapshot                           28   2    51
+ test_r5_real_pr91_replay                        16   0    14
+ test_r5_torch_guard_semantics                    5   0    32
+ test_reference_case_hex_v3                      75   0    48
+ test_reference_oracle_source_binding             5   0     2
+ test_reference_spec_hex_v3                      37   0     1
+ test_resume_utils_cov_hex_v3                    21   0    12
+ test_resume_utils_hex_v3                        37   0    18
+ test_runner_hex_v3                             143   0   180
+ test_spectral_audit_hex_v3                      54   1    13
+ test_spectral_audit_oracles_hex_v3              13   0    13
+ test_stress_hex_v3                              35   0     1
+ test_verify_sources_gate                        34   3     6
+ test_warmstart_utils_cov_hex_v3                 28   0    13
+ test_warmstart_utils_hex_v3                     22   0     9
+
+F. The other steps of ci.yml
+ All checks passed!
+ ruff check src scripts: exit 0
+ python -m compileall src: exit 0
+ [VERIFY-SOURCES] 74 Toolkit-Eintraege + 22 Spec-Eintraege + 31 Script-Eintraege | Dateiliste: git (127 Dateien) | PASS
+ python scripts/verify_sources.py: exit 0
+ [ENGINE-GATE] doctests 52/52 | selftests_ok=True | overall=PASS
+ python scripts/engine_gate.py: exit 0
+ [ci_local] parity: 60 workflow commands, 0 finding(s)
+ python scripts/ci_local.py --check-parity: exit 0
+ TOTAL                                           8808     56   3344     39    99%
+ python -m coverage report (all 53 parts combined, fail_under 87): exit 0
+ == OPENBLAS_CORETYPE=Prescott
+ Ran 166 tests in 132.157s
+ OK
+ exit 0
+ == OPENBLAS_CORETYPE=Sandybridge
+ Ran 166 tests in 170.550s
+ OK
+ exit 0
+ == OPENBLAS_CORETYPE=Haswell
+ Ran 166 tests in 142.871s
+ OK
+ exit 0
+ == OPENBLAS_CORETYPE=Zen
+ Ran 166 tests in 81.341s
+ OK
+ exit 0
+ == TORCH_DISTRIBUTED_DEBUG=DETAIL
+ Ran 104 tests in 100.476s
+ OK
+ exit 0
+
+Not run: the GINO step of the gate job (needs the optional neuraloperator backend, not installed here), the evidence lanes, Linux, CUDA.
