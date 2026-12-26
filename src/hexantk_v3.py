@@ -79,6 +79,7 @@ import json
 import logging
 import math
 import numbers
+import operator
 import os
 import re
 import tempfile
@@ -205,8 +206,11 @@ class AtomicCheckpointWriter:
         target_path = Path(target_path)
         target_path.parent.mkdir(parents=True, exist_ok=True)
         # tempfile in SAME directory as target (needed for os.replace atomicity)
+        prefix = target_path.name + "."
+        if len(os.fsencode(prefix)) > 230:  # a name has 255 bytes; mkstemp and ".tmp" add 12
+            prefix = ".ckpt-"
         fd, tmp_path = tempfile.mkstemp(
-            prefix=target_path.name + ".", suffix=".tmp",
+            prefix=prefix, suffix=".tmp",
             dir=str(target_path.parent),
         )
         try:
@@ -286,8 +290,8 @@ def build_resume_payload(
         "checkpoint_semantics": "resume_full",
         "version": __version__,
         "module_hash": module_hash(),
-        "epoch": int(epoch),
-        "global_step": int(global_step),
+        "epoch": _exact_counter(epoch, "epoch"),
+        "global_step": _exact_counter(global_step, "global_step"),
         "model_state_dict": model_state_dict,
         "optimizer_state_dict": optimizer_state_dict,
     }
@@ -396,21 +400,30 @@ class BestCheckpointPolicy:
 # One character beyond U+FFFF, held as two: JSON writes both alike.
 _SPLIT_CHARACTER = re.compile(r"[\ud800-\udbff][\udc00-\udfff]")
 
+# Python turns an int into text and back only up to a limit that every process
+# sets for itself, never below 640 digits. 2126 bits are at most 640 digits, so
+# no rank and no reader refuses what another one wrote.
+_JSON_INT_BITS = 2126
+
 
 def _require_json_state(value: Any, where: str) -> None:
     """Raise unless a JSON file gives ``value`` back as it is.
 
     TypeError for a type or key JSON has no word for, ValueError for a value
     it has none for: NaN and infinity (Python writes them, but they are not
-    JSON), and a character split into two surrogates (it comes back as one,
+    JSON), an integer of more than 640 digits (Python may refuse to write or
+    read it), and a character split into two surrogates (it comes back as one,
     and as a key it can then collide with another).
 
     The ``_raw`` checkpoints once wrote ``str(value)`` for everything JSON has
     no word for: a tensor became its printed text, shortened to "..." above
     about 1000 values, and the report said ``saved: True``. A key that is not a
     string becomes one: the state of a torch optimizer (keys 0, 1, ...) then
-    loads without an error and without its momentum. A tuple comes back as a
-    list, the one conversion that is accepted.
+    loads without an error and without its momentum.
+
+    Accepted although the type changes, because the content stays: a tuple
+    comes back as a list, and a subclass as its base (numpy.float64 as float,
+    an IntEnum as int, a namedtuple as list, an OrderedDict as dict).
 
     >>> _require_json_state({"w": [1.0, None, (True, "a")]}, "state")
     >>> _require_json_state({"state": {0: 1.0}}, "state")
@@ -422,9 +435,15 @@ def _require_json_state(value: Any, where: str) -> None:
         ...
     ValueError: state['w'][1] is nan; a JSON checkpoint holds finite numbers only
     """
-    if value is None or isinstance(value, int):  # bool is an int
+    if value is None:
         return
-    if isinstance(value, float):
+    if isinstance(value, int):  # bool is an int
+        if int.bit_length(value) > _JSON_INT_BITS:
+            raise ValueError(
+                f"{where} is an integer of {int.bit_length(value)} bits; a JSON "
+                f"checkpoint holds at most {_JSON_INT_BITS} (640 digits)"
+            )
+    elif isinstance(value, float):
         if not math.isfinite(value):
             raise ValueError(
                 f"{where} is {value}; a JSON checkpoint holds finite numbers only"
@@ -448,8 +467,12 @@ def _require_json_state(value: Any, where: str) -> None:
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             # numbers first: the path is text that only an error needs
-            if not (math.isfinite(item) if isinstance(item, float) else isinstance(item, int)):
-                _require_json_state(item, f"{where}[{index}]")
+            if isinstance(item, float):
+                if math.isfinite(item):
+                    continue
+            elif isinstance(item, int) and int.bit_length(item) <= _JSON_INT_BITS:
+                continue
+            _require_json_state(item, f"{where}[{index}]")
     else:
         raise TypeError(
             f"{where} is a {type(value).__module__}.{type(value).__qualname__}; "
@@ -463,10 +486,53 @@ def _unique_fields(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
     """Build a JSON object; json.load alone keeps the last of two equal keys."""
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        names = [name for name, _ in pairs]
-        twice = next(name for name in names if names.count(name) > 1)
+        seen = set()
+        for twice, _ in pairs:
+            if twice in seen:
+                break
+            seen.add(twice)
         raise ValueError(f"duplicate field {twice!r} in JSON checkpoint")
     return fields
+
+
+def _exact_counter(value: Any, name: str) -> int:
+    """Return an integer (a NumPy integer too) as int; TypeError for the rest.
+
+    ``int(value)`` made epoch 1 of 1.5 and epoch 2 of "2".
+    """
+    try:
+        number = operator.index(value)
+    except TypeError:
+        number = None
+    if number is None or isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer, got {value!r}")
+    _require_json_state(number, name)
+    return number
+
+
+def _require_counter_fields(payload: Dict[str, Any]) -> None:
+    """ValueError unless epoch and global_step, where a payload has them, are integers."""
+    for name in ("epoch", "global_step"):
+        value = payload.get(name, 0)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be an integer, got {value!r}")
+
+
+def _require_file_label(label: Any) -> None:
+    """Raise unless ``best_<label>.json`` is one file name on every platform.
+
+    Only the main rank opens the file: a name that fails there, or that leads
+    out of the directory ("a/../../x"), has to be refused before. Reserved
+    names (CON) and a dot or space at the end are harmless between the fixed
+    prefix and suffix. The length counts UTF-8 bytes: 255 on Linux, and never
+    fewer than the UTF-16 units Windows counts.
+    """
+    if type(label) is not str:  # a str enum would print another name than JSON writes
+        raise TypeError(f"metric_name must be a str, got {label!r}")
+    if not label.strip() or re.search(r'[\x00-\x1f<>:"/\\|?*\ud800-\udfff]', label):
+        raise ValueError(f"metric_name {label!r} is no part of a file name on every platform")
+    if len(f"best_{label}.json".encode("utf-8")) > 255:
+        raise ValueError("metric_name is too long: best_<metric_name>.json has more than 255 bytes")
 
 
 class CheckpointIntegrationManager:
@@ -529,12 +595,16 @@ class CheckpointIntegrationManager:
         ``metric_value`` is not a finite real number (issue #129): a NaN
         first observation became the best and then blocked every later one.
         TypeError or ValueError, likewise on every rank, if JSON does not give
-        a state back. A refusal leaves an existing file and the best as they are.
+        a state back, ``epoch`` is no integer, or ``metric_name`` is no part of
+        a file name on every platform (``val/loss``, ``a:b``). A refusal leaves
+        an existing file and the best as they are.
         """
         _require_json_state(model_state_dict, "model_state_dict")
         _require_json_state(extra, "extra")
         _require_json_state(ema_state_dict, "ema_state_dict")
         _require_json_state(metric_name, "metric_name")
+        _require_file_label(metric_name)
+        epoch = _exact_counter(epoch, "epoch")
         metric_value = _finite_metric_value(metric_value)
         if not self.is_main_process:
             return {"saved": False, "path": None, "is_improvement": False,
@@ -552,7 +622,7 @@ class CheckpointIntegrationManager:
             "module_hash": module_hash(),
             "metric_name": metric_name,
             "metric_value": float(metric_value),
-            "epoch": int(epoch),
+            "epoch": epoch,
             "model_state_dict": model_state_dict,
         }
         if extra is not None:
@@ -564,7 +634,7 @@ class CheckpointIntegrationManager:
         blob = json.dumps(payload, allow_nan=False).encode("utf-8")
         self.writer.save_bytes_atomic(blob, target)
         self._best_metric[metric_name] = float(metric_value)
-        self._best_epoch[metric_name] = int(epoch)
+        self._best_epoch[metric_name] = epoch
         return {"saved": True, "path": str(target),
                 "is_improvement": True, "best_metric": metric_value}
 
@@ -574,9 +644,10 @@ class CheckpointIntegrationManager:
         """Save the latest model (overwrite); semantically distinct from resume.
 
         TypeError or ValueError on every rank if JSON does not give the state
-        back; an existing file then stays as it is.
+        back or ``epoch`` is no integer; an existing file then stays as it is.
         """
         _require_json_state(model_state_dict, "model_state_dict")
+        epoch = _exact_counter(epoch, "epoch")
         if not self.is_main_process:
             return {"saved": False, "reason": "not_main"}
         payload = {
@@ -584,7 +655,7 @@ class CheckpointIntegrationManager:
             "checkpoint_semantics": "last_model_only",
             "version": __version__,
             "module_hash": module_hash(),
-            "epoch": int(epoch),
+            "epoch": epoch,
             "model_state_dict": model_state_dict,
         }
         target = self.output_dir / "last.json"
@@ -597,10 +668,13 @@ class CheckpointIntegrationManager:
     ) -> Dict[str, Any]:
         """Save a pre-built resume payload. Must have correct semantics tag.
 
-        Both refusals (tag, content that JSON does not give back) come on
-        every rank: one rank that raises alone leaves the others waiting for
-        it. An existing file then stays as it is.
+        Every refusal (no dict, another tag, content that JSON does not give
+        back, an epoch or global_step that is no integer) comes on every rank:
+        one rank that raises alone leaves the others waiting for it. An
+        existing file then stays as it is.
         """
+        if not isinstance(resume_payload, dict):
+            raise TypeError(f"resume_payload must be a dict, got {type(resume_payload).__name__}")
         sem = resume_payload.get("checkpoint_semantics")
         if sem != "resume_full":
             raise ValueError(
@@ -608,6 +682,7 @@ class CheckpointIntegrationManager:
                 f"'resume_full' (use build_resume_payload)"
             )
         _require_json_state(resume_payload, "resume_payload")
+        _require_counter_fields(resume_payload)  # no conversion here: a NumPy integer was refused above
         if not self.is_main_process:
             return {"saved": False, "reason": "not_main"}
         target = self.output_dir / "resume_last.json"
@@ -626,8 +701,9 @@ class CheckpointIntegrationManager:
         (to look at a file of unknown kind).
 
         ValueError also for a file that no ``save_*_raw`` writes: not UTF-8,
-        not an object, a field given twice, or a number that is not finite
-        (NaN, Infinity, or a decimal beyond binary64 such as 1e9999).
+        not an object, a field given twice, a number that is not finite (NaN,
+        Infinity, or a decimal beyond binary64 such as 1e9999), an integer of
+        more than 640 digits, or an epoch or global_step that is no integer.
         """
         with open(checkpoint_path, "r", encoding="utf-8") as f:
             payload = json.load(f, object_pairs_hook=_unique_fields)
@@ -637,6 +713,7 @@ class CheckpointIntegrationManager:
             )
         for name, value in payload.items():
             _require_json_state(value, name)
+        _require_counter_fields(payload)
         sem = payload.get("checkpoint_semantics")
         if expected_semantics is not None and sem != expected_semantics:
             raise ValueError(

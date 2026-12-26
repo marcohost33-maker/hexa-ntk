@@ -638,6 +638,8 @@ class TestOrder(unittest.TestCase):
 class TestRun(unittest.TestCase):
     """The whole script on a throw-away repo whose module has one mutant of every verdict."""
 
+    # without fork every mutant starts an interpreter: on a busy Windows machine that alone took over 3 s
+    SECONDS = (3.0, 0.0) if hasattr(os, "fork") else (20.0, 0.0)
     MODULE = """\
         LIMIT = 3
         TABLE = [0][:LIMIT] or [][0]
@@ -693,7 +695,7 @@ class TestRun(unittest.TestCase):
     def _statuses(self, *args: str) -> dict[tuple[int, str], str]:
         report = self.repo / "out.json"
         before = {p: p.read_bytes() for p in (self.repo / "src").rglob("*.py")}
-        with mock.patch.object(om, "_LIMIT", (3.0, 0.0)):
+        with mock.patch.object(om, "_LIMIT", self.SECONDS):
             code, out = self._main("--jobs", "2", "--json", str(report), *args)
         self.assertEqual(code, 0, out)
         self.assertEqual({p: p.read_bytes() for p in (self.repo / "src").rglob("*.py")}, before)
@@ -1704,14 +1706,15 @@ class TestRun(unittest.TestCase):
         self.assertIn("import mini\n", text)
         (toolkit / "test_gate_script.py").write_text(text.replace("import mini\n", loaded), encoding="utf-8")
         before, report = script.read_bytes(), self.repo / "out.json"
-        with mock.patch.object(om, "_LIMIT", (3.0, 0.0)), contextlib.redirect_stdout(io.StringIO()) as out:
+        with mock.patch.object(om, "_LIMIT", self.SECONDS), contextlib.redirect_stdout(io.StringIO()) as out:
             code = om.main(["scripts/gate", "--tests", "test_gate_script", "--jobs", "2", "--json", str(report)])
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual(script.read_bytes(), before)
         rows = json.loads(report.read_text(encoding="utf-8"))["mutants"]
         self._check({(m["line"], m["mutated"]): m["status"] for m in rows})
-        # the lines each test executes were recorded for this file too
-        self.assertEqual({m["executed"] for m in rows if m["line"] == 9}, {True})
+        # the lines each test executes were recorded for this file too; only the forked process records them
+        recorded = True if hasattr(os, "fork") else None
+        self.assertEqual({m["executed"] for m in rows if m["line"] == 9}, {recorded})
         self.assertIn("SURVIVED scripts/gate.py:9:", out.getvalue())
 
     def test_bad_calls(self) -> None:

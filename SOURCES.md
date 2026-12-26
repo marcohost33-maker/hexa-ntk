@@ -1351,3 +1351,6 @@
 | C806281C4528454B | 2026-12-25 15:03 | src/toolkit | the recorded engine mirror state (AGENTS.md, ROADMAP) follows the engine: test_hex_timestep_contract.py |
 | C7274158FDA70217 | 2026-12-26 01:47 | src/toolkit | JSON checkpoints: what is not finite, given twice, split or no object is refused and files stay, the rest comes back to the bit: test_engine_hex_v3.py |
 | 72B9221B605FA850 | 2026-12-26 01:41 | scripts | 723 mutants (+8, one adapted): JSON checkpoints of the engine: mutation_probe.py |
+| 2988FDBD89A2BF57 | 2026-12-26 10:23 | scripts | 742 mutants (+27 to main, three adapted): integers, counters, metric names, long file names and UTF-8 of the JSON checkpoints: mutation_probe.py |
+| 66B068032C2A6AE2 | 2026-12-26 10:22 | src/toolkit | JSON checkpoints: integers beyond 640 digits, counters that are none and metric names that are no file name are refused on every rank: test_engine_hex_v3.py |
+| EE7C02B54B20E363 | 2026-12-26 10:21 | src/toolkit | without fork nothing records executed lines, and 3 s are too short for a new interpreter per mutant: test_operator_mutants.py |
