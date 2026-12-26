@@ -34,9 +34,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   _Kosten:_ Laden dauert je nach Form des Zustands das 1,2- bis 2,8-Fache; Speichern aendert sich kaum.
   _Evidenz:_ `results/2026-12-26_json-checkpoints_local-gate.log`.
 
-- [ ] **Engine nach coworker-dde spiegeln (Folge der JSON-Checkpoints 2026-12-26).** `src/hexantk_v3.py` hat hier Blob c0a2ed6, in
+- [x] **Engine nach coworker-dde spiegeln (Folge der JSON-Checkpoints 2026-12-26).** `src/hexantk_v3.py` hatte hier Blob c0a2ed6, in
   coworker-dde e17cd75. Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
-  Eigenes Repo, eigener PR, eigener Entscheid.
+  Eigenes Repo, eigener PR, eigener Entscheid. **Erledigt 2026-12-26:** coworker-dde #65 ist gemergt (2bbb357), beide `main` tragen Blob
+  c0a2ed6. _Evidenz:_ `results/2026-12-26_engine-mirror_local-gate.log`.
 
 - [x] **Ueberlebende Mutanten gemessen statt nur gelesen (`operator_mutants.py --explain`), lokale CI-Kette selbst getestet
   (2026-12-25).** Kritische Durchsicht des eigenen Berichts zu #143. Dessen Satz, kein Ueberlebender verdecke eine fehlende Pruefung, war gelesen,

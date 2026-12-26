@@ -69,8 +69,8 @@ jobs:
           # torch 2.6.0 = vom Engine-Header geforderte SoTA-Baseline.
           pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
       - name: engine doctests + selftests
-        # Wrapper statt `python src/hexantk_v3.py`: letzteres exitet immer 0
-        # (Rueckgabewert ungenutzt). engine_gate.py exitet != 0 bei Fehlern.
+        # Wrapper statt `python src/hexantk_v3.py`: engine_gate.py prueft
+        # zusaetzlich, dass ueberhaupt etwas geprueft wurde (python -O).
         run: python scripts/engine_gate.py
       - name: fetch the real PR #91 commit for the R5 replay
         # PR #91 was squash-merged: its pinned commit is reachable only from refs/pull/91/head, so

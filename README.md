@@ -384,8 +384,8 @@ mit SHA-256 gepinnt und mit `scripts/verify_sources.py` nachpruefbar.
 
 ## Verwandte Repos
 
-`coworker-dde` haelt eine weitere Kopie der v3-Engine (die Kopien sind auseinandergelaufen;
-welche kanonisch ist, entscheidet Issue #74);
+`coworker-dde` haelt eine Kopie der v3-Engine (`src/hexantk_v3.py`). Dieses Repo ist kanonisch (Issue #74);
+welche Fassung die Kopie traegt, steht in `AGENTS.md`, Zeile „Engine-Spiegel“;
 `HQST`, `hex-hqst`, `u2-dualspec`, `u6-bifurcation` gehoeren zur selben Serie.
 **Diese Repos sind privat und von aussen nicht erreichbar.** Oeffentlich zugaenglich ist
 aus der Serie nur [`phi-hex`](https://github.com/marcohost33-maker/phi-hex).
