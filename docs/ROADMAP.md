@@ -22,7 +22,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
-- [ ] **JSON-Checkpoints der Engine: was geschrieben wird, kommt bedeutungsgleich zurueck (2026-12-26).**
+- [x] **JSON-Checkpoints der Engine: was geschrieben wird, kommt bedeutungsgleich zurueck (2026-12-26).**
   _Speichern:_ NaN und Infinity gingen als `NaN` und `Infinity` in die Datei, was kein JSON ist. Ein Zeichen jenseits von U+FFFF, das als zwei
   Surrogate im Text steht, kam als eines zurueck; als Schluessel fiel es mit einem anderen zusammen und ein Eintrag fehlte. Beides ist jetzt
   `ValueError` mit der Stelle im Zustand, auf jedem Rang, auch im Namen der Metrik; die vorhandene Datei und der gemerkte Bestwert bleiben.
@@ -32,8 +32,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   _Laden:_ `load_raw` lehnt doppelte Felder, nicht endliche Zahlen (auch `1e9999`), dieselben ganzen Zahlen und Zaehler und eine Datei ohne
   Objekt auf oberster Ebene ab und liest auf jeder Plattform UTF-8. Aeltere Dateien mit NaN, Infinity oder doppelten Feldern laden nicht mehr.
   _Kosten:_ Laden dauert je nach Form des Zustands das 1,2- bis 2,8-Fache; Speichern aendert sich kaum.
-  _Evidenz:_ `results/2026-12-26_json-checkpoints_local-gate.log`. Offen, darum noch nicht abgehakt: 14 der 56 Engine-Mutanten, die
-  FV-Suiten unter den OpenBLAS-Kernen und die DDP-Klassen unter `TORCH_DISTRIBUTED_DEBUG=DETAIL`.
+  _Evidenz:_ `results/2026-12-26_json-checkpoints_local-gate.log`.
 
 - [ ] **Engine nach coworker-dde spiegeln (Folge der JSON-Checkpoints 2026-12-26).** `src/hexantk_v3.py` hat hier Blob c0a2ed6, in
   coworker-dde e17cd75. Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.

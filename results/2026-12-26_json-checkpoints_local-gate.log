@@ -32,11 +32,11 @@ B. Red first
  interpreter ('TIMEOUT' != 'SURVIVED'). Both reproduced on the unchanged tree; with a 60 s limit only the first remains.
  Undoing each new guard turns the test named for it red: 12/12 by an assertion (run DK-20261226T093854-21af5a09944e).
 
-C. Mutants of the engine (scripts/mutation_probe.py, 56 of 742; 27 new, 3 adapted): 42 run and killed
+C. Mutants of the engine (scripts/mutation_probe.py, 56 of 742; 27 new, 3 adapted): 56 run and killed
  part 0: 14/14 killed, 1 by ERROR only, exit 0
  part 1: 14/14 killed, 2 by ERROR only, exit 0
  part 2: 14/14 killed, 1 by ERROR only, exit 0
- part 3: OPEN, not run yet (14 mutants)
+ part 3: 14/14 killed, 1 by ERROR only, exit 0
  The other mutants were not run again; no toolkit module changed.
 
 D. Cost, old engine (main) -> new, median of 7
@@ -112,7 +112,25 @@ F. The other steps of ci.yml
  python scripts/ci_local.py --check-parity: exit 0
  TOTAL                                           8808     56   3344     39    99%
  python -m coverage report (all 53 parts combined, fail_under 87): exit 0
- OPEN, not run yet: test_hex_fv_solver_hex_v3 and test_reference_case_hex_v3 under the OpenBLAS kernels Prescott, Sandybridge,
- Haswell and Zen, and the multi-rank classes of test_ddp_hex_v3 under TORCH_DISTRIBUTED_DEBUG=DETAIL
+ == OPENBLAS_CORETYPE=Prescott
+ Ran 166 tests in 132.157s
+ OK
+ exit 0
+ == OPENBLAS_CORETYPE=Sandybridge
+ Ran 166 tests in 170.550s
+ OK
+ exit 0
+ == OPENBLAS_CORETYPE=Haswell
+ Ran 166 tests in 142.871s
+ OK
+ exit 0
+ == OPENBLAS_CORETYPE=Zen
+ Ran 166 tests in 81.341s
+ OK
+ exit 0
+ == TORCH_DISTRIBUTED_DEBUG=DETAIL
+ Ran 104 tests in 100.476s
+ OK
+ exit 0
 
 Not run: the GINO step of the gate job (needs the optional neuraloperator backend, not installed here), the evidence lanes, Linux, CUDA.
