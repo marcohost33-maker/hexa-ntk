@@ -1,0 +1,22 @@
+Mirror of src/hexantk_v3.py in coworker-dde, state after coworker-dde #65: local gate log, 2026-12-26. Linux container, CPU only.
+Python 3.12.3, numpy 2.5.3.
+
+A. Both main branches hold the same file
+ git rev-parse origin/main:src/hexantk_v3.py in both repositories: blob c0a2ed64a37796261546c181ef13c2abc9bf234e
+ (hexa-ntk 03c3112, coworker-dde 2bbb357). coworker-dde #65 was made by another agent; checked here independently:
+ python tools/check_src_bundle.py --upstream in coworker-dde: 10 of 10 lines CONFIRMED.
+
+B. Records here
+ AGENTS.md, line "Engine-Spiegel": coworker-dde blob e17cd75 -> c0a2ed6. ROADMAP task closed.
+ README.md, "Verwandte Repos": it still said that the copies differ and that issue #74 decides which one is canonical.
+ It is decided (this repository); the README now points to the line in AGENTS.md, which a test keeps current.
+
+C. Red first
+ ROADMAP task closed, AGENTS.md line not yet updated:
+ "coworker-dde holds another blob and the ROADMAP has no open task to mirror the engine", FAILED (failures=1).
+
+D. Green
+ unittest test_hex_timestep_contract.TestDocsContract: Ran 21 tests, OK
+ scripts/verify_sources.py: 74 + 22 + 31 entries, 127 files, PASS
+ python src/hexantk_v3.py: Doctests: 52/52 PASS, Results: 26/26 PASS, exit 0
+Not run here: the whole toolkit suite (no code changed; CI runs it), Windows, CUDA.
