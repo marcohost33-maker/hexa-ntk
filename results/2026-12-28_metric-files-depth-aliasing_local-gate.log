@@ -39,8 +39,10 @@ F. Tests, in parts, on Windows
  test_[a-e] without test_ddp_hex_v3: 656 OK, run module by module
  test_[f-g]: 93 OK | test_h: 197, one failure (README line count of the engine, corrected, OK since) | test_[l-o]: 229 OK | test_p: 387 OK |
  test_[q-z]: 553 OK
- NOT RUN TO ITS END: test_ddp_hex_v3 (187 tests; stopped after 20 minutes together with the modules before it). No coverage figure for the same
- reason. No Linux and no macOS run.
+ test_ddp_hex_v3: 187 tests, run class by class at 75bfb76: 185 OK, 2 skipped (TestCollectiveOrderCheck and its form with three ranks run
+ only under TORCH_DISTRIBUTED_DEBUG=DETAIL, a CI step of its own). A first run of the whole module had been stopped after 20 minutes.
+ Coverage of src/toolkit over all parts: 99 % (gate 87). Five modules of test_[a-e] had first run without it and were run again with it.
+ No Linux and no macOS run.
  engine_gate: 53/53 doctests, selftests OK | ruff check src scripts: 0 | verify_sources: PASS | ci_local --check-parity: 60 commands, 0 findings
 
 G. Seen and not changed: relative_h1_seminorm squares without scaling. Prediction 1.01 u for the Lame mode (1,1) on N = 16, u scaled by s:
