@@ -702,7 +702,7 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
     def test_a_state_nested_too_deeply_is_refused_and_every_file_stays(self):
         # with a raised limit the check of every rank passed and the encoder of the main rank alone refused
         self.addCleanup(sys.setrecursionlimit, sys.getrecursionlimit())
-        sys.setrecursionlimit(20000)
+        sys.setrecursionlimit(8000)      # more costs memory without the guard: the path of the message grows by level
         ring = []
         ring.append(ring)
         self._assert_refused([
