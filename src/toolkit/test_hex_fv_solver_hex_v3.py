@@ -540,6 +540,7 @@ class TestPositivityGateIssue60(unittest.TestCase):
                             ({"kappa": 1.0, "dt": -1e-3, "steps": 1}, ValueError),
                             ({"kappa": 1.0, "dt": 1e-3, "steps": -1}, ValueError),
                             ({"kappa": 1.0, "dt": 1e-3, "steps": 1.5}, TypeError),
+                            ({"kappa": 1.0, "dt": 1e-3, "steps": True}, TypeError),
                             ({"kappa": 1.0, "dt": 1e-3, "steps": 1, "require_positivity": 1}, TypeError)):
             with self.subTest(kwargs=kwargs), self.assertRaises(exc):
                 explicit_euler_heat(u0, lat, **kwargs)
@@ -604,9 +605,57 @@ class TestCrankNicolson(unittest.TestCase):
         self.assertEqual(info, {"steps": 0, "cg_iterations": 0, "max_relative_residual": 0.0})
         for kwargs, exc in (({"kappa": 1.0, "dt": 0.0, "steps": 1}, ValueError),
                             ({"kappa": 1.0, "dt": 1e-3, "steps": -1}, ValueError),
+                            ({"kappa": 1.0, "dt": 1e-3, "steps": 1.5}, TypeError),
+                            ({"kappa": 1.0, "dt": 1e-3, "steps": True}, TypeError),
                             ({"kappa": -1.0, "dt": 1e-3, "steps": 1}, ValueError)):
             with self.subTest(kwargs=kwargs), self.assertRaises(exc):
                 crank_nicolson_heat(u0, lat, **kwargs)
+
+
+class TestTimeStepperInputs(unittest.TestCase):
+    """Shape, finiteness and magnitude of u0, for both time steppers."""
+
+    def setUp(self) -> None:
+        self.lat = triangle_hex_lattice(8)
+        self.u0 = 1.0 + np.random.default_rng(11).random(self.lat.num_nodes)
+        self.steppers = {
+            "euler": lambda u: explicit_euler_heat(u, self.lat, kappa=1.0, dt=1e-3, steps=5),
+            "crank_nicolson": lambda u: crank_nicolson_heat(u, self.lat, kappa=1.0, dt=1e-3, steps=5)[0],
+        }
+
+    def test_a_column_or_a_batch_is_not_a_field(self) -> None:
+        for name, step in self.steppers.items():
+            for u in (self.u0[:, None], self.u0[None], self.u0[:1]):
+                with self.subTest(stepper=name, shape=u.shape), self.assertRaisesRegex(ValueError, "must have shape"):
+                    step(u)
+
+    def test_non_finite_values_are_refused(self) -> None:
+        for name, step in self.steppers.items():
+            for bad in (np.nan, np.inf, -np.inf):
+                u = self.u0.copy()
+                u[3] = bad
+                with self.subTest(stepper=name, bad=bad), self.assertRaisesRegex(ValueError, "u0 must be finite"):
+                    step(u)
+
+    def test_the_schemes_are_linear_at_extreme_finite_scales(self) -> None:
+        for name, step in self.steppers.items():
+            reference = step(self.u0)
+            for scale in (1e-300, 1e300):
+                with self.subTest(stepper=name, scale=scale):
+                    try:
+                        got = step(scale * self.u0)
+                    except (ValueError, ConvergenceError) as exc:
+                        self.fail(f"a representable result was refused: {exc}")
+                    np.testing.assert_allclose(got / scale, reference, rtol=1e-11)
+
+    def test_an_overflowing_operator_is_refused(self) -> None:
+        # u0 is finite and the exact result is too (a stable step does not grow it), but L_c u overflows.
+        for name, step in self.steppers.items():
+            for scale in (1e306, 5e307):
+                with self.subTest(stepper=name, scale=scale), np.errstate(all="ignore"):
+                    self.assertTrue(np.all(np.isfinite(scale * self.u0)))
+                    with self.assertRaises(ValueError):
+                        step(scale * self.u0)
 
 
 class TestConjugateGradient(unittest.TestCase):

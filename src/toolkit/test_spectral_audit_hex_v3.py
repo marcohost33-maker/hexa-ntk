@@ -505,8 +505,11 @@ class TestResponses(unittest.TestCase):
             sa.semigroup_response([1.0], kappa=1.0, t=float("inf"))
         with self.assertRaises(ValueError):
             sa.crank_nicolson_response([1.0], kappa=1.0, dt=1.0, steps=0)
-        with self.assertRaises(TypeError):
-            sa.crank_nicolson_response([1.0], kappa=1.0, dt=1.0, steps=True)
+        with self.assertRaises(ValueError):
+            sa.crank_nicolson_response([1.0], kappa=1.0, dt=1.0, steps=-1)
+        for steps in (True, 1.5):
+            with self.subTest(steps=steps), self.assertRaises(TypeError):
+                sa.crank_nicolson_response([1.0], kappa=1.0, dt=1.0, steps=steps)
         with self.assertRaises(TypeError):
             sa.semigroup_response([1.0], kappa="1", t=1.0)
 

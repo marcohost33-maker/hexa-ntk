@@ -22,6 +22,15 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Randfaelle der T1-Metriken und der Zeitschrittverfahren getestet (2026-12-28).** Schrittzahl (0, -1, `True`, 1.5), Form (Spalte oder
+  Stapel gegen ein Feld), eine Null-Wahrheit im Stapel, NaN und Unendlich auf jeder Seite, Felder um 1e-300 und 1e300. +8 Tests, vier erweitert.
+  _Gefunden:_ `explicit_euler_heat` gab fuer endliche, sehr grosse Anfangswerte (ab 1e305 bei N = 64) NaN zurueck; jetzt `ValueError` wie bei
+  Crank-Nicolson. Alle anderen Faelle waren richtig oder stehen schon als Owner-Entscheid unten (`rel_h1` ohne Skalierung).
+  _Offen als Owner-Entscheid:_ `rel_h1` erkennt auf dem Torus eine konstante Wahrheit nur, wenn die Rundung mitspielt (1.0 ist `ValueError`,
+  0.1 gibt 1.5e7), und lehnt aus demselben Grund manche Vorhersage mit konstantem Versatz ab (N = 16, Versatz 1.0). Die Basis von T1 enthaelt
+  die Konstante nicht; betroffen sind fremde Wahrheiten und Vorhersagen mit exakt konstantem Fehler.
+  _Evidenz:_ `TestTimeStepperInputs`, `TestMetrics`, `TestResponses.test_invalid`.
+
 - [x] **Eine Datei je Metrik, gleiche Tiefe auf jedem Rang, kein aliasender T1-Datensatz (2026-12-28).**
   _Engine:_ `Loss` nach `loss` hatte einen eigenen Bestwert, unter Windows und macOS aber dieselbe Datei; der zweite Name ist jetzt auf jedem
   Rang `ValueError` (Gross/Klein, Unicode-Normalform, unsichtbare Zeichen). Zustaende mit mehr als 200 Ebenen ebenso; vorher lehnte bei
@@ -1305,8 +1314,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Offen
 
-- [ ] **Engine nach coworker-dde spiegeln (Folge von 2026-12-28).** `src/hexantk_v3.py` hat hier Blob 5d1ebda, in coworker-dde c0a2ed6.
+- [x] **Engine nach coworker-dde spiegeln (Folge von 2026-12-28).** `src/hexantk_v3.py` hatte hier Blob 5d1ebda, in coworker-dde c0a2ed6.
   Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
+  **Erledigt 2026-12-28:** coworker-dde #66 ist gemergt (ef3a0a4), beide `main` tragen Blob 5d1ebda.
 - [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
   (1) fuer T1 oder eine spaetere Phase uebernehmen (Vorregistrierungs-Nachtrag VOR jeder T1-Zahl) und mit welchem
   alpha; (2) Gruppen- und Strata-Definition (Geometrie-, Randbedingungsfamilie); (3) Merkmalsquelle (Eingabeparameter

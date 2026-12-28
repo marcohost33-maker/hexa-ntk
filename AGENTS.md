@@ -37,7 +37,7 @@ KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventio
   coworker-dde 1d2e5a0 nach coworker-dde #58); zwischen den beiden Merges trug coworker-dde noch 7b2c475.
   Mit #143 (Engine-Runde 2026-12-25: `_raw`-Checkpoints, `load_raw`, `OperatorContext`) aendert sich der Blob
   erneut; ab dessen Merge sind die Kopien ungleich, bis die Datei nach coworker-dde gespiegelt ist.
-  **Engine-Spiegel (vom Test geprueft):** hexa-ntk Blob `5d1ebda43d2e1fe75d051313c08280e0b03a5826`, coworker-dde Blob `c0a2ed64a37796261546c181ef13c2abc9bf234e` (gemessen 2026-12-28: hexa-ntk Zweig agent/hexa-1228, coworker-dde main 2bbb357; Spiegelung offen, gleich waren sie zuletzt auf hexa-ntk main 03c3112).
+  **Engine-Spiegel (vom Test geprueft):** hexa-ntk Blob `5d1ebda43d2e1fe75d051313c08280e0b03a5826`, coworker-dde Blob `5d1ebda43d2e1fe75d051313c08280e0b03a5826` (gemessen 2026-12-28: hexa-ntk main 28e9f85, coworker-dde main ef3a0a4 nach coworker-dde #66; gleich).
   Bei jeder Engine-Aenderung diese Zeile nachziehen (`git hash-object src/hexantk_v3.py`) und in `docs/ROADMAP.md` die Aufgabe
   „Engine nach coworker-dde spiegeln“ offen lassen, bis beide Blobs gleich sind.
 

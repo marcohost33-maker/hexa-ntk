@@ -133,6 +133,8 @@ forward-Euler step maps non-negative states to non-negative states.
   engine's sharp L2 bound `hex_cfl_max_dt(h, kappa, safety=1)` applies.
 - **Conductance array:** only the positivity bound of the assembled operator
   applies. The engine's L2 bound covers the constant-coefficient stencil only.
+- **Overflow (added 2026-12-28):** a finite `u0` so large that `L_c u` overflows
+  raises `ValueError`; the function never returns `inf` or `NaN`.
 
 **Crank-Nicolson** (`crank_nicolson_heat`, added for the Phase 1 baseline):
 
