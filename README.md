@@ -160,7 +160,7 @@ in `spec/`, offene Lint-/Test-Schuld in `docs/ROADMAP.md`.
 
 ## Kern
 
-- **Engine:** `src/hexantk_v3.py` (2058 Zeilen; Checkpoints, EMA-Policy, OOM-sicherer
+- **Engine:** `src/hexantk_v3.py` (2112 Zeilen; Checkpoints, EMA-Policy, OOM-sicherer
   Train-Step, Operator-Vertraege, 26 Selftests inline)
 - **Toolkit:** `src/toolkit/` — 26 Module + 47 Testmodule (Conformal-ABSTAIN-Gate, R5-Integritaetspruefung Phase 1 aus #91, DDP-Koordination, GINO-Training (Runner-Anbindung), Mid-Epoch-Resume, Parameter-NTK, NTK-Trajektorie, Benchmark, Checkpoint-Integration,
   Dataloader-Utils, Dataset-Split, EMA, Failure-Signature, Hex-FV-Loeser, Lineare POD-Ridge-Baseline,
