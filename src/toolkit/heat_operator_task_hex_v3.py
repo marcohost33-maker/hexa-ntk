@@ -193,14 +193,42 @@ def _sample_ids(sample_ids: Sequence[int]) -> List[int]:
     return ids
 
 
+def _modes_distinct_on_nodes(config: HeatOperatorTaskConfig, n: int) -> bool:
+    """Whether the nodes of lattice N tell every mode of the basis apart (spec section 2, exact integers).
+
+    Triangle: ``(m, n)`` with ``m + n < N`` are independent on the interior nodes; a mode with
+    ``m + n >= N`` is there zero or a mode of smaller eigenvalue, which the basis holds as well.
+    Torus: two waves agree on the nodes iff ``(p mod N, (p + 2 q) mod 2N)`` does, up to a common sign.
+    """
+    if config.domain == "triangle_dirichlet":
+        return all(mode.m + mode.n < n for mode in mode_basis(config))
+    seen = set()
+    for mode in mode_basis(config):
+        wave = (mode.p % n, (mode.p + 2 * mode.q) % (2 * n))
+        opposite = (-wave[0] % n, -wave[1] % (2 * n))
+        key = (min(wave, opposite), mode.parity)
+        if key in seen or (mode.parity == "sin" and wave == opposite):  # a sine that is zero on every node
+            return False
+        seen.add(key)
+    return True
+
+
 def generate_dataset(
     config: HeatOperatorTaskConfig, *, n: int, sample_ids: Sequence[int], dataset_seed: int
 ) -> Dict[str, Any]:
-    """Arrays u0, uT [S, M] and coefficients [S, K] for the given samples on lattice N, plus the manifest."""
+    """Arrays u0, uT [S, M] and coefficients [S, K] for the given samples on lattice N, plus the manifest.
+
+    ValueError for a lattice too coarse to tell the modes of the task apart: one ``u0``
+    would then belong to several ``u(T)``, and there is no operator to learn.
+    """
     if not isinstance(config, HeatOperatorTaskConfig):
         raise TypeError("config must be a HeatOperatorTaskConfig")
     ids = _sample_ids(sample_ids)
     lattice = _lattice(config, n)
+    if not _modes_distinct_on_nodes(config, lattice.n):
+        raise ValueError(
+            f"modes up to lambda_cutoff={float(config.lambda_cutoff)} alias on the n={lattice.n} {config.domain} "
+            "nodes: u0 there does not determine u(T); use a finer lattice or a smaller cutoff")
     coefficients = np.stack([sample_coefficients(config, dataset_seed, sid) for sid in ids])
     pairs = [evaluate_sample(config, a, lattice) for a in coefficients]
     data = {

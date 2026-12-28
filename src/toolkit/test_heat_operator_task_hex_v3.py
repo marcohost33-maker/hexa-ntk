@@ -141,6 +141,56 @@ class TestPriorAndTruth(unittest.TestCase):
         np.testing.assert_allclose(coarse["uT"], fine["uT"][:, rows], atol=1e-12)
 
 
+class TestAliasing(unittest.TestCase):
+    """The nodes have to tell the modes apart, or one u0 belongs to several u(T) (spec section 2)."""
+
+    @staticmethod
+    def _full_rank(config: HeatOperatorTaskConfig, n: int) -> bool:
+        """The oracle: rank of the sampled basis, without the integers the module decides by."""
+        lattice = triangle_hex_lattice(n) if config.domain == "triangle_dirichlet" else torus_hex_lattice(n)
+        phi = np.stack([mode.evaluate(lattice.coords) for mode in mode_basis(config)], axis=1)
+        return int(np.linalg.matrix_rank(phi)) == phi.shape[1]
+
+    def test_two_waves_with_the_same_nodes_have_another_future(self) -> None:
+        slow, fast = LameMode(1, 1), LameMode(33, 33)
+        for n in (16, 32):
+            coords = triangle_hex_lattice(n).coords
+            np.testing.assert_allclose(slow.evaluate(coords), fast.evaluate(coords), atol=1e-11)
+        coords = triangle_hex_lattice(34).coords                         # positive control: other nodes differ
+        self.assertGreater(np.max(np.abs(slow.evaluate(coords) - fast.evaluate(coords))), 1.0)
+        self.assertAlmostEqual(math.exp(-0.01 * slow.eigenvalue), 0.59074, places=5)
+        self.assertLess(math.exp(-0.01 * fast.eigenvalue), 1e-248)
+
+    def test_a_dataset_exists_exactly_where_the_sampled_basis_has_full_rank(self) -> None:
+        accepted = refused = 0
+        for domain, sizes in (("triangle_dirichlet", (*range(3, 13), 16)), ("torus_periodic", (4, 6, 8, 10, 12, 16))):
+            for cutoff in (60.0, 120.0, 200.0, 300.0, 473.0, 600.0, 1200.0, 2000.0, 5000.0):
+                config = HeatOperatorTaskConfig(domain=domain, lambda_cutoff=cutoff)
+                for n in sizes:
+                    with self.subTest(domain=domain, cutoff=cutoff, n=n):
+                        if self._full_rank(config, n):
+                            accepted += 1
+                            self.assertEqual(generate_dataset(config, n=n, sample_ids=[0], dataset_seed=1)["u0"].shape[0], 1)
+                        else:
+                            refused += 1
+                            with self.assertRaisesRegex(ValueError, f"alias on the n={n} {domain} nodes"):
+                                generate_dataset(config, n=n, sample_ids=[0], dataset_seed=1)
+        self.assertGreater(min(accepted, refused), 40)
+
+    def test_the_default_task_has_a_dataset_on_every_lattice_of_the_spec(self) -> None:
+        for config, smallest in ((TRI, 7), (TORUS, 8)):
+            for n in (smallest, 16, 32, 64, 128):
+                self.assertTrue(task._modes_distinct_on_nodes(config, n), (config.domain, n))
+            self.assertFalse(task._modes_distinct_on_nodes(config, smallest - (1 if config is TRI else 2)))
+
+    def test_a_manifest_of_an_aliased_dataset_does_not_verify(self) -> None:
+        with mock.patch.object(task, "_modes_distinct_on_nodes", return_value=True):
+            data = generate_dataset(TRI, n=6, sample_ids=[0], dataset_seed=1)
+            self.assertTrue(verify_dataset(data["manifest"], data)["integrity"])          # nothing else is wrong
+        with self.assertRaisesRegex(ValueError, "alias on the n=6 "):
+            verify_dataset(data["manifest"], data)
+
+
 class TestManifest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
