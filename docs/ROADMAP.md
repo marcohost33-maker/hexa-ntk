@@ -22,6 +22,15 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Eine Datei je Metrik, gleiche Tiefe auf jedem Rang, kein aliasender T1-Datensatz (2026-12-28).**
+  _Engine:_ `Loss` nach `loss` hatte einen eigenen Bestwert, unter Windows und macOS aber dieselbe Datei; der zweite Name ist jetzt auf jedem
+  Rang `ValueError` (Gross/Klein, Unicode-Normalform, unsichtbare Zeichen). Zustaende mit mehr als 200 Ebenen ebenso; vorher lehnte bei
+  angehobenem Rekursionslimit ab 3000 Ebenen (Windows, Python 3.12) Rang 0 allein ab. _T1:_ `generate_dataset` lehnt ein Gitter ab, auf dem
+  sich zwei Moden der Aufgabe an allen Knoten gleichen; alle Gitter der Spec bleiben erlaubt.
+  _Grenzen:_ ein neuer Manager kennt weder Bestwert noch Namen eines alten Ordners und ersetzt dessen Datei. Offen als Owner-Entscheid:
+  `rel_h1` hat anders als `rel_l2` und `rel_max` keine Skalierung (bei Feldern um 1e-162 kommt 0 statt 0,01 heraus).
+  _Evidenz:_ `results/2026-12-28_metric-files-depth-aliasing_local-gate.log`.
+
 - [x] **JSON-Checkpoints der Engine: was geschrieben wird, kommt bedeutungsgleich zurueck (2026-12-26).**
   _Speichern:_ NaN und Infinity gingen als `NaN` und `Infinity` in die Datei, was kein JSON ist. Ein Zeichen jenseits von U+FFFF, das als zwei
   Surrogate im Text steht, kam als eines zurueck; als Schluessel fiel es mit einem anderen zusammen und ein Eintrag fehlte. Beides ist jetzt
@@ -1296,6 +1305,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Offen
 
+- [ ] **Engine nach coworker-dde spiegeln (Folge von 2026-12-28).** `src/hexantk_v3.py` hat hier Blob 5d1ebda, in coworker-dde c0a2ed6.
+  Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
 - [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
   (1) fuer T1 oder eine spaetere Phase uebernehmen (Vorregistrierungs-Nachtrag VOR jeder T1-Zahl) und mit welchem
   alpha; (2) Gruppen- und Strata-Definition (Geometrie-, Randbedingungsfamilie); (3) Merkmalsquelle (Eingabeparameter
@@ -1309,7 +1320,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 - [ ] **Engine-Abdeckung als Gate? (Gesamtbericht 2026-10-27, HXB-09).** Gemessen, nicht gegated:
   Branch-Coverage `src/hexantk_v3.py` 86 % (Engine-Gate allein) / 87 % (mit Toolkit-Tests),
   `results/2026-10-27_gesamtbericht_local-gate.log`. Ob daraus ein eigener `fail_under` im CI wird
-  (eigene rcfile, die 95 %-Toolkit-Schwelle bleibt getrennt), entscheidet der Owner; jede CI-Aenderung
+  (eigene rcfile, die Toolkit-Schwelle `fail_under = 87` in `pyproject.toml` bleibt getrennt), entscheidet der Owner; jede CI-Aenderung
   kostet Laeufe.
 - [ ] **Reality Anchor Phase 1 (#60): Owner-Freigabe der Vorregistrierung.**
   `spec/PREREGISTRATION_PHASE1_v1.md` ist ein DRAFT mit den Entscheidungen D1-D8 (Aufgaben-Konfig,

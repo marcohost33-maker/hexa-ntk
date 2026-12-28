@@ -159,6 +159,8 @@ RCG = "test_reference_case_hex_v3.TestOperatorMutantGaps"
 CKR = "test_checkpoint_integration_hex_v3.TestReadableModelCheckpoints"
 PE = "test_hex_timestep_contract.TestMutationProbeEvidence"
 CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
+T1A = "test_heat_operator_task_hex_v3.TestAliasing"
+T1F = "test_a_dataset_exists_exactly_where_the_sampled_basis_has_full_rank"
 EN = "src/hexantk_v3.py"
 EG = "scripts/engine_gate.py"
 ENG = "test_hex_timestep_contract.TestEngineNanGates"
@@ -1638,9 +1640,47 @@ MUTANTS = (
     Mutant(EN, "            if not isinstance(key, str):\n", "            if False:\n", ENR,
            expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",
            "test_a_tensor_and_the_state_of_an_optimizer")),
-    Mutant(EN, "            _require_json_state(item, f\"{where}[{index}]\")\n",
-           "            if isinstance(item, dict):\n                _require_json_state(item, f\"{where}[{index}]\")\n",
+    Mutant(EN, "            _require_json_state(item, f\"{where}[{index}]\", depth + 1)\n",
+           "            if isinstance(item, dict):\n"
+           "                _require_json_state(item, f\"{where}[{index}]\", depth + 1)\n",
            ENR, expect=("test_refused_on_every_rank_and_nothing_is_written_or_remembered",)),
+    # 2026-12-28: a nesting that the encoder of the main rank alone refuses; two metric names of one file
+    Mutant(EN, "    elif depth >= _JSON_DEPTH and", "    elif depth > _JSON_DEPTH and", ENR,
+           expect=("test_a_state_nested_too_deeply_is_refused_and_every_file_stays",)),
+    Mutant(EN, "_JSON_DEPTH = 200\n", "_JSON_DEPTH = 199\n", ENR,
+           expect=("test_the_deepest_state_comes_back",)),
+    Mutant(EN, "f\"{where}[{index}]\", depth + 1)", "f\"{where}[{index}]\", depth)", ENR,
+           expect=("test_a_state_nested_too_deeply_is_refused_and_every_file_stays",)),
+    Mutant(EN, "f\"{where}[{key!r}]\", depth + 1)", "f\"{where}[{key!r}]\", depth)", ENR,
+           expect=("test_a_state_nested_too_deeply_is_refused_and_every_file_stays",)),
+    Mutant(EN, "            except RecursionError as exc:\n", "            except MemoryError as exc:\n", ENL,
+           expect=("test_a_nesting_that_no_save_writes",)),
+    Mutant(EN, "        if first_name != metric_name:\n", "        if False:\n", ENR,
+           expect=("test_a_second_name_of_one_file_is_refused_and_every_file_stays",)),
+    Mutant(EN, "        if first_name != metric_name:\n", "        if True:\n", ENR,
+           expect=("test_names_of_different_files_stay_apart",)),
+    Mutant(EN, "        if first_name != metric_name:\n",
+           "        if self.is_main_process and first_name != metric_name:\n", ENR,
+           expect=("test_a_second_name_of_one_file_is_refused_and_every_file_stays",)),
+    Mutant(EN, "_IGNORED_IN_NAMES.sub(\"\", label)).casefold()", "_IGNORED_IN_NAMES.sub(\"\", label))", ENR,
+           expect=("test_a_second_name_of_one_file_is_refused_and_every_file_stays",)),
+    Mutant(EN, "    return unicodedata.normalize(\"NFD\", _IGNORED_IN_NAMES.sub(\"\", label)).casefold()\n",
+           "    return _IGNORED_IN_NAMES.sub(\"\", label).casefold()\n", ENR,
+           expect=("test_a_second_name_of_one_file_is_refused_and_every_file_stays",)),
+    Mutant(EN, "_IGNORED_IN_NAMES.sub(\"\", label)", "label", ENR,
+           expect=("test_a_second_name_of_one_file_is_refused_and_every_file_stays",)),
+    Mutant(EN, "unicodedata.normalize(\"NFD\", _IGNORED", "unicodedata.normalize(\"NFKD\", _IGNORED", ENR,
+           expect=("test_names_of_different_files_stay_apart",)),
+    # 2026-12-28: a dataset of T1 only where the nodes tell the modes apart
+    Mutant(T1, "    if not _modes_distinct_on_nodes(config, lattice.n):\n", "    if False:\n", T1A, expect=(T1F,)),
+    Mutant(T1, "all(mode.m + mode.n < n for", "all(mode.m + mode.n <= n for", T1A, expect=(T1F,)),
+    Mutant(T1, "all(mode.m + mode.n < n for", "all(mode.m + mode.n < n - 1 for", T1A, expect=(T1F,)),
+    Mutant(T1, "(mode.p + 2 * mode.q) % (2 * n))\n", "(mode.p + 2 * mode.q) % n)\n", T1A, expect=(T1F,)),
+    Mutant(T1, "        key = (min(wave, opposite), mode.parity)\n", "        key = (wave, mode.parity)\n", T1A,
+           expect=(T1F,)),
+    Mutant(T1, "        if key in seen or (mode.parity == \"sin\" and wave == opposite):", "        if key in seen:",
+           T1A, expect=(T1F,)),
+    Mutant(T1, "        if key in seen or (mode.parity", "        if (mode.parity", T1A, expect=(T1F,)),
     # 2026-12-26: only what JSON gives back is written and read (finite, one name once, an object at the top)
     Mutant(EN, "                if math.isfinite(item):\n                    continue\n",
            "                continue\n", ENR,
@@ -1737,17 +1777,13 @@ MUTANTS = (
     Mutant(EN, "    try:\n        return math.isfinite(value)\n    except OverflowError:\n        return False\n",
            "    return math.isfinite(value)\n", ENG,
            expect=("test_min_delta_must_be_a_finite_real_at_least_zero",)),
-    Mutant(EN, "        metric_value = _finite_metric_value(metric_value)\n        if not self.is_main_process:\n",
-           "        if not self.is_main_process:\n", ENG,
+    Mutant(EN, "        metric_value = _finite_metric_value(metric_value)\n        first_name =",
+           "        first_name =", ENG,
            expect=("test_non_finite_metric_is_refused_before_any_state_change",
                    "test_non_finite_metric_is_refused_on_every_rank")),
-    Mutant(EN, "        metric_value = _finite_metric_value(metric_value)\n        if not self.is_main_process:\n"
-               "            return {\"saved\": False, \"path\": None, \"is_improvement\": False,\n"
-               "                    \"best_metric\": self._best_metric.get(metric_name), \"reason\": \"not_main\"}\n",
-           "        if not self.is_main_process:\n"
-           "            return {\"saved\": False, \"path\": None, \"is_improvement\": False,\n"
-           "                    \"best_metric\": self._best_metric.get(metric_name), \"reason\": \"not_main\"}\n"
-           "        metric_value = _finite_metric_value(metric_value)\n", ENG,
+    Mutant(EN, "        metric_value = _finite_metric_value(metric_value)\n        first_name =",
+           "        if self.is_main_process:\n            metric_value = _finite_metric_value(metric_value)\n"
+           "        first_name =", ENG,
            expect=("test_non_finite_metric_is_refused_on_every_rank",)),
     Mutant(EN, "    if not math.isfinite(result):\n        raise ValueError(message)\n    return result\n",
            "    if math.isnan(result):\n        raise ValueError(message)\n    return result\n", ENG,

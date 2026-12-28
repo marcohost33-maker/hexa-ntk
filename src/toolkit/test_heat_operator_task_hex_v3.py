@@ -170,7 +170,8 @@ class TestAliasing(unittest.TestCase):
                     with self.subTest(domain=domain, cutoff=cutoff, n=n):
                         if self._full_rank(config, n):
                             accepted += 1
-                            self.assertEqual(generate_dataset(config, n=n, sample_ids=[0], dataset_seed=1)["u0"].shape[0], 1)
+                            data = generate_dataset(config, n=n, sample_ids=[0], dataset_seed=1)
+                            self.assertEqual(data["manifest"]["n"], n)
                         else:
                             refused += 1
                             with self.assertRaisesRegex(ValueError, f"alias on the n={n} {domain} nodes"):
