@@ -552,6 +552,9 @@ def explicit_euler_heat(
         raise ValueError(f"dt={dt!r} exceeds the {kind} bound {bound!r} of this operator")
     for _ in range(steps):
         u = u + dt * _apply_assembled(diag, off, lattice.neighbors, u)
+    # A stable step does not grow the field, but diag * u can overflow for finite u.
+    if not np.all(np.isfinite(u)):
+        raise ValueError("L_c u is not representable in binary64: u0 is too large for this lattice and kappa")
     return u
 
 

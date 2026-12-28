@@ -1367,3 +1367,8 @@
 | D4189292BE911547 | 2026-12-28 09:26 | spec | in-repo derived, 2026-12-28: torus condition without redundant parts: HEAT_OPERATOR_TASK_v1.md |
 | 94F60E9EC2A7CFEC | 2026-12-28 09:27 | scripts | 759 mutants (+17, three adapted): the torus condition of T1 is one comparison: mutation_probe.py |
 | D5C3784601EAE165 | 2026-12-28 10:51 | src/toolkit | JSON checkpoints: the depth test raises the recursion limit to 8000, not 20000: test_engine_hex_v3.py |
+| A4ED938C0086290F | 2026-12-28 17:34 | src/toolkit | explicit Euler refuses an overflowing L_c u instead of returning NaN: hex_fv_solver_hex_v3.py |
+| 5E601B00DA0F7770 | 2026-12-28 17:34 | spec | in-repo derived, 2026-12-28: explicit Euler never returns inf or NaN: HEX_FV_SOLVER_v1.md |
+| 52BF5411203E43A4 | 2026-12-28 17:42 | src/toolkit | edge cases of the time steppers: step count, shape, finiteness, magnitude: test_hex_fv_solver_hex_v3.py |
+| 37DC4DEE692CA4F9 | 2026-12-28 17:42 | src/toolkit | edge cases of the T1 metrics: broadcasting, NaN and inf, one zero truth, H1 range: test_heat_operator_task_hex_v3.py |
+| 34E99A9E6F1CF350 | 2026-12-28 17:34 | src/toolkit | Crank-Nicolson response: step counts -1 and 1.5: test_spectral_audit_hex_v3.py |

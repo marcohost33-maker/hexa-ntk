@@ -389,6 +389,54 @@ class TestMetrics(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same shape"):
             evaluate_predictions(1.1 * extra, extra, lat)
 
+    def test_a_column_or_a_batch_is_not_broadcast(self) -> None:
+        # [3, 1] against [3] would broadcast to [3, 3], one truth against a batch to [2, 3].
+        lat = triangle_hex_lattice(4)
+        field = np.array([1.0, 2.0, 4.0])
+        self.assertEqual(lat.num_nodes, 3)
+        batch = np.stack([field, field])
+        for fn in (relative_l2, relative_h1_seminorm, relative_max):
+            for pred, truth in ((field[:, None], field), (field, field[:, None]), (field[:, None], field[:, None]),
+                                (batch, field), (field, batch)):
+                with self.subTest(metric=fn.__name__, pred=pred.shape, truth=truth.shape):
+                    with self.assertRaisesRegex(ValueError, "same shape"):
+                        fn(1.5 * pred, truth, lat)
+            np.testing.assert_allclose(fn(1.5 * field[None], field, lat), [0.5], rtol=1e-12)  # the same shape [1, 3]
+
+    def test_non_finite_values_are_refused_on_either_side(self) -> None:
+        lat = triangle_hex_lattice(8)
+        good = LameMode(1, 1).evaluate(lat.coords)
+        for value in (np.nan, np.inf, -np.inf):
+            bad = good.copy()
+            bad[2] = value
+            for fn in (relative_l2, relative_h1_seminorm, relative_max):
+                for side, pred, truth in (("pred", bad, good), ("truth", good, bad), ("both", bad, bad)):
+                    with self.subTest(metric=fn.__name__, value=value, side=side):
+                        with self.assertRaisesRegex(ValueError, "pred and truth must be finite"):
+                            fn(pred, truth, lat)
+
+    def test_one_zero_truth_in_a_batch_is_refused(self) -> None:
+        lat = triangle_hex_lattice(8)
+        good = LameMode(1, 1).evaluate(lat.coords)
+        for fn in (relative_l2, relative_h1_seminorm, relative_max):
+            for truth in (np.stack([good, 0.0 * good]), np.stack([0.0 * good, good])):
+                with self.subTest(metric=fn.__name__), self.assertRaisesRegex(ValueError, "truth is zero"):
+                    fn(np.stack([good, good]), truth, lat)
+
+    def test_h1_is_exact_while_its_energy_is_in_the_normal_range(self) -> None:
+        # The energy is quadratic: 2^-500 and 2^500 are fields near 1e-150 and 1e150, energies near 1e-301 and 1e301.
+        lat = triangle_hex_lattice(8)
+        truth = np.stack([LameMode(1, 1).evaluate(lat.coords), LameMode(1, 2, "cos").evaluate(lat.coords)])
+        pred = 1.1 * truth
+        reference = relative_h1_seminorm(pred, truth, lat)
+        for scale in (2.0**-500, 2.0**500):
+            with self.subTest(scale=scale):
+                try:
+                    got = relative_h1_seminorm(scale * pred, scale * truth, lat)
+                except ValueError as exc:
+                    self.fail(f"a representable result was refused: {exc}")
+                np.testing.assert_allclose(got, reference, rtol=1e-12)
+
     def test_l2_and_max_are_exact_at_extreme_finite_scales(self) -> None:
         # Codex P2 on #61 @266900e: norm(axis=1) underflowed a nonzero truth to 0
         # (1e-300: "zero truth") or overflowed numerator and denominator to inf
@@ -474,7 +522,7 @@ class TestMechanisticBaseline(unittest.TestCase):
         with self.assertRaises(ValueError):
             mechanistic_baseline(TRI, data["u0"][0], data["lattice"], steps=8)
         tri = generate_dataset(TRI, n=8, sample_ids=[0], dataset_seed=2)
-        for steps, exc in ((0, ValueError), (-1, ValueError), (2.0, TypeError)):
+        for steps, exc in ((0, ValueError), (-1, ValueError), (2.0, TypeError), (True, TypeError)):
             with self.subTest(steps=steps), self.assertRaises(exc):
                 mechanistic_baseline(TRI, tri["u0"][0], tri["lattice"], steps=steps)
 
