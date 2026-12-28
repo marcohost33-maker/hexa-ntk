@@ -460,7 +460,7 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
 
         def everything():
             return ({path.name: path.read_bytes() for path in self.dir.iterdir()},
-                    dict(manager._best_metric), dict(manager._best_epoch))
+                    dict(manager._best_metric), dict(manager._best_epoch), dict(manager._name_of_file))
         self.assertEqual(sorted(everything()[0]), ["best_loss.json", "last.json", "resume_last.json"])
         return manager, everything
 
@@ -620,6 +620,100 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
                 self.assertEqual(manager.load_raw(path, "best_model")["metric_name"], name)
         self.assertEqual(self.names(), sorted(f"best_{name}.json" for name in names))
 
+    def _best_as(self, manager, name, value=0.5, epoch=0):
+        return manager.save_best_model_checkpoint_raw(
+            model_state_dict={}, metric_value=value, metric_name=name, epoch=epoch,
+            policy=engine.BestCheckpointPolicy())
+
+    def test_a_second_name_of_one_file_is_refused_and_every_file_stays(self):
+        for first, second in (
+                ("loss", "Loss"), ("LOSS", "loss"),                      # Windows and macOS ignore case
+                ("\u00e4", "a\u0308"), ("a\u0308", "\u00c4"),            # macOS ignores composition
+                ("\u03c3", "\u03c2"), ("k", "\u212a"), ("stra\u00dfe", "STRASSE"),
+                ("\u1fb3\u0301", "\u1fb4"),                              # the accents in another order
+                ("loss", "lo\u200dss"), ("loss", "loss\ufe0f")):         # and some file systems what shows nothing
+            for main in (True, False):
+                manager = engine.CheckpointIntegrationManager(self.dir / "out", is_main_process=main)
+                self._best_as(manager, first, 1.0)
+                with self.subTest(main=main, first=ascii(first), second=ascii(second)):
+                    for value in (0.5, 2.0):                             # better or worse, every rank says the same
+                        with self.assertRaises(ValueError) as caught:
+                            self._best_as(manager, second, value)
+                        self.assertIn(f"metric_name {second!r} is the file of {first!r} ", str(caught.exception))
+                    self.assertEqual(self._best_as(manager, first, 0.5)["saved"], main)      # the first name goes on
+                    if main:
+                        self.assertEqual(manager._best_metric, {first: 0.5})
+                        self.assertEqual(manager.load_raw(manager.output_dir / f"best_{first}.json", "best_model")
+                                         ["metric_name"], first)
+
+    def test_names_of_different_files_stay_apart(self):
+        names = ["loss", "loss2", "los", "l\u00f6ss", "lo-ss", "\u0131", "i", "\u00df", "s", "\u00e4", "a", "\uff21"]
+        for main in (True, False):
+            manager = engine.CheckpointIntegrationManager(self.dir / str(main), is_main_process=main)
+            for value in (1.0, 0.5):
+                for name in names:
+                    self.assertEqual(self._best_as(manager, name, value)["saved"], main)
+        self.assertEqual(sorted(path.name for path in (self.dir / "True").iterdir()),
+                         sorted(f"best_{name}.json" for name in names))
+
+    def test_a_refused_call_takes_no_name(self):
+        for main in (True, False):
+            manager = engine.CheckpointIntegrationManager(self.dir / "out", is_main_process=main)
+            for wrong in ({"value": float("nan")}, {"epoch": 1.5}):
+                with self.assertRaises((TypeError, ValueError)):
+                    self._best_as(manager, "Loss", **wrong)
+            self.assertEqual(self._best_as(manager, "loss")["saved"], main)
+
+    def test_no_file_system_here_joins_names_the_manager_keeps_apart(self):
+        """The file system of this machine is the oracle: whatever it takes for one name has one identity."""
+        letters = [chr(code) for code in (*range(0x41, 0x5b), *range(0x61, 0x7b), *range(0xa0, 0x250),
+                                          *range(0x370, 0x530), *range(0x1e00, 0x2000), 0x2126, 0x212a, 0x212b)]
+        directory = self.dir / "letters"
+        directory.mkdir()
+        joined = 0
+        for letter in letters:
+            path = directory / f"best_{letter}.json"
+            if path.exists():                                            # never on a file system that keeps all apart
+                joined += 1
+                other = path.read_text(encoding="utf-8")
+                self.assertEqual(engine._file_identity(other), engine._file_identity(letter), ascii((other, letter)))
+            else:
+                path.write_text(letter, encoding="utf-8")
+        if os.name == "nt":
+            self.assertGreater(joined, 26)
+
+    def test_a_manager_knows_its_own_calls_only(self):
+        """The limit named in the docstring: a new manager replaces what lies in the directory."""
+        self._best_as(engine.CheckpointIntegrationManager(self.dir), "loss", 0.1)
+        report = self._best_as(engine.CheckpointIntegrationManager(self.dir), "loss", 0.9)
+        self.assertEqual((report["saved"], json.loads(Path(report["path"]).read_text())["metric_value"]), (True, 0.9))
+
+    @staticmethod
+    def _nested(levels, kind):
+        """``levels`` containers, one in the other, around a number."""
+        value = 1.0
+        for _ in range(levels):
+            value = {"list": [value], "tuple": (value,), "dict": {"a": value}}[kind]
+        return value
+
+    def test_a_state_nested_too_deeply_is_refused_and_every_file_stays(self):
+        # with a raised limit the check of every rank passed and the encoder of the main rank alone refused
+        self.addCleanup(sys.setrecursionlimit, sys.getrecursionlimit())
+        sys.setrecursionlimit(20000)
+        ring = []
+        ring.append(ring)
+        self._assert_refused([
+            (value, r".*\.\.\. is nested too deeply; a JSON checkpoint holds at most 200 levels$")
+            for value in (*(self._nested(levels, kind) for levels in (200, 5000) for kind in ("list", "tuple", "dict")),
+                          ring)])
+
+    def test_the_deepest_state_comes_back(self):
+        manager = engine.CheckpointIntegrationManager(self.dir)
+        for kind in ("list", "dict"):
+            state = {"w": self._nested(199, kind)}
+            path = manager.save_last_model_raw(model_state_dict=state, epoch=0)["path"]
+            self.assertEqual(manager.load_raw(path, "last_model_only")["model_state_dict"], state)
+
     def test_the_name_of_the_metric_is_checked_like_a_state(self):
         manager, everything = self._with_one_file_of_each_kind()
         before = everything()
@@ -717,6 +811,11 @@ class TestLoadRefusesWhatNoSaveWrites(_InTempDir):
         for field, where in ((f'"v": {10 ** 640}', "v"), (f'"v": [1.0, {-10 ** 640}]', r"v\[1\]"),
                              (f'"epoch": {10 ** 640}', "epoch")):
             self._assert_refused(f"{{{self.KIND}, {field}}}", f"^{where} is an integer of 2127 bits; ")
+
+    def test_a_nesting_that_no_save_writes(self):
+        for levels in (201, 100000):                       # the second one is too deep for the decoder of Python
+            for start, end in (("[", "]"), ('{"a": ', "}")):
+                self._assert_refused(f'{{{self.KIND}, "v": {start * levels}1{end * levels}}}', "nested too deeply")
 
     def test_a_counter_that_no_save_writes(self):
         for name in ("epoch", "global_step"):

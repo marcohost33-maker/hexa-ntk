@@ -84,6 +84,7 @@ import os
 import re
 import tempfile
 import time
+import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -405,15 +406,21 @@ _SPLIT_CHARACTER = re.compile(r"[\ud800-\udbff][\udc00-\udfff]")
 # no rank and no reader refuses what another one wrote.
 _JSON_INT_BITS = 2126
 
+# Only the main rank runs the JSON encoder, and it has a nesting limit of its
+# own (500 to 10000, by the build of Python) beside the recursion limit that a
+# process may raise. This is below all of them, so every rank refuses alike.
+_JSON_DEPTH = 200
 
-def _require_json_state(value: Any, where: str) -> None:
+
+def _require_json_state(value: Any, where: str, depth: int = 0) -> None:
     """Raise unless a JSON file gives ``value`` back as it is.
 
     TypeError for a type or key JSON has no word for, ValueError for a value
     it has none for: NaN and infinity (Python writes them, but they are not
     JSON), an integer of more than 640 digits (Python may refuse to write or
-    read it), and a character split into two surrogates (it comes back as one,
-    and as a key it can then collide with another).
+    read it), a character split into two surrogates (it comes back as one,
+    and as a key it can then collide with another), and dicts and lists nested
+    more than 200 levels deep (or one that holds itself).
 
     The ``_raw`` checkpoints once wrote ``str(value)`` for everything JSON has
     no word for: a tensor became its printed text, shortened to "..." above
@@ -454,6 +461,11 @@ def _require_json_state(value: Any, where: str) -> None:
                 f"{where} has a character split into two surrogates; "
                 f"JSON would give back one"
             )
+    elif depth >= _JSON_DEPTH and isinstance(value, (dict, list, tuple)):
+        raise ValueError(
+            f"{where[:80]}... is nested too deeply; a JSON checkpoint holds "
+            f"at most {_JSON_DEPTH} levels"
+        )
     elif isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
@@ -463,7 +475,7 @@ def _require_json_state(value: Any, where: str) -> None:
                 )
             if not key.isascii():
                 _require_json_state(key, f"{where}: the key {key!r}")
-            _require_json_state(item, f"{where}[{key!r}]")
+            _require_json_state(item, f"{where}[{key!r}]", depth + 1)
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
             # numbers first: the path is text that only an error needs
@@ -472,7 +484,7 @@ def _require_json_state(value: Any, where: str) -> None:
                     continue
             elif isinstance(item, int) and int.bit_length(item) <= _JSON_INT_BITS:
                 continue
-            _require_json_state(item, f"{where}[{index}]")
+            _require_json_state(item, f"{where}[{index}]", depth + 1)
     else:
         raise TypeError(
             f"{where} is a {type(value).__module__}.{type(value).__qualname__}; "
@@ -535,6 +547,28 @@ def _require_file_label(label: Any) -> None:
         raise ValueError("metric_name is too long: best_<metric_name>.json has more than 255 bytes")
 
 
+# Characters that show nothing (Default_Ignorable_Code_Point of Unicode): some
+# file systems skip them when they compare names.
+_IGNORED_IN_NAMES = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3"
+    "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
+def _file_identity(label: str) -> str:
+    """Equal for two labels that some file system takes for one name.
+
+    Windows and macOS ignore case, macOS also how a letter is composed (one
+    character, or a letter and its accent). Coarser than any single one of
+    them: a pair that only one takes for one name is refused on every one.
+
+    >>> _file_identity("Loss") == _file_identity("loss") != _file_identity("loss2")
+    True
+    """
+    return unicodedata.normalize("NFD", _IGNORED_IN_NAMES.sub("", label)).casefold()
+
+
 class CheckpointIntegrationManager:
     """Canonical checkpoint manager merging Doc1 (class + BestPolicy) and
     Doc2 (EMA, FailureSignature, DDP guard).
@@ -577,6 +611,7 @@ class CheckpointIntegrationManager:
         self.writer = AtomicCheckpointWriter()
         self._best_metric: Dict[str, float] = {}
         self._best_epoch: Dict[str, int] = {}
+        self._name_of_file: Dict[str, str] = {}
 
     def save_best_model_checkpoint_raw(
         self, *, model_state_dict: Dict[str, Any], metric_value: float,
@@ -598,6 +633,15 @@ class CheckpointIntegrationManager:
         a state back, ``epoch`` is no integer, or ``metric_name`` is no part of
         a file name on every platform (``val/loss``, ``a:b``). A refusal leaves
         an existing file and the best as they are.
+
+        ValueError, likewise on every rank, for a second name of the same file:
+        after ``loss``, ``Loss`` has a best of its own, but on Windows and macOS
+        it would overwrite ``best_loss.json``.
+
+        A manager knows its own calls only. One that is new in a directory (a
+        restart, a second manager) starts without a best and without names: its
+        first save replaces the file there, whatever that one holds. Give every
+        run its own ``output_dir``.
         """
         _require_json_state(model_state_dict, "model_state_dict")
         _require_json_state(extra, "extra")
@@ -606,6 +650,12 @@ class CheckpointIntegrationManager:
         _require_file_label(metric_name)
         epoch = _exact_counter(epoch, "epoch")
         metric_value = _finite_metric_value(metric_value)
+        first_name = self._name_of_file.setdefault(_file_identity(metric_name), metric_name)
+        if first_name != metric_name:
+            raise ValueError(
+                f"metric_name {metric_name!r} is the file of {first_name!r} on a platform "
+                f"that ignores case or how a letter is composed"
+            )
         if not self.is_main_process:
             return {"saved": False, "path": None, "is_improvement": False,
                     "best_metric": self._best_metric.get(metric_name), "reason": "not_main"}
@@ -703,10 +753,14 @@ class CheckpointIntegrationManager:
         ValueError also for a file that no ``save_*_raw`` writes: not UTF-8,
         not an object, a field given twice, a number that is not finite (NaN,
         Infinity, or a decimal beyond binary64 such as 1e9999), an integer of
-        more than 640 digits, or an epoch or global_step that is no integer.
+        more than 640 digits, more than 200 levels, or an epoch or global_step
+        that is no integer.
         """
         with open(checkpoint_path, "r", encoding="utf-8") as f:
-            payload = json.load(f, object_pairs_hook=_unique_fields)
+            try:
+                payload = json.load(f, object_pairs_hook=_unique_fields)
+            except RecursionError as exc:
+                raise ValueError(f"nested too deeply for a JSON checkpoint ({_JSON_DEPTH} levels)") from exc
         if not isinstance(payload, dict):
             raise ValueError(
                 f"a JSON checkpoint is an object, got {type(payload).__name__}"
