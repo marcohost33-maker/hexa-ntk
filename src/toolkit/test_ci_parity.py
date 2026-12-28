@@ -557,14 +557,23 @@ class TestVerifyPins(unittest.TestCase):
         for args, report, problems in (
                 (("-f", "x", "numpy==2.5.3"), ["PIN OK numpy==2.5.3 (installed 2.5.3)"], []),
                 (("--index-url=x", "numpy==2.5.3", "-q", "ruff==0"), ["PIN OK numpy==2.5.3 (installed 2.5.3)"],
-                 ["ruff==0 required, installed 0.17.6"]),
-                (("-r", "requirements-dev.txt", "torchdata==1"), None,
-                 ["ruff==0.17.7 required, installed 0.17.6", "torchdata==1 required, not installed"])):
+                 ["ruff==0 required, installed 0.17.6"])):
             with self.subTest(args=args):
                 got = self.check(*args)
                 self.assertEqual(got[1], problems)
-                if report is not None:
-                    self.assertEqual(got[0], report)
+                self.assertEqual(got[0], report)
+
+    def test_the_repo_requirement_file_and_the_argument_after_it_are_read(self):
+        # The versions belong to requirements-dev.txt (Dependabot raises them), so the expectation takes its
+        # lines verbatim, without the parser under test; the package names are fixed here.
+        lines = (_ROOT / "requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+        pins = [line for line in lines if line and not line.startswith("#")]
+        self.assertEqual([pin.partition("==")[0] for pin in pins], ["ruff", "coverage"])
+        report, problems = ci.verify_pins(["-r", "requirements-dev.txt", "torchdata==1"],
+                                          {"ruff": "0", "coverage": "0"}.get, _ROOT)
+        self.assertEqual(report, [])
+        self.assertEqual(problems, [f"{pin} required, installed 0" for pin in pins]
+                         + ["torchdata==1 required, not installed"])
 
     def test_a_requirement_file_that_names_itself_is_read_once(self):
         with tempfile.TemporaryDirectory() as tmp:
