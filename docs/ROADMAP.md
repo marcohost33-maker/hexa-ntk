@@ -1305,8 +1305,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Offen
 
-- [ ] **Engine nach coworker-dde spiegeln (Folge von 2026-12-28).** `src/hexantk_v3.py` hat hier Blob 5d1ebda, in coworker-dde c0a2ed6.
+- [x] **Engine nach coworker-dde spiegeln (Folge von 2026-12-28).** `src/hexantk_v3.py` hatte hier Blob 5d1ebda, in coworker-dde c0a2ed6.
   Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
+  **Erledigt 2026-12-28:** coworker-dde #66 ist gemergt (ef3a0a4), beide `main` tragen Blob 5d1ebda.
 - [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
   (1) fuer T1 oder eine spaetere Phase uebernehmen (Vorregistrierungs-Nachtrag VOR jeder T1-Zahl) und mit welchem
   alpha; (2) Gruppen- und Strata-Definition (Geometrie-, Randbedingungsfamilie); (3) Merkmalsquelle (Eingabeparameter
