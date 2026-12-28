@@ -1355,3 +1355,4 @@
 | 66B068032C2A6AE2 | 2026-12-26 10:22 | src/toolkit | JSON checkpoints: integers beyond 640 digits, counters that are none and metric names that are no file name are refused on every rank: test_engine_hex_v3.py |
 | EE7C02B54B20E363 | 2026-12-26 10:21 | src/toolkit | without fork nothing records executed lines, and 3 s are too short for a new interpreter per mutant: test_operator_mutants.py |
 | C9E27D0D5D77A929 | 2026-12-26 10:38 | src/toolkit | JSON checkpoints: three tests of accepted values fail by an assertion, not by the error of the engine: test_engine_hex_v3.py |
+| 910FD5F144FE3C99 | 2026-12-28 08:25 | src/toolkit | the expected ruff pin is read from requirements-dev.txt instead of a fixed version, so a version bump needs no edit here: test_ci_parity.py |
