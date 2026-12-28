@@ -193,14 +193,36 @@ def _sample_ids(sample_ids: Sequence[int]) -> List[int]:
     return ids
 
 
+def _modes_distinct_on_nodes(config: HeatOperatorTaskConfig, n: int) -> bool:
+    """Whether the nodes of lattice N tell every mode of the basis apart (spec section 2, exact integers).
+
+    Triangle: ``(m, n)`` with ``m + n < N`` are independent on the interior nodes; a mode with
+    ``m + n >= N`` is there zero or a mode of smaller eigenvalue, which the basis holds as well.
+    Torus: ``k`` and ``k'`` agree on the nodes iff ``k - k'`` or ``k + k'`` is in the dual lattice, whose
+    shortest vector is twice ``(0, N/2)``. Below that length no two modes agree; from it on the sine of
+    ``(0, N/2)``, zero on every node, is in the basis. Lengths are compared as ``3 p^2 + 4 q^2 < N^2``.
+    """
+    if config.domain == "triangle_dirichlet":
+        return all(mode.m + mode.n < n for mode in mode_basis(config))
+    return all(3 * mode.p**2 + 4 * mode.q**2 < n * n for mode in mode_basis(config))
+
+
 def generate_dataset(
     config: HeatOperatorTaskConfig, *, n: int, sample_ids: Sequence[int], dataset_seed: int
 ) -> Dict[str, Any]:
-    """Arrays u0, uT [S, M] and coefficients [S, K] for the given samples on lattice N, plus the manifest."""
+    """Arrays u0, uT [S, M] and coefficients [S, K] for the given samples on lattice N, plus the manifest.
+
+    ValueError for a lattice too coarse to tell the modes of the task apart: one ``u0``
+    would then belong to several ``u(T)``, and there is no operator to learn.
+    """
     if not isinstance(config, HeatOperatorTaskConfig):
         raise TypeError("config must be a HeatOperatorTaskConfig")
     ids = _sample_ids(sample_ids)
     lattice = _lattice(config, n)
+    if not _modes_distinct_on_nodes(config, lattice.n):
+        raise ValueError(
+            f"modes up to lambda_cutoff={float(config.lambda_cutoff)} alias on the n={lattice.n} {config.domain} "
+            "nodes: u0 there does not determine u(T); use a finer lattice or a smaller cutoff")
     coefficients = np.stack([sample_coefficients(config, dataset_seed, sid) for sid in ids])
     pairs = [evaluate_sample(config, a, lattice) for a in coefficients]
     data = {

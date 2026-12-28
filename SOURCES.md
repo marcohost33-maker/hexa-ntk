@@ -1356,3 +1356,14 @@
 | EE7C02B54B20E363 | 2026-12-26 10:21 | src/toolkit | without fork nothing records executed lines, and 3 s are too short for a new interpreter per mutant: test_operator_mutants.py |
 | C9E27D0D5D77A929 | 2026-12-26 10:38 | src/toolkit | JSON checkpoints: three tests of accepted values fail by an assertion, not by the error of the engine: test_engine_hex_v3.py |
 | 910FD5F144FE3C99 | 2026-12-28 08:25 | src/toolkit | the expected ruff pin is read from requirements-dev.txt instead of a fixed version, so a version bump needs no edit here: test_ci_parity.py |
+| FF71EC073A7EF295 | 2026-12-28 08:53 | src/toolkit | JSON checkpoints: two metric names of one file and more than 200 levels are refused on every rank: test_engine_hex_v3.py |
+| 460D92BA49074650 | 2026-12-28 08:59 | src/toolkit | T1: no dataset on a lattice whose nodes do not tell the modes apart: heat_operator_task_hex_v3.py |
+| 1F0DCAA20DD380BF | 2026-12-28 09:12 | src/toolkit | T1 aliasing: accepted exactly where the sampled basis has full rank: test_heat_operator_task_hex_v3.py |
+| 96BEBAC1E9543801 | 2026-12-28 09:01 | spec | in-repo derived, 2026-12-28: aliasing rule, node order, reference of the relative errors: HEAT_OPERATOR_TASK_v1.md |
+| 7CE847E62FCA93C3 | 2026-12-28 09:13 | scripts | 761 mutants (+19, three adapted): metric names of one file, nesting depth, aliased T1 modes: mutation_probe.py |
+| 4D022B992A411B7C | 2026-12-28 09:27 | src/toolkit | JSON checkpoints: accepted names and depths fail by an assertion: test_engine_hex_v3.py |
+| 78DF11F9E0CA324F | 2026-12-28 09:26 | src/toolkit | T1 aliasing on the torus as one integer condition, 3 p^2 + 4 q^2 < N^2: heat_operator_task_hex_v3.py |
+| 3C0199B2F5055A5B | 2026-12-28 09:27 | src/toolkit | T1 aliasing: cutoffs at the boundary of the torus condition: test_heat_operator_task_hex_v3.py |
+| D4189292BE911547 | 2026-12-28 09:26 | spec | in-repo derived, 2026-12-28: torus condition without redundant parts: HEAT_OPERATOR_TASK_v1.md |
+| 94F60E9EC2A7CFEC | 2026-12-28 09:27 | scripts | 759 mutants (+17, three adapted): the torus condition of T1 is one comparison: mutation_probe.py |
+| D5C3784601EAE165 | 2026-12-28 10:51 | src/toolkit | JSON checkpoints: the depth test raises the recursion limit to 8000, not 20000: test_engine_hex_v3.py |

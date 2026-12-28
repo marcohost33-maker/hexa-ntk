@@ -9,7 +9,7 @@ project: HexaNTK
 KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventions > §3 Don't > §4 When stuck.
 
 ## Project
-- **Was:** Trainings-/Experiment-Infrastruktur fuer Neural-Operator-Laeufe auf hexagonalen Gittern: Checkpoint/EMA/DDP-Integration, Dataset-Split, Failure-Signatures, Benchmark. **Die Operatoren GINO/GINOT/GAOT sind NICHT implementiert** — nur Config-Vertrag + Shape-Validierung (src/hexantk_v3.py:1088-1091). Keine Paper-Ergebnisse nachgemessen.
+- **Was:** Trainings-/Experiment-Infrastruktur fuer Neural-Operator-Laeufe auf hexagonalen Gittern: Checkpoint/EMA/DDP-Integration, Dataset-Split, Failure-Signatures, Benchmark. **Die Operatoren GINO/GINOT/GAOT sind NICHT implementiert** — nur Config-Vertrag + Shape-Validierung (src/hexantk_v3.py:1142-1145). Keine Paper-Ergebnisse nachgemessen.
 - **Stack:** Python >= 3.12 (py3.10/3.11 gedroppt, Commit 7e06ad9; CI faehrt 3.12 mit torch==2.6.0 CPU-Wheel).
 - **Provenance:** `SOURCES.md` ist der Provenance-/Integritaets-Index — Quelle + mtime + ein
   16-hex **SHA-256-Prefix** (64 bit, LF-normalisiert) der **aktuellen Repo-Bytes** jeder
@@ -37,7 +37,7 @@ KI-Coding-Agent-Anweisungen. Reihenfolge: §1 Working agreements > §2 Conventio
   coworker-dde 1d2e5a0 nach coworker-dde #58); zwischen den beiden Merges trug coworker-dde noch 7b2c475.
   Mit #143 (Engine-Runde 2026-12-25: `_raw`-Checkpoints, `load_raw`, `OperatorContext`) aendert sich der Blob
   erneut; ab dessen Merge sind die Kopien ungleich, bis die Datei nach coworker-dde gespiegelt ist.
-  **Engine-Spiegel (vom Test geprueft):** hexa-ntk Blob `c0a2ed64a37796261546c181ef13c2abc9bf234e`, coworker-dde Blob `c0a2ed64a37796261546c181ef13c2abc9bf234e` (gemessen 2026-12-26: hexa-ntk main 03c3112, coworker-dde main 2bbb357 nach coworker-dde #65).
+  **Engine-Spiegel (vom Test geprueft):** hexa-ntk Blob `5d1ebda43d2e1fe75d051313c08280e0b03a5826`, coworker-dde Blob `c0a2ed64a37796261546c181ef13c2abc9bf234e` (gemessen 2026-12-28: hexa-ntk Zweig agent/hexa-1228, coworker-dde main 2bbb357; Spiegelung offen, gleich waren sie zuletzt auf hexa-ntk main 03c3112).
   Bei jeder Engine-Aenderung diese Zeile nachziehen (`git hash-object src/hexantk_v3.py`) und in `docs/ROADMAP.md` die Aufgabe
   „Engine nach coworker-dde spiegeln“ offen lassen, bis beide Blobs gleich sind.
 

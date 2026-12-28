@@ -1,0 +1,54 @@
+Metric files, nesting depth and aliased T1 datasets: local gate log, 2026-12-28.
+Engine blob 5d1ebda43d2e1fe75d051313c08280e0b03a5826. Windows 11 (NTFS), Python 3.12.10, numpy 2.5.3, torch 2.6.0+cpu, neuraloperator 2.0.0, ruff 0.17.8.
+
+A. Two metric names, three saves (0.5 for the first, 0.4 for the second, 0.3 for the first); R0 main, R1 another rank
+ before (8f2e020):
+ 'loss', 'Loss'          R0 saved, saved, saved            1 file,  2 bests    R1 not saved x3
+ U+00E4, 'a' + U+0308    R0 saved, saved, saved            2 files, 2 bests    R1 not saved x3   (NTFS keeps them apart, macOS does not)
+ 'loss', 'loss2'         R0 saved, saved, saved            2 files, 2 bests    R1 not saved x3
+ now:
+ 'loss', 'Loss'          R0 saved, ValueError, saved       1 file,  1 best     R1 not saved, ValueError, not saved
+ U+00E4, 'a' + U+0308    R0 saved, ValueError, saved       1 file,  1 best     R1 not saved, ValueError, not saved
+ 'loss', 'loss2'         R0 saved, saved, saved            2 files, 2 bests    R1 not saved x3
+ The file system as an oracle: best_<c>.json for the 2927 characters with an upper or lower case. NTFS took 973 of them for a name already
+ there, and _file_identity took every one of these pairs for one name too (0 missed). macOS was not measured.
+
+B. A state of n nested lists (dicts alike), save_last_model_raw, main rank / another rank
+ before, recursion limit 1000 (default):  n <= 995 saved / not saved; n >= 1500 RecursionError on both
+ before, recursion limit 20000:           n <= 2900 saved / not saved; n >= 3000 RecursionError (json encoder) / no error: RANKS DIFFER
+ now, both limits:                        n = 100 saved / not saved; n >= 995 ValueError on both. The limit is 200 levels.
+
+C. Aliasing of the T1 modes: the integer condition against the rank of the sampled basis (SVD)
+ 336 combinations (triangle N = 3..18, torus N = 4..18 even, 14 cutoffs from 60 to 8000): 0 differences for the first form of the condition;
+ the smallest singular value is at least 0.707 of the largest where the rank is full, so the rank is no matter of rounding.
+ The final form (torus: 3 p^2 + 4 q^2 < N^2) is checked by test_a_dataset_exists_exactly_where_the_sampled_basis_has_full_rank on 187 combinations.
+ Lame modes (1,1) and (33,33): nodal values differ by at most 1.6e-13 on N = 16 and 32; factors at T = 0.01: 0.590740 and 1.124e-249.
+ Node order i before j instead of j before i: 98 of 105 (N = 16) and 450 of 465 (N = 32) nodes at another position.
+
+D. Red without the guard
+ DK-20261228T081946-44a1131db798: 18 cases, 15 red (some by the exception itself), 3 blind. The blind ones were parts of a longer torus condition
+ that had no effect of their own; the condition is one comparison since.
+ DK-20261228T083000-4faadb0b7102: 8 of 8 by an assertion.
+
+E. Mutants (scripts/mutation_probe.py): the 20 that main does not have (17 new, 3 adapted) and the 5 older ones of heat_operator_task
+ part 0: 13/13 killed, 0 by ERROR only, exit 0
+ part 1: 12/12 killed, 0 by ERROR only, exit 0
+ The other 734 were not run again.
+
+F. Tests, in parts, on Windows
+ test_[a-e] without test_ddp_hex_v3: 656 OK, run module by module
+ test_[f-g]: 93 OK | test_h: 197, one failure (README line count of the engine, corrected, OK since) | test_[l-o]: 229 OK | test_p: 387 OK |
+ test_[q-z]: 553 OK
+ test_ddp_hex_v3: 187 tests, run class by class at 75bfb76: 185 OK, 2 skipped (TestCollectiveOrderCheck and its form with three ranks run
+ only under TORCH_DISTRIBUTED_DEBUG=DETAIL, a CI step of its own). A first run of the whole module had been stopped after 20 minutes.
+ Coverage of src/toolkit over all parts: 99 % (gate 87). Five modules of test_[a-e] had first run without it and were run again with it.
+ No Linux and no macOS run.
+ engine_gate: 53/53 doctests, selftests OK | ruff check src scripts: 0 | verify_sources: PASS | ci_local --check-parity: 60 commands, 0 findings
+
+G. Seen and not changed: relative_h1_seminorm squares without scaling. Prediction 1.01 u for the Lame mode (1,1) on N = 16, u scaled by s:
+ s = 1       rel_l2 0.01  rel_max 0.01  rel_h1 0.01
+ s = 1e-160  rel_l2 0.01  rel_max 0.01  rel_h1 0.00994
+ s = 1e-162  rel_l2 0.01  rel_max 0.01  rel_h1 0.0
+ s = 1e-170  rel_l2 0.01  rel_max 0.01  rel_h1 ValueError (H1 seminorm of the truth is zero)
+ s = 1e154   rel_l2 0.01  rel_max 0.01  rel_h1 ValueError (energy not finite)
+ It is a metric of the preregistration: a decision of the owner.

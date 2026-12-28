@@ -56,6 +56,25 @@ is the same continuous function.
   intended: it is what the resolution OOD axis measures (ReNO,
   arXiv 2305.19913).
 - The truth stays exact on every lattice.
+- **Aliasing (added 2026-12-28).** `u0` at the nodes determines `u(., T)` only
+  if the nodes tell all basis functions apart. On `N = 16` and `N = 32` the
+  Lamé modes `(1, 1)` and `(33, 33)` have the same nodal values, but keep
+  `0.59` and `1e-249` of them at `T`. `generate_dataset`, and through it
+  `verify_dataset`, therefore raises `ValueError` unless
+  - triangle: `m + n < N` for every mode;
+  - torus: `3 p^2 + 4 q^2 < N^2` for every mode, i.e. `|k|` is below half the
+    shortest vector of the dual lattice.
+
+  Because the basis holds every mode up to the cutoff, both conditions are
+  equivalent to full rank of the sampled basis. With
+  the default cutoff they hold for every triangle with `N >= 7` and every torus
+  with `N >= 8`, i.e. on all lattices named above. `lambda_cutoff` bounds the
+  modes of the task, not those of a measured field: nodal values alone never
+  show that a field has no mode beyond it.
+- **Node order (added 2026-12-28).** A field is an array in the order of
+  `HexLattice.coords`. Its shape does not show another order: a solver that
+  runs over `i` before `j` puts 98 of the 105 triangle nodes of `N = 16` (450
+  of 465 for `N = 32`) at another position. Map foreign fields by coordinates.
 
 ## 3. Metrics (per sample, relative to the truth)
 
@@ -64,6 +83,12 @@ is the same continuous function.
 | `rel_l2` | `||e||_{A} / ||u||_{A}`, with cell-area weights `A = (sqrt(3)/2) h^2`. All cells have equal area, so this is a plain RMS ratio |
 | `rel_h1` | `|e|_{1,h} / |u|_{1,h}` |
 | `rel_max` | `max|e| / max|u|` |
+
+`u` is the truth at `T`, not `u0`. The two differ: with the default task a
+single mode keeps between `0.59` and `0.0043` of its amplitude on the triangle
+(`0.67` and `0.0035` on the torus), so an error that is `1 %` of `u(T)` can be
+`0.004 %` of `u0`. A relative error quoted without its reference is not
+comparable (added 2026-12-28).
 
 **The H1 seminorm** is defined through the energy form of the verified
 operator, `|v|_{1,h}^2 = -A * v . (L_h v)`.
