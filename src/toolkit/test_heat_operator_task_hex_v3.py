@@ -164,13 +164,16 @@ class TestAliasing(unittest.TestCase):
     def test_a_dataset_exists_exactly_where_the_sampled_basis_has_full_rank(self) -> None:
         accepted = refused = 0
         for domain, sizes in (("triangle_dirichlet", (*range(3, 13), 16)), ("torus_periodic", (4, 6, 8, 10, 12, 16))):
-            for cutoff in (60.0, 120.0, 200.0, 300.0, 473.0, 600.0, 1200.0, 2000.0, 5000.0):
+            for cutoff in (60.0, 120.0, 200.0, 230.0, 300.0, 473.0, 500.0, 600.0, 1200.0, 2000.0, 5000.0):
                 config = HeatOperatorTaskConfig(domain=domain, lambda_cutoff=cutoff)
                 for n in sizes:
                     with self.subTest(domain=domain, cutoff=cutoff, n=n):
                         if self._full_rank(config, n):
                             accepted += 1
-                            data = generate_dataset(config, n=n, sample_ids=[0], dataset_seed=1)
+                            try:
+                                data = generate_dataset(config, n=n, sample_ids=[0], dataset_seed=1)
+                            except ValueError as refusal:
+                                self.fail(f"a basis of full rank is refused: {refusal}")
                             self.assertEqual(data["manifest"]["n"], n)
                         else:
                             refused += 1

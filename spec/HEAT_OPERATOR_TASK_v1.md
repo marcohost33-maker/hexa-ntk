@@ -62,10 +62,11 @@ is the same continuous function.
   `0.59` and `1e-249` of them at `T`. `generate_dataset`, and through it
   `verify_dataset`, therefore raises `ValueError` unless
   - triangle: `m + n < N` for every mode;
-  - torus: no two modes share `(p mod N, (p + 2q) mod 2N)` up to a common sign
-    and the parity, and no sine is zero on every node.
+  - torus: `3 p^2 + 4 q^2 < N^2` for every mode, i.e. `|k|` is below half the
+    shortest vector of the dual lattice.
 
-  Both conditions are exact and equal to full rank of the sampled basis. With
+  Because the basis holds every mode up to the cutoff, both conditions are
+  equivalent to full rank of the sampled basis. With
   the default cutoff they hold for every triangle with `N >= 7` and every torus
   with `N >= 8`, i.e. on all lattices named above. `lambda_cutoff` bounds the
   modes of the task, not those of a measured field: nodal values alone never

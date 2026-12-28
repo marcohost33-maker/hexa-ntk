@@ -652,7 +652,10 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
             manager = engine.CheckpointIntegrationManager(self.dir / str(main), is_main_process=main)
             for value in (1.0, 0.5):
                 for name in names:
-                    self.assertEqual(self._best_as(manager, name, value)["saved"], main)
+                    try:
+                        self.assertEqual(self._best_as(manager, name, value)["saved"], main)
+                    except ValueError as refusal:
+                        self.fail(f"a name with a file of its own is refused: {ascii(str(refusal))}")
         self.assertEqual(sorted(path.name for path in (self.dir / "True").iterdir()),
                          sorted(f"best_{name}.json" for name in names))
 
@@ -711,7 +714,10 @@ class TestRawCheckpointGivesBackWhatItWasGiven(_InTempDir):
         manager = engine.CheckpointIntegrationManager(self.dir)
         for kind in ("list", "dict"):
             state = {"w": self._nested(199, kind)}
-            path = manager.save_last_model_raw(model_state_dict=state, epoch=0)["path"]
+            try:
+                path = manager.save_last_model_raw(model_state_dict=state, epoch=0)["path"]
+            except ValueError as refusal:
+                self.fail(f"200 levels are refused: {refusal}")
             self.assertEqual(manager.load_raw(path, "last_model_only")["model_state_dict"], state)
 
     def test_the_name_of_the_metric_is_checked_like_a_state(self):

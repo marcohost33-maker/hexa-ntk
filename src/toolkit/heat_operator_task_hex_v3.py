@@ -198,19 +198,13 @@ def _modes_distinct_on_nodes(config: HeatOperatorTaskConfig, n: int) -> bool:
 
     Triangle: ``(m, n)`` with ``m + n < N`` are independent on the interior nodes; a mode with
     ``m + n >= N`` is there zero or a mode of smaller eigenvalue, which the basis holds as well.
-    Torus: two waves agree on the nodes iff ``(p mod N, (p + 2 q) mod 2N)`` does, up to a common sign.
+    Torus: ``k`` and ``k'`` agree on the nodes iff ``k - k'`` or ``k + k'`` is in the dual lattice, whose
+    shortest vector is twice ``(0, N/2)``. Below that length no two modes agree; from it on the sine of
+    ``(0, N/2)``, zero on every node, is in the basis. Lengths are compared as ``3 p^2 + 4 q^2 < N^2``.
     """
     if config.domain == "triangle_dirichlet":
         return all(mode.m + mode.n < n for mode in mode_basis(config))
-    seen = set()
-    for mode in mode_basis(config):
-        wave = (mode.p % n, (mode.p + 2 * mode.q) % (2 * n))
-        opposite = (-wave[0] % n, -wave[1] % (2 * n))
-        key = (min(wave, opposite), mode.parity)
-        if key in seen or (mode.parity == "sin" and wave == opposite):  # a sine that is zero on every node
-            return False
-        seen.add(key)
-    return True
+    return all(3 * mode.p**2 + 4 * mode.q**2 < n * n for mode in mode_basis(config))
 
 
 def generate_dataset(
