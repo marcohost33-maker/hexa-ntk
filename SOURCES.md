@@ -1404,3 +1404,9 @@
 | 55E2B0606CD87AF7 | 2026-12-29 14:08 | scripts | 19 mutants of the no-flux layer, 1 adapted: mutation_probe.py |
 | ED1FE99A1519E888 | 2026-12-29 14:08 | scripts | the no-flux tests under every OpenBLAS kernel, as in ci.yml: ci_local.py |
 | 18306F3BB5849753 | 2026-12-29 14:08 | scripts/oracles | verification of the no-flux layer and the boundary-shift bound: neumann_boundary_shift_oracle.py |
+| 633A438DFF18900D | 2026-12-29 17:00 | scripts/oracles | bound for the means of a test set, the registered torus axis: neumann_boundary_shift_oracle.py |
+| F46DA0A91B48A58D | 2026-12-29 17:00 | scripts | 4 mutants of the boundary-shift bound: mutation_probe.py |
+| 6CE25DFAD8B20675 | 2026-12-29 17:00 | src/toolkit | tests of the boundary-shift bound: test_hex_neumann_hex_v3.py |
+| 85894BB022403115 | 2026-12-29 17:00 | src/toolkit | the boundary condition is no input of the model: test_gino_adapter_hex_v3.py |
+| 970A33C0C21FA0BE | 2026-12-29 17:00 | spec | in-repo derived, 2026-12-29: corrected bound, section 6.3 on the torus axis: HEX_NEUMANN_v1.md |
+| CDB0796A46C3AD9E | 2026-12-29 17:00 | spec | in-repo derived, 2026-12-29: torus axis named as in D6: HEAT_OPERATOR_TASK_v1.md |

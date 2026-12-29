@@ -16,7 +16,10 @@ The operator to learn is the heat semigroup `G: u0 -> u(., T)` for
 
 - **In distribution (ID):** unit equilateral triangle, homogeneous Dirichlet
   (`triangle_dirichlet`).
-- **Boundary-condition-family OOD:** periodic hex torus (`torus_periodic`).
+- **Composite domain/topology/boundary OOD:** periodic hex torus (`torus_periodic`).
+  Renamed 2026-12-29 from "boundary-condition-family OOD": the preregistration (D6)
+  forbids reading this axis as a pure boundary-condition effect. The model is not told
+  that the domain is periodic; reference values in `spec/HEX_NEUMANN_v1.md` section 6.3.
 
 Inputs and outputs are the values at the lattice nodes, `h = 1/N`.
 

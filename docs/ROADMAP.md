@@ -28,13 +28,17 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Sechstel. Alle (N+1)(N+2)/2 Eigenwerte stimmen mit der geschlossenen Form auf 2e-15 (N = 3 bis 32); Ordnung 2 in Raum (auch bei
   variablem kappa) und Zeit. Der v1-Loeser, T1-Daten und die Vorregistrierung sind unveraendert.
   _Befund:_ GINO bekommt nur `u0` und die Knoten. Bei gleichem `u0` ist die Antwort fuer beide Randbedingungen dieselbe; ein auf
-  Dirichlet exaktes Modell hat auf Neumann im Mittel den relativen Fehler 0.485 (`t_final` = 0.01), und kein Modell kommt bei beiden
-  unter 0.299. Der Test misst so den Abstand der Gleichungen, nicht das Modell (offener Punkt unten).
+  Dirichlet exaktes Modell hat auf Neumann im Mittel den relativen Fehler 0.481 (`t_final` = 0.01), und bei keinem Modell liegen beide
+  Mittelwerte unter 0.278. Der Test misst so den Abstand der Gleichungen, nicht das Modell (offener Punkt unten).
+  _Korrigiert am selben Tag:_ hier stand 0.299 als Grenze fuer beide Mittelwerte. Das ist das Mittel der Grenzen je Probe; ein Modell darf
+  aber auf manchen Proben die eine, auf anderen die andere Gleichung treffen. Richtig ist 0.278 (mit Optimalitaetsnachweis, 1000 Proben).
+  _Auch die registrierte Torus-Achse:_ die Periodizitaet ist ebenfalls keine Eingabe. Exakte Waermeleitung mit Nullrand (wie im Training)
+  hat dort im Mittel den Fehler 0.543, ohne Randfluss 0.341; der numerische Vergleichsloeser kennt die Periodizitaet.
   _Gefunden dabei:_ `relative_l2` und `relative_max` prueften ihr Gitter nicht und haetten auf diesem Gitter falsch gewichtet; jetzt
   wie `rel_h1` nur mit dem Fabrikgitter.
   _Grenzen:_ kein Robin, kein vorgegebener Fluss, keine Verfeinerungskurve, kein stationaerer Loeser; nicht an T1 angeschlossen.
-  _Evidenz:_ `scripts/oracles/neumann_boundary_shift_oracle.py`, `results/2026-12-29_neumann-boundary-shift.json`,
-  `results/2026-12-29_neumann-layer_local-gate.log`; 19 neue Mutanten.
+  _Evidenz:_ `scripts/oracles/neumann_boundary_shift_oracle.py`, `results/2026-12-29_neumann-boundary-shift_r2.json`,
+  `results/2026-12-29_neumann-layer_local-gate.log`; 23 neue Mutanten.
 
 - [x] **Der Abbau einer gloo-Gruppe haengt nicht mehr; Haenger haben ein Zeitlimit (2026-12-29).**
   _Gefunden:_ In der vollen Mutationsprobe blieb ein unveraenderter Test fuer immer stehen (`TestNeverDataParallel`). Ursache ist ein
@@ -1369,6 +1373,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   GHSA-8g5g-8vmr-9782, GHSA-cp9v-662q-vvx9; die CVE-Nummern dazu nennen parallele Pruefungen uneinheitlich);
   eine Untergrenze waere Defense-in-Depth, der Code des Repos nutzt PIL nicht.
 
+- [ ] **Torus-Achse der Phase 1: Referenzwerte neben dem Ergebnis berichten? (Owner, 2026-12-29).** Ein `rel_l2` um 0.34 bis 0.54 ist dort,
+  was exakte Waermeleitung mit unbekanntem Rand ergibt (`spec/HEX_NEUMANN_v1.md` Abschnitt 6.3). Vorschlag fuer den Text der Vorregistrierung,
+  Abschnitt 2, vor der Freigabe: "The model is not given the periodicity, the numerical baseline is. The torus result is reported next to
+  the error of exact heat flow on the same nodes with zero boundary values (0.543) and with no flux (0.341), and is not read as a
+  failure to learn the equation." Aendert keine Regel und keine Schwelle.
 - [ ] **Reine Randbedingungs-Achse (D6, v2): Owner-Entscheid (2026-12-29).** Das Gitter steht (oben, `spec/HEX_NEUMANN_v1.md`
   Abschnitt 6). Zu entscheiden, bevor jemand sie misst: (1) weglassen; (2) nur zusammen mit der Schranke berichten; (3) die
   Randbedingung in die Modelleingabe aufnehmen und auf mehr als einer trainieren, das ist eine andere Aufgabe als T1.

@@ -7,8 +7,10 @@ Contract tests for the no-flux heat layer on the unit triangle (spec/HEX_NEUMANN
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import math
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -372,6 +374,51 @@ class TestNeumannMode(unittest.TestCase):
             self.assertRaises(ValueError, NeumannMode, *args)
         for args in ((True, 0), (0, 1.0)):
             self.assertRaises(TypeError, NeumannMode, *args)
+
+
+class TestBoundaryShiftBound(unittest.TestCase):
+    """The bound of spec section 6 (scripts/oracles/neumann_boundary_shift_oracle.py)."""
+
+    def setUp(self) -> None:
+        path = Path(__file__).resolve().parents[2] / "scripts" / "oracles" / "neumann_boundary_shift_oracle.py"
+        spec = importlib.util.spec_from_file_location("neumann_boundary_shift_oracle", path)
+        self.oracle = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.oracle)
+
+    def test_the_bound_of_the_means_is_below_the_mean_of_the_bounds(self) -> None:
+        # One sample is cheap to get wrong on A, the other on B: both means are 0.05, although no
+        # sample alone allows less than 0.09.
+        a, b = np.array([0.1, 1.0]), np.array([1.0, 0.1])
+        got = self.oracle.smallest_worst_mean(a, b)
+        self.assertAlmostEqual(got["value"], 0.05, places=14)
+        self.assertAlmostEqual(got["certificate"], 0.05, places=14)
+        self.assertGreater(float((a * b / (a + b)).mean()), 0.09)
+
+    def test_against_all_choices(self) -> None:
+        rng = np.random.default_rng(3)
+        for _ in range(20):
+            a, b = rng.uniform(0.1, 2.0, (2, 6))
+            got = self.oracle.smallest_worst_mean(a, b)
+            self.assertAlmostEqual(got["value"], got["certificate"], places=13)
+            # At an optimum at most one sample is split: try every one, with every choice for the others.
+            best = math.inf
+            for split in range(6):
+                for mask in range(64):
+                    s = np.array([(mask >> i) & 1 for i in range(6)], dtype=float)
+                    s[split] = 0.0
+                    on_a, on_b = float(s @ a), float((1.0 - s) @ b)
+                    s[split] = min(max((on_b - on_a) / (a[split] + b[split]), 0.0), 1.0)
+                    best = min(best, max(float(s @ a), float((1.0 - s) @ b)) / 6.0)
+            self.assertAlmostEqual(got["value"], best, places=13)
+
+    def test_errors_of_one_answer_to_two_equations(self) -> None:
+        rng = np.random.default_rng(4)
+        u_a, u_b = rng.standard_normal((2, 5, 9))
+        got = self.oracle.compare(u_a, u_b)
+        d = np.linalg.norm(u_a - u_b, axis=1)
+        self.assertAlmostEqual(got["exact_on_a_error_on_b"]["mean"], float((d / np.linalg.norm(u_b, axis=1)).mean()))
+        self.assertAlmostEqual(got["exact_on_b_error_on_a"]["mean"], float((d / np.linalg.norm(u_a, axis=1)).mean()))
+        self.assertLess(got["bound_attained_to"], 1e-14)
 
 
 if __name__ == "__main__":

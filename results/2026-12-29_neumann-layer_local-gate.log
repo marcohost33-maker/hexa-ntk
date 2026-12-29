@@ -22,3 +22,15 @@ C. Gates
  mutation_probe, the 35 mutants of hex_neumann_hex_v3.py (19, new) and heat_operator_task_hex_v3.py (16, 1 adapted): 35 killed, 1 by error only.
    The other 753 last ran in the full probe at 091b065; not repeated.
  h1_seminorm_rounding_oracle.py: exit 0.  ruff check src scripts: PASS.  verify_sources: 76 + 23 + 35 entries, PASS.
+
+D. Second look the same day, after a0cb905: a claim corrected, the registered torus axis measured
+ Wrong before: "no model below 0.299 for both in the mean" (docs/ROADMAP.md). 0.299 is the mean of the bounds per sample; section A above
+   words it that way and stands. The study scores means per test set, and for the larger of two means the bound is lower.
+ scripts/oracles/neumann_boundary_shift_oracle.py, 1000 samples: PASS, all 10 checks (results/2026-12-29_neumann-boundary-shift_r2.json)
+   t = 0.01, Dirichlet / Neumann: exact on Dirichlet gives 0.481 +- 0.003 on Neumann; mean of bounds 0.296; bound for both means 0.278,
+     attained by a model and proven by a dual certificate (equal to 1e-12)
+   t = 0.01, torus nodes: exact heat flow with zero boundary values has the mean error 0.543 +- 0.003 against the periodic truth, with no
+     flux 0.341 +- 0.004. The model input does not contain the periodicity (new test in test_gino_adapter_hex_v3); the baseline knows it.
+   closed-form interval solutions against finite volumes: 5e-8; periodic fields against the T1 truth: below 1e-12
+ unittest, 48 modules in four parallel processes: every module OK, 2345 tests (skipped as in C).
+ mutation_probe, the 4 new mutants of the bound: 4 killed.  ruff check src scripts: PASS.  verify_sources: 76 + 23 + 35 entries, PASS.

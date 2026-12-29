@@ -5,7 +5,8 @@
 **Implementation:** `src/toolkit/hex_neumann_hex_v3.py`
 **Verification:** `src/toolkit/test_hex_neumann_hex_v3.py`,
 `scripts/oracles/neumann_boundary_shift_oracle.py`,
-`results/2026-12-29_neumann-boundary-shift.json`
+`results/2026-12-29_neumann-boundary-shift_r2.json` (first run, 200 samples:
+`results/2026-12-29_neumann-boundary-shift.json`)
 
 ## 1. Purpose
 
@@ -84,56 +85,111 @@ many as there are nodes, and orthogonal in the `phi`-weighted product. The
 layer is therefore verified against its complete spectrum, not against a few
 smooth solutions.
 
-Measured (`results/2026-12-29_neumann-boundary-shift.json`):
+Measured (`results/2026-12-29_neumann-boundary-shift_r2.json`):
 - eigenvalues of the assembled matrix, `N = 3 ... 32`: at most `2e-15`
   relative to the largest;
 - `u - div(kappa grad u) = f` with a variable `kappa` whose normal derivative
   is not zero: order 2.0 in L2 and in the maximum norm;
 - Crank-Nicolson against the semi-discrete solution: order 2.0.
 
-## 6. What a pure boundary-condition test can measure
+## 6. What a boundary-condition test can measure
+
+### 6.1 The bound
 
 The input of the Phase 1 model is `u0` at the nodes, and the nodes. The boundary
-condition is not part of it (`prepare_gino_batch`). Take the same `u0` on the
-same nodes, with zero boundary values (`u_D`) and with no flux (`u_N`). The
-model returns one field `p` for both, so per sample
+condition is not part of it (`prepare_gino_batch`; pinned by
+`test_the_boundary_condition_is_no_input`). Take one `u0` on one node set and
+two equations with the solutions `u_A` and `u_B`. The model returns one field `p`
+for both, so per sample
 
-    |p - u_D| + |p - u_N| >= |u_D - u_N| = d.
+    |p - u_A| + |p - u_B| >= |u_A - u_B| = d.
 
-Hence a model that is exact on Dirichlet has the relative error `d / |u_N|` on
-Neumann, and no output has both relative errors below `d / (|u_D| + |u_N|)`.
-That value is attained, by a point between the two solutions.
+- A model exact on A has the relative error `d / |u_B|` on B.
+- **Per sample**, no output has both relative errors below `d / (|u_A| + |u_B|)`.
+  A point between the two solutions attains it.
+- **For the means of a test set**, which is what the study scores, the bound is
+  lower than the mean of the bounds per sample: a model may be right for A on
+  some samples and for B on others. The smallest possible value of the larger
+  mean is the solution of a small linear program (`smallest_worst_mean`); the
+  oracle returns it with a model that attains it and a dual certificate, equal
+  to `1e-12`.
 
-Measured for the T1 field distribution, `N = 32`, 200 synthetic samples; norm:
-L2 over the interior nodes (`rel_l2` of T1); mean over the samples:
+This is the setting in which domain adaptation fails without further
+information: the inputs agree and the conditional answer changes, so no model
+is good on both (the joint error of Ben-David et al. 2010; Zhao et al.,
+arXiv 1901.09453). Related for operators: arXiv 2603.01406 argues that training
+learns a family of operators indexed by the boundary conditions seen. Only
+abstracts and search excerpts of these were available here; the numbers below do
+not rest on them.
 
-| `t_final` | exact on Dirichlet: error on Neumann | smallest possible larger one of the two errors |
-|---|---|---|
-| 0.0025 | 0.181 | 0.095 |
-| 0.005 | 0.310 | 0.172 |
-| 0.01 (T1) | 0.485 | 0.299 |
-| 0.02 | 0.694 | 0.504 |
-| 0.04 | 0.888 | 0.776 |
+Setup of 6.2 and 6.3: `N = 32`, 1000 synthetic samples, relative L2 over the
+nodes, means over the samples, standard errors at the T1 time at most 0.004.
+Source: `results/2026-12-29_neumann-boundary-shift_r2.json`.
 
-The `u_N` reference is a cosine expansion on `N = 64, 128, 256` with
-extrapolation; the last two extrapolated values differ by at most `3e-6`.
+### 6.2 Same triangle, Dirichlet (A) against no flux (B)
 
-Consequences for a v2, all open for the owner:
-- With an input that does not name the boundary condition, the score on this
-  axis is a property of the two equations. At the T1 time a model that is exact
-  on Dirichlet gets 0.485 whatever its architecture, and it can only score
-  lower by being wrong on Dirichlet. The score would not be evidence about
-  generalisation.
+T1 fields on the interior nodes.
+
+| `t_final` | exact on Dirichlet: mean error on Neumann | mean of the bounds per sample | bound for the larger of the two means |
+|---|---|---|---|
+| 0.0025 | 0.178 | 0.093 | 0.092 |
+| 0.005 | 0.306 | 0.169 | 0.163 |
+| 0.01 (T1) | 0.481 | 0.296 | 0.278 |
+| 0.02 | 0.690 | 0.499 | 0.465 |
+| 0.04 | 0.886 | 0.772 | 0.735 |
+
+The `u_N` reference is a cosine expansion on `N = 32, 64, 128` with
+extrapolation; the last two extrapolated values differ by at most `5e-5`.
+
+### 6.3 The registered torus axis
+
+The same holds for `composite_ood`: the adapter adds no periodic image copies
+(`spec/GINO_ADAPTER_PHASE1_v1.md`), so nothing tells the model that the domain
+is periodic. The numerical baseline does know it. The same torus fields on the
+same nodes were evolved on the rectangle `[0, 1] x [0, sqrt(3)/2]` with zero
+boundary values and with no flux, in closed form, and compared with the periodic
+truth.
+
+| `t_final` | exact heat flow, zero boundary values: mean error on the torus | exact heat flow, no flux: mean error on the torus | bound for the larger mean, no flux and periodic |
+|---|---|---|---|
+| 0.0025 | 0.378 | 0.117 | 0.058 |
+| 0.005 | 0.451 | 0.194 | 0.093 |
+| 0.01 (T1) | 0.543 | 0.341 | 0.153 |
+| 0.02 | 0.658 | 0.674 | 0.259 |
+| 0.04 | 0.825 | 1.698 | 0.444 |
+
+The first two columns are references, not bounds for a score on the torus alone:
+torus fields do not vanish at the edge of the rectangle, so a model could in
+principle tell them apart from the training data. It has no training example
+that says what to do then.
+
+The Fourier layers of GINO are periodic by construction on their latent grid,
+which covers almost the same rectangle, and the adapter requests no padding. That is a
+property of the architecture, not information in the input; what weights trained
+on the triangle make of it is open, and no value here predicts it.
+
+### 6.4 Consequences, all open for the owner
+
+- **Torus axis:** a mean `rel_l2` near 0.34 to 0.54 there is what exact heat flow
+  with an unstated boundary gives. It is no evidence that a model learned the
+  equation badly. Report these references next to the score, and state that the
+  baseline is given the periodicity and the model is not. This changes no
+  registered rule.
+- **Pure boundary-condition axis (v2):** without the boundary condition in the
+  input, the score is a property of the two equations. A model that is exact on
+  Dirichlet gets 0.481 whatever its architecture, and can only score lower by
+  being wrong on Dirichlet.
 - A test of the model needs the boundary condition in its input, and training
-  data with more than one. Otherwise report the score next to the bound.
+  data with more than one. Learned extensions of the boundary data into the
+  domain are one published way (arXiv 2602.04923, excerpt only).
 - The bound needs equal inputs. Initial data drawn from `NeumannMode`, or
-  boundary nodes among the inputs, let a model tell the two cases apart; the
-  bound does not apply then, and the shift is no longer one of the boundary
-  condition alone.
+  boundary nodes among the inputs, let a model tell the cases apart; then the
+  shift is no longer one of the boundary condition alone.
 
-Related: arXiv 2603.01406 (2026) argues that training learns a family of
-operators indexed by the boundary conditions seen, not one operator. Only its
-abstract was available here; the bound above is not taken from it.
+**Correction, 2026-12-29.** The first version of this section gave 0.299 as the
+smallest possible larger error "in the mean". That is the mean of the bounds per
+sample (0.296 with 1000 samples), not a bound for the means, which is 0.278.
+The first results file is kept.
 
 ## 7. Claim boundary
 

@@ -126,6 +126,8 @@ NMO = "test_hex_neumann_hex_v3.TestOperator"
 NMC = "test_hex_neumann_hex_v3.TestCoefficients"
 NMH = "test_hex_neumann_hex_v3.TestHeat"
 NMM = "test_hex_neumann_hex_v3.TestNeumannMode"
+NMB = "scripts/oracles/neumann_boundary_shift_oracle.py"
+NMS = "test_hex_neumann_hex_v3.TestBoundaryShiftBound"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
 LB = "linear_baseline_hex_v3.py"
@@ -2350,6 +2352,15 @@ MUTANTS = (
            expect=("test_no_flux_on_every_side", "test_constant_and_swapped_indices")),
     Mutant(NM, '        if self.parity == "sin" and self.m == self.n:\n', "        if False:\n", NMM,
            expect=("test_invalid",)),
+    # the bound of a boundary shift: the study scores means, a mean of bounds per sample is too high (2026-12-29)
+    Mutant(NMB, "    share = (on_b[k] - on_a[k]) / (a[k] + b[k])\n", "    share = 0.0\n", NMS,
+           expect=("test_against_all_choices",)),
+    Mutant(NMB, "    order = np.argsort(only_a / only_b, kind=\"stable\")\n", "    order = np.arange(only_a.size)\n",
+           NMS,
+           expect=("test_against_all_choices",)),
+    Mutant(NMB, "    q = b[k] / (a[k] + b[k])\n", "    q = 0.5\n", NMS, expect=("test_against_all_choices",)),
+    Mutant(NMB, "    bound = d / (norm_a + norm_b)\n", "    bound = d / (2.0 * norm_b)\n", NMS,
+           expect=("test_errors_of_one_answer_to_two_equations",)),
 )
 
 
