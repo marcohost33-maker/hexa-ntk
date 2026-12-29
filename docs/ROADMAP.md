@@ -22,6 +22,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Torus-Referenzwerte in der Vorregistrierung; keine reine Randbedingungs-Achse in v1 (Owner-Entscheid 2026-12-29).** Der Owner ist
+  beiden Empfehlungen gefolgt ("deinen Empfehlungen nach ja"). (1) `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 2 nennt neben dem Torus-Ergebnis den Fehler
+  exakter Waermeleitung mit Nullrand (0.543) und ohne Randfluss (0.341), weil das Modell die Periodizitaet nicht als Eingabe bekommt und
+  der Vergleichsloeser schon; Begruendung in Abschnitt 8. (2) Die reine Randbedingungs-Achse entfaellt in v1. Sinnvoll waere sie erst mit der
+  Randbedingung in der Modelleingabe und Training auf mehr als einer; das waere eine andere Aufgabe als T1.
+  Regeln, Schwellen und Testsets sind unveraendert, der Status bleibt DRAFT, D4, D5, E1b, E1c und E2 bleiben offen.
+  _Evidenz:_ `TestTorusReferences` haelt die Zahlen an `results/2026-12-29_neumann-boundary-shift_r2.json` und die Zeilenverweise der Datei fest.
+
 - [x] **Waermeleitung ohne Randfluss (Neumann) auf dem Dreieck, und was eine reine Randbedingungs-Achse messen kann (2026-12-29).**
   Die Vorregistrierung (D6) verschiebt den reinen Randbedingungs-Test auf eine v2; dafuer fehlte das Gitter. _Jetzt:_
   `hex_neumann_hex_v3.py` mit eigenem Gittertyp (`spec/HEX_NEUMANN_v1.md`), alle Randknoten, Zellen am Rand halb und an der Ecke ein
@@ -29,7 +37,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   variablem kappa) und Zeit. Der v1-Loeser, T1-Daten und die Vorregistrierung sind unveraendert.
   _Befund:_ GINO bekommt nur `u0` und die Knoten. Bei gleichem `u0` ist die Antwort fuer beide Randbedingungen dieselbe; ein auf
   Dirichlet exaktes Modell hat auf Neumann im Mittel den relativen Fehler 0.481 (`t_final` = 0.01), und bei keinem Modell liegen beide
-  Mittelwerte unter 0.278. Der Test misst so den Abstand der Gleichungen, nicht das Modell (offener Punkt unten).
+  Mittelwerte unter 0.278. Der Test misst so den Abstand der Gleichungen, nicht das Modell (entschieden: nicht in v1, oben).
   _Korrigiert am selben Tag:_ hier stand 0.299 als Grenze fuer beide Mittelwerte. Das ist das Mittel der Grenzen je Probe; ein Modell darf
   aber auf manchen Proben die eine, auf anderen die andere Gleichung treffen. Richtig ist 0.278 (mit Optimalitaetsnachweis, 1000 Proben).
   _Auch die registrierte Torus-Achse:_ die Periodizitaet ist ebenfalls keine Eingabe. Exakte Waermeleitung mit Nullrand (wie im Training)
@@ -1373,15 +1381,6 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   GHSA-8g5g-8vmr-9782, GHSA-cp9v-662q-vvx9; die CVE-Nummern dazu nennen parallele Pruefungen uneinheitlich);
   eine Untergrenze waere Defense-in-Depth, der Code des Repos nutzt PIL nicht.
 
-- [ ] **Torus-Achse der Phase 1: Referenzwerte neben dem Ergebnis berichten? (Owner, 2026-12-29).** Ein `rel_l2` um 0.34 bis 0.54 ist dort,
-  was exakte Waermeleitung mit unbekanntem Rand ergibt (`spec/HEX_NEUMANN_v1.md` Abschnitt 6.3). Vorschlag fuer den Text der Vorregistrierung,
-  Abschnitt 2, vor der Freigabe: "The model is not given the periodicity, the numerical baseline is. The torus result is reported next to
-  the error of exact heat flow on the same nodes with zero boundary values (0.543) and with no flux (0.341), and is not read as a
-  failure to learn the equation." Aendert keine Regel und keine Schwelle.
-- [ ] **Reine Randbedingungs-Achse (D6, v2): Owner-Entscheid (2026-12-29).** Das Gitter steht (oben, `spec/HEX_NEUMANN_v1.md`
-  Abschnitt 6). Zu entscheiden, bevor jemand sie misst: (1) weglassen; (2) nur zusammen mit der Schranke berichten; (3) die
-  Randbedingung in die Modelleingabe aufnehmen und auf mehr als einer trainieren, das ist eine andere Aufgabe als T1.
-  Empfehlung: (1) fuer v1, (3) nur, wenn Verallgemeinerung ueber Randbedingungen eine Frage der Studie sein soll.
 - [ ] **Engine-Abdeckung als Gate? (Gesamtbericht 2026-10-27, HXB-09).** Gemessen, nicht gegated:
   Branch-Coverage `src/hexantk_v3.py` 86 % (Engine-Gate allein) / 87 % (mit Toolkit-Tests),
   `results/2026-10-27_gesamtbericht_local-gate.log`. Ob daraus ein eigener `fail_under` im CI wird

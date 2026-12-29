@@ -1410,3 +1410,6 @@
 | 85894BB022403115 | 2026-12-29 17:00 | src/toolkit | the boundary condition is no input of the model: test_gino_adapter_hex_v3.py |
 | 970A33C0C21FA0BE | 2026-12-29 17:00 | spec | in-repo derived, 2026-12-29: corrected bound, section 6.3 on the torus axis: HEX_NEUMANN_v1.md |
 | CDB0796A46C3AD9E | 2026-12-29 17:00 | spec | in-repo derived, 2026-12-29: torus axis named as in D6: HEAT_OPERATOR_TASK_v1.md |
+| C58B03A841F2A1A4 | 2026-12-29 17:13 | spec | in-repo derived, 2026-12-29: torus reference values, owner decision, still DRAFT: PREREGISTRATION_PHASE1_v1.md |
+| 6579240F5E9631F2 | 2026-12-29 17:13 | spec | in-repo derived, 2026-12-29: owner decision on section 6.4: HEX_NEUMANN_v1.md |
+| B7817AE726AFACED | 2026-12-29 17:13 | src/toolkit | binds the torus reference values and the cited line numbers: test_preregistration_candidate_hex_v3.py |

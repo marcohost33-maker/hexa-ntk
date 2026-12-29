@@ -34,3 +34,8 @@ D. Second look the same day, after a0cb905: a claim corrected, the registered to
    closed-form interval solutions against finite volumes: 5e-8; periodic fields against the T1 truth: below 1e-12
  unittest, 48 modules in four parallel processes: every module OK, 2345 tests (skipped as in C).
  mutation_probe, the 4 new mutants of the bound: 4 killed.  ruff check src scripts: PASS.  verify_sources: 76 + 23 + 35 entries, PASS.
+
+E. Owner decision, after 5bc33f2: torus reference values in the preregistration (sections 2 and 8, still DRAFT); no pure boundary axis in v1
+ Text and two tests only (test_preregistration_candidate_hex_v3.TestTorusReferences); 2347 tests. Run again: the 17 modules that read the
+   preregistration, the provenance index, the README counts or the protocol: OK.  ruff: PASS.  verify_sources: 76 + 23 + 35, PASS.
+ Sections 1-7 of the preregistration keep their line numbers, which the file cites.

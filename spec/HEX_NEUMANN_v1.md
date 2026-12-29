@@ -15,7 +15,7 @@ domain/topology/BC shift and defers a pure boundary-condition test to a v2 on
 the same domain and mesh. This layer is the missing instrument: the heat
 equation with homogeneous Neumann data (no flux) on the unit triangle of
 `triangle_hex_lattice`. It changes no registered rule, no T1 data and no v1
-solver output. Whether and how a v2 uses it is an owner decision (section 6).
+solver output. Phase 1 v1 does not use it (owner decision 2026-12-29, section 6.4).
 
 ## 2. Lattice
 
@@ -168,7 +168,10 @@ which covers almost the same rectangle, and the adapter requests no padding. Tha
 property of the architecture, not information in the input; what weights trained
 on the triangle make of it is open, and no value here predicts it.
 
-### 6.4 Consequences, all open for the owner
+### 6.4 Consequences
+
+Decided by the owner on 2026-12-29 (preregistration, section 8): the first point is
+adopted; v1 has no pure boundary-condition axis.
 
 - **Torus axis:** a mean `rel_l2` near 0.34 to 0.54 there is what exact heat flow
   with an unstated boundary gives. It is no evidence that a model learned the
