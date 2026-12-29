@@ -988,6 +988,20 @@ class TestMutationProbeBaseline(unittest.TestCase):
         for crashed in ("Traceback (most recent call last):\nImportError: boom\n", ""):
             self.assertEqual(red(1, crashed), "no report: the run ended before its result")
 
+    def test_a_hanging_baseline_is_stopped_and_red(self) -> None:
+        # 2026-12-29: a deadlock in torch's gloo teardown held the whole probe; only mutant runs had a limit
+        probe = _load_mutation_probe()
+        probe.MUTANTS = (probe.Mutant("m.py", "a\n", "b\n", "hx_probe_hang.C"),)
+        probe._DEFAULT_LIMIT = 5.0
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "hx_probe_hang.py").write_text(
+                "import time\nimport unittest\n\n\nclass C(unittest.TestCase):\n"
+                "    def test_hangs(self):\n        time.sleep(30)\n", encoding="utf-8")
+            probe.TOOLKIT = Path(tmp)
+            started = time.monotonic()
+            self.assertEqual(probe.check_baseline(), ["hx_probe_hang.C: stopped at its time limit: a test hangs"])
+        self.assertLess(time.monotonic() - started, 25.0)
+
     _FIXTURE = (
         "import unittest\n\n\n"
         "class C(unittest.TestCase):\n"

@@ -1103,11 +1103,10 @@ def _substitute_targets(y_test: np.ndarray, predictions: np.ndarray, lattice: He
 
     Candidates, in order: ``-y[::-1]`` (reversal and negation are exact and keep every metric
     denominator of the given targets), ``y[::-1]`` (where negation gives the targets back), ``-y``,
-    ``y / 2`` and ``2 y`` (powers of two). Kept denominators are not enough: the numerators
-    ``p - y'`` are new, and the H1 energy is formed unscaled, so near the binary64 limit ``p + y``
-    overflows where ``p - y`` did not (``|y| ~ 1.2e153`` on ``triangle_hex_lattice(3)``, review
-    2026-11-30 on #114). The first candidate that differs from ``y`` and that the metrics accept
-    against the base predictions is returned; ``None`` if there is none.
+    ``y / 2`` and ``2 y`` (powers of two). Kept denominators are not enough: a reversed row meets
+    another prediction, and their ratio need not be a binary64 number (rows ``1e200`` and ``1e-200``).
+    The first candidate that differs from ``y`` and that the metrics accept against the base
+    predictions is returned; ``None`` if there is none (review 2026-11-30 on #114).
     """
     for candidate in (-y_test[::-1], y_test[::-1], -y_test, np.ldexp(y_test, -1), np.ldexp(y_test, 1)):
         if np.array_equal(candidate, y_test):
@@ -1235,7 +1234,7 @@ def comparator_split_probe(
     # Other finite targets inside the metrics' domain (_substitute_targets): first the rows reversed and
     # negated, which keeps every metric denominator; the former "+ 1.0" made a row of -1 a zero target
     # and the probe raised ValueError (Codex P2 on #114, 2026-11-29). Kept denominators do not keep the
-    # numerators finite (review 2026-11-30), so each candidate is first evaluated against the base
+    # ratios representable (review 2026-11-30), so each candidate is first evaluated against the base
     # predictions. Where the scored path or the metrics still refuse, the relation is reported as not
     # holding, with the reason: the probe reports its relations instead of raising (fail closed).
 
@@ -1277,8 +1276,8 @@ def comparator_split_probe(
         if not independent:
             detail = "a prediction depends on another test input"
     except ValueError as exc:
-        # The other rows' predictions are scored too, and near the binary64 limit their errors can leave
-        # the metrics' domain (H1 energy overflow, review 2026-11-30): not evaluable, so not holding.
+        # The other rows' predictions are scored too, and a replaced row can be too large for its target,
+        # a ratio the metrics refuse (review 2026-11-30): not evaluable, so not holding.
         independent = False
         detail = f"not evaluable: the scored path refused a replaced test set: {type(exc).__name__}: {exc}"
     relations.append(SplitProbeRelation("samples_are_independent", independent, detail))

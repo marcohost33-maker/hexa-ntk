@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 import tempfile
 from typing import Any
 
@@ -13,6 +14,9 @@ import torch.distributed.checkpoint as dcp
 import torch.multiprocessing as mp
 from torch.distributed.checkpoint.state_dict import get_state_dict, set_state_dict
 from torch.nn.parallel import DistributedDataParallel as DDP
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "toolkit"))
+from ddp_hex_v3 import close_process_group  # noqa: E402
 
 
 def nested_equal(left: Any, right: Any) -> bool:
@@ -136,7 +140,7 @@ def worker(
         )
         dist.barrier()
     finally:
-        dist.destroy_process_group()
+        close_process_group()
 
 
 def run() -> dict[str, Any]:

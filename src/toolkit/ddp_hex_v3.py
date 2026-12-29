@@ -25,6 +25,8 @@ primitives the runner needs for that:
 - refuse_data_parallel: a model that marks itself (or a submodule) with
   DATA_PARALLEL_REFUSAL_ATTR is refused with DataParallelRefusedError before
   any DDP collective; the pinned GINO does (owner decision 2026-11-27).
+- close_process_group: destroy_process_group() without torch's GIL deadlock on
+  gloo (spec section 9).
 
 Pooled metrics are reduced as sufficient statistics (sum of squared errors, sum
 of squared references, counts), never as a mean of per-rank ratios: for
@@ -45,12 +47,14 @@ __all__ = [
     "DistributedContractError",
     "PeerRankError",
     "refuse_data_parallel",
+    "close_process_group",
     "ExactDistributedEvalSampler",
     "DistributedRunContext",
     "rng_state_tensors",
     "restore_rng_state_tensors",
 ]
 
+import atexit
 import contextlib
 import hashlib
 import logging
@@ -120,6 +124,32 @@ def _require_initialized() -> None:
             "torch.distributed is not initialized; call "
             "torch.distributed.init_process_group() before building the runner"
         )
+
+
+# Backends of the groups that close_process_group ended, kept until the interpreter exits.
+_CLOSED_BACKENDS: List[Any] = []
+atexit.register(_CLOSED_BACKENDS.clear)
+
+
+def close_process_group() -> None:
+    """``destroy_process_group()`` of the default group, safe right after a collective.
+
+    A gloo worker thread frees the tensors of a finished collective and needs the GIL
+    for a tensor that Python has already dropped; the group's destructor waits for the
+    worker. If the last reference to the group goes with the GIL held, the process
+    hangs for good, no timeout applies. Before torch 2.8 ``destroy_process_group``
+    itself does that (pytorch/pytorch#154976); where a DistributedDataParallel model
+    outlives the group its reducer does, measured with torch 2.6.0 and 2.12.1.
+    A Python reference to a backend is dropped without the GIL, so one is kept here
+    until the interpreter exits; the cost is the group's idle threads.
+
+    Subgroups made with ``new_group`` are ended by torch as before, without this care.
+    """
+    _require_initialized()
+    group = dist.group.WORLD
+    _CLOSED_BACKENDS.extend(group._get_backend(device) for device in group._device_types)
+    del group  # this frame must not hold the group itself
+    dist.destroy_process_group()
 
 
 def _as_rank_count(value: Any, name: str) -> int:

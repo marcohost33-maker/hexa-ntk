@@ -107,6 +107,21 @@ class TestGinoPhase1Adapter(unittest.TestCase):
         bytes_est = layers * c**2 * m * (m // 2 + 1) * 8
         self.assertLess(bytes_est, 256 * 1024 * 1024)
 
+    def test_the_boundary_condition_is_no_input(self) -> None:
+        # Premise of HEX_NEUMANN_v1 section 6: the model gets the field and the nodes, nothing that says which
+        # nodes are joined or what holds at the boundary. If this changes, the bound there no longer applies.
+        cfg = GinoPhase1Config(latent_resolution=8, n_modes=3)
+        latent = []
+        for lattice in (triangle_hex_lattice(8), torus_hex_lattice(8)):
+            u0 = np.random.default_rng(0).standard_normal(lattice.num_nodes)
+            batch = prepare_gino_batch(lattice, u0, cfg, dtype=torch.float64)
+            self.assertEqual(set(batch), {"x", "input_geom", "output_queries", "latent_queries"})
+            self.assertTrue(np.array_equal(batch["x"][0, :, 0].numpy(), u0))
+            for name in ("input_geom", "output_queries"):
+                self.assertTrue(np.array_equal(batch[name][0].numpy(), lattice.coords))
+            latent.append(batch["latent_queries"])
+        self.assertTrue(torch.equal(*latent))
+
     def test_geometry_and_batch_contract(self) -> None:
         lattice = triangle_hex_lattice(8)
         cfg = GinoPhase1Config(latent_resolution=8, n_modes=3)

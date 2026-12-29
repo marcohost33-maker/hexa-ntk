@@ -12,6 +12,7 @@ jobs:
   gate:
     name: gate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -47,6 +48,7 @@ jobs:
   tests:
     name: tests (cpu)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -106,7 +108,8 @@ jobs:
           fi
           for kernel in $kernels; do
             echo "== OPENBLAS_CORETYPE=$kernel"
-            OPENBLAS_CORETYPE="$kernel" python -m unittest test_hex_fv_solver_hex_v3 test_reference_case_hex_v3
+            OPENBLAS_CORETYPE="$kernel" python -m unittest test_hex_fv_solver_hex_v3 test_reference_case_hex_v3 \
+              test_hex_neumann_hex_v3
           done
       - name: multi-rank jobs under collective-consistency checks
         # TORCH_DISTRIBUTED_DEBUG=DETAIL wraps the gloo group (ProcessGroupWrapper):

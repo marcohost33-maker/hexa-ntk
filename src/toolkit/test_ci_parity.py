@@ -233,6 +233,19 @@ class TestParity(unittest.TestCase):
                 ci.parity_report(Path(tmp))
 
 
+class TestJobTimeLimits(unittest.TestCase):
+    def test_every_job_has_a_time_limit(self) -> None:
+        # GitHub's default is 360 minutes: a deadlock (2026-12-29, gloo teardown) would hold a required check that long
+        for path in sorted((_ROOT / ".github" / "workflows").glob("*.yml")):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            jobs = sum(line.startswith("    runs-on:") for line in lines)
+            limits = [int(line.split(":")[1]) for line in lines if line.startswith("    timeout-minutes:")]
+            with self.subTest(workflow=path.name):
+                self.assertGreater(jobs, 0)
+                self.assertEqual(len(limits), jobs)
+                self.assertLessEqual(max(limits), 60)
+
+
 class TestGroupsSelfContained(unittest.TestCase):
     """Codex P2 on #128 (c4c8dd8): "--group gino" ran only the install step, because the GINO
     test was credited to the required group. Invariant: each group runs every command of the

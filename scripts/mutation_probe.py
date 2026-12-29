@@ -120,6 +120,14 @@ DCP = "scripts/oracles/distributed_checkpoint_bundle_v1.py"
 E1DP = "scripts/oracles/e1d_refinement_sensitivity_pilot.py"
 RC = "reference_case_hex_v3.py"
 FV = "hex_fv_solver_hex_v3.py"
+NM = "hex_neumann_hex_v3.py"
+NML = "test_hex_neumann_hex_v3.TestLattice"
+NMO = "test_hex_neumann_hex_v3.TestOperator"
+NMC = "test_hex_neumann_hex_v3.TestCoefficients"
+NMH = "test_hex_neumann_hex_v3.TestHeat"
+NMM = "test_hex_neumann_hex_v3.TestNeumannMode"
+NMB = "scripts/oracles/neumann_boundary_shift_oracle.py"
+NMS = "test_hex_neumann_hex_v3.TestBoundaryShiftBound"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
 LB = "linear_baseline_hex_v3.py"
@@ -160,6 +168,8 @@ CKR = "test_checkpoint_integration_hex_v3.TestReadableModelCheckpoints"
 PE = "test_hex_timestep_contract.TestMutationProbeEvidence"
 CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
 T1A = "test_heat_operator_task_hex_v3.TestAliasing"
+T1M = "test_heat_operator_task_hex_v3.TestMetrics"
+T1E = "test_h1_is_the_energy_form_with_dirichlet_edges"
 T1F = "test_a_dataset_exists_exactly_where_the_sampled_basis_has_full_rank"
 EN = "src/hexantk_v3.py"
 EG = "scripts/engine_gate.py"
@@ -364,13 +374,21 @@ MUTANTS = (
            "test_heat_operator_task_hex_v3.TestPriorAndTruth"),
     Mutant(T1, "    digest.update(np.ascontiguousarray(u_t, dtype=\"<f8\").tobytes())\n", "",
            "test_heat_operator_task_hex_v3.TestManifest"),
-    Mutant(T1, "        [-lattice.cell_area * float(row @ apply_hex_laplacian(row, lattice)) for row in v],\n",
-           "        [lattice.cell_area * float(row @ row) for row in v],\n",
-           "test_heat_operator_task_hex_v3.TestMetrics"),
-    # 2026-10-12 Codex P2: the negative-energy band is per sample, not batch-wide.
-    Mutant(T1, "    tolerance = 64.0 * np.finfo(np.float64).eps * np.maximum(1.0, np.abs(values))\n",
-           "    tolerance = 64.0 * np.finfo(np.float64).eps * max(1.0, float(np.max(np.abs(values))))\n",
-           "test_heat_operator_task_hex_v3.TestMetrics"),
+    # 2026-12-29: the H1 seminorm is a sum of squared edge differences, each edge once, on scaled fields.
+    Mutant(T1, "np.nonzero((neighbors < 0) | (neighbors >", "np.nonzero((neighbors >", T1M, expect=(T1E,)),
+    Mutant(T1, "(neighbors > np.arange(neighbors.shape[0])[:, None])", "(neighbors >= 0)", T1M, expect=(T1E,)),
+    Mutant(T1, "u[row] - np.where(interior, u[other], 0.0)", "u[row] - u[other]", T1M, expect=(T1E,)),
+    Mutant(T1, " / 3.0**0.25\n", " / 3.0**0.5\n", T1M, expect=(T1E,)),
+    Mutant(T1, "    norms = [_row_norm((u[row] - np.where(interior, u[other], 0.0))[None])[0] for u in v]\n",
+           "    norms = [max(-lattice.cell_area * float(u @ __import__('hex_fv_solver_hex_v3').apply_hex_laplacian("
+           "u, lattice)), 0.0) ** 0.5 * 3.0**0.25 for u in v]\n", T1M,
+           expect=("test_h1_agrees_with_exact_arithmetic_on_top_of_a_constant", "test_h1_of_a_constant_on_the_torus")),
+    Mutant(T1, "    lattice = _check_lattice(lattice)\n    p = np.atleast_2d(", "    p = np.atleast_2d(", T1M,
+           expect=("test_every_metric_checks_the_lattice",)),
+    Mutant(T1, "_h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0", "_h1_seminorm(scaled_t, lattice) == 0.0", T1M,
+           expect=("test_metrics_are_exact_at_extreme_finite_scales",)),
+    Mutant(T1, "_h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0", "np.all(t == 0.0, axis=1)", T1M,
+           expect=("test_h1_of_a_constant_on_the_torus", "test_one_constant_truth_in_a_batch_is_refused")),
     # 2026-10-23 HNT-R86-03/-04 (issue #82, cross-family GPT-6 R86): whole-string digests,
     # break-even beyond the float range.
     Mutant(P1, '_HEX40 = re.compile(r"^[0-9a-f]{40}\\Z")\n', '_HEX40 = re.compile(r"^[0-9a-f]{40}$")\n',
@@ -1117,7 +1135,7 @@ MUTANTS = (
     Mutant(P1, "        try:\n            with np.errstate(over=\"ignore\", invalid=\"ignore\"):\n"
            "                evaluate_predictions(predictions, candidate, lattice)\n        except ValueError:\n"
            "            continue\n", "", SPP,
-           expect=("test_substituted_targets_keep_the_numerators_finite",)),
+           expect=("test_substituted_targets_stay_in_the_range_of_the_metrics",)),
     Mutant(P1, "    for candidate in (-y_test[::-1], y_test[::-1], -y_test, "
            "np.ldexp(y_test, -1), np.ldexp(y_test, 1)):\n",
            "    for candidate in (np.ldexp(y_test, -1), -y_test[::-1], y_test[::-1], -y_test, "
@@ -2280,6 +2298,69 @@ MUTANTS = (
     Mutant(RU, "        if isinstance(self.scheduler, _lrs.ReduceLROnPlateau):", "        if False:",
            "test_runner_hex_v3.TestRunnerConstruction",
            expect=("test_a_scheduler_that_needs_a_metric_is_refused_before_the_first_step",)),
+    # 2026-12-29: a deadlock in torch's gloo teardown, and a baseline run of this probe that it held for good
+    Mutant("ddp_hex_v3.py", "    _CLOSED_BACKENDS.extend(group", "    list(group",
+           "test_ddp_hex_v3.TestCloseProcessGroup",
+           expect=("test_the_group_ends_although_the_worker_waits_for_the_gil",)),
+    Mutant("ddp_hex_v3.py", "    _require_initialized()\n    group = dist.group.WORLD\n",
+           "    group = dist.group.WORLD\n",
+           "test_ddp_hex_v3.TestCloseProcessGroup", expect=("test_without_a_group_it_is_refused",)),
+    Mutant("scripts/mutation_probe.py", '    if returncode is None:\n        return "stopped', '    if False:\n        '
+           'return "stopped', PB, expect=("test_a_hanging_baseline_is_stopped_and_red",)),
+    Mutant("scripts/mutation_probe.py", "timeout=_TIME_LIMITS.get(test, " "_DEFAULT_LIMIT)",
+           "timeout=_TIME_LIMITS.get(test)", PB, expect=("test_a_hanging_baseline_is_stopped_and_red",)),
+    # 2026-12-29: the no-flux layer on the triangle (HEX_NEUMANN_v1)
+    Mutant(NM, "np.where(along, 0.5, 1.0)", "np.where(along, 1.0, 1.0)", NMO,
+           expect=("test_equals_the_lumped_p1_finite_element_operator",
+                   "test_closed_form_modes_are_the_complete_spectrum",
+                   "test_second_order_for_a_variable_coefficient")),
+    Mutant(NM, "np.array([6, 3, 1], dtype=np.int64)", "np.array([6, 3, 2], dtype=np.int64)", NMO,
+           expect=("test_equals_the_lumped_p1_finite_element_operator",
+                   "test_closed_form_modes_are_the_complete_spectrum")),
+    Mutant(NM, "np.any(sides & _sides(ni, nj, n), axis=1)", "sides.any(axis=1) & _sides(ni, nj, n).any(axis=1)",
+           NMO,
+           expect=("test_equals_the_lumped_p1_finite_element_operator",)),
+    Mutant(NM, "        or not all(\n", "        or False and not all(\n", NML,
+           expect=("test_only_the_factory_lattice_is_accepted",)),
+    Mutant(NM, "        or not float(h) == canonical.h\n", "", NML,
+           expect=("test_only_the_factory_lattice_is_accepted",)),
+    Mutant(NM, "(ii + jj <= n - 1))[0]", "(ii + jj <= n))[0]", NML,
+           expect=("test_interior_nodes_are_the_dirichlet_unknowns",)),
+    Mutant(NM, "    return (coupling * (u[np.maximum(neighbors, 0)] - u[:, None])).sum(axis=1)\n",
+           "    return (coupling * u[np.maximum(neighbors, 0)]).sum(axis=1) - coupling.sum(axis=1) * u\n", NMH,
+           expect=("test_a_constant_is_kept_bit_for_bit",)),
+    Mutant(NM, "        c[lattice.neighbors[rows, slot], slot + 3] = values\n",
+           "        c[lattice.neighbors[rows, slot], slot + 3] = values * (1.0 + 1e-15)\n", NMC,
+           expect=("test_midpoints_symmetry_and_missing_edges",)),
+    Mutant(NM, "+ 0.5 * lattice.h * SLOT_DIRECTIONS[slot]), dtype", "+ 0.0 * lattice.h * SLOT_DIRECTIONS[slot]), dtype",
+           NMC, expect=("test_midpoints_symmetry_and_missing_edges",)),
+    Mutant(NM, "        if not np.all(np.isfinite(values)) or np.any(values <= 0.0):\n", "        if False:\n", NMC,
+           expect=("test_invalid",)),
+    Mutant(NM, "    if not np.all(np.isfinite(c)) or np.any(c[edge] <= 0.0):\n",
+           "    if not np.all(np.isfinite(c)):\n", NMC, expect=("test_invalid",)),
+    Mutant(NM, "    if np.any(c[~edge] != 0.0):\n", "    if False:\n", NMC, expect=("test_invalid",)),
+    Mutant(NM, "        if not np.array_equal(c[rows, slot], c[lattice.neighbors[rows, slot], slot + 3]):\n",
+           "        if False:\n", NMC, expect=("test_invalid",)),
+    Mutant(NM, "    if dt > bound:\n", "    if False:\n", NMH, expect=("test_positivity_bound",)),
+    Mutant(NM, "    half = 0.5 * dt\n", "    half = dt\n", NMH, expect=("test_a_mode_decays_with_the_scheme_factor",)),
+    Mutant(NM, "        return phi * v - half * _net_flux(coupling, lattice.neighbors, v)\n",
+           "        return v - half * _net_flux(coupling, lattice.neighbors, v)\n", NMH,
+           expect=("test_a_mode_decays_with_the_scheme_factor",)),
+    Mutant(NM, "    if not np.all(np.isfinite(u)):\n", "    if False:\n", NMH, expect=("test_invalid",)),
+    Mutant(NM, "        return sum(func(xy @ (g @ k)) for g, _ in _GROUP)\n",
+           "        return sum(sign * func(xy @ (g @ k)) for g, sign in _GROUP)\n", NMM,
+           expect=("test_no_flux_on_every_side", "test_constant_and_swapped_indices")),
+    Mutant(NM, '        if self.parity == "sin" and self.m == self.n:\n', "        if False:\n", NMM,
+           expect=("test_invalid",)),
+    # the bound of a boundary shift: the study scores means, a mean of bounds per sample is too high (2026-12-29)
+    Mutant(NMB, "    share = (on_b[k] - on_a[k]) / (a[k] + b[k])\n", "    share = 0.0\n", NMS,
+           expect=("test_against_all_choices",)),
+    Mutant(NMB, "    order = np.argsort(only_a / only_b, kind=\"stable\")\n", "    order = np.arange(only_a.size)\n",
+           NMS,
+           expect=("test_against_all_choices",)),
+    Mutant(NMB, "    q = b[k] / (a[k] + b[k])\n", "    q = 0.5\n", NMS, expect=("test_against_all_choices",)),
+    Mutant(NMB, "    bound = d / (norm_a + norm_b)\n", "    bound = d / (2.0 * norm_b)\n", NMS,
+           expect=("test_errors_of_one_answer_to_two_equations",)),
 )
 
 
@@ -2287,15 +2368,16 @@ _RAN = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 
 
 _TIME_LIMITS: dict[str, float] = {}  # seconds per target class, set by check_baseline
-_DEFAULT_LIMIT = 1800.0
+_DEFAULT_LIMIT = 600.0  # and the limit of a baseline run; the slowest class takes about a minute
 
 
-def _run_tests(test: str) -> subprocess.CompletedProcess:
+def _run_tests(test: str, command: list[str] | None = None,
+               cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
     """One run of a target class; returncode None = stopped at its time limit."""
-    command = [sys.executable, "-m", "unittest", test]
+    command = command or [sys.executable, "-m", "unittest", test]
     with subprocess.Popen(
         command,
-        cwd=TOOLKIT,
+        cwd=cwd or TOOLKIT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -2488,11 +2570,11 @@ _BASELINE_RUN = (
 )
 
 
-def _run_baseline(test: str, cwd: pathlib.Path = TOOLKIT) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-c", _BASELINE_RUN, test], cwd=cwd, capture_output=True, text=True)
+def _run_baseline(test: str, cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
+    return _run_tests(test, [sys.executable, "-c", _BASELINE_RUN, test], cwd)
 
 
-def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozenset()) -> str | None:
+def baseline_red(returncode: int | None, stdout: str, expect: frozenset[str] = frozenset()) -> str | None:
     """Why one target class's unmutated run proves nothing, else None.
 
     Red when the run ended without its report (a crash), a test failed or
@@ -2501,6 +2583,8 @@ def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozense
     expected failure: such a test cannot fail here, so its mutant would end
     SURVIVED for want of a running test, not for want of a guard.
     """
+    if returncode is None:
+        return "stopped at its time limit: a test hangs"
     lines = stdout.strip().splitlines()
     try:
         report = json.loads(lines[-1])
@@ -2579,7 +2663,7 @@ def main() -> int:
         if status == "KILLED" and error_only(output):
             by_error += 1
             line += f" | ERROR only ({', '.join(error_types(output))})"
-        print(line)
+        print(line, flush=True)  # a run of the whole catalogue takes long: show where it is
     ok = killed == len(MUTANTS)
     print(f"[MUTATION-PROBE] baseline green | {killed}/{len(MUTANTS)} killed | {by_error} by ERROR only | "
           f"{'PASS' if ok else 'FAIL'}")

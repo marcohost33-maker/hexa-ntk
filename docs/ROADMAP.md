@@ -22,11 +22,65 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Torus-Referenzwerte in der Vorregistrierung; keine reine Randbedingungs-Achse in v1 (Owner-Entscheid 2026-12-29).** Der Owner ist
+  beiden Empfehlungen gefolgt ("deinen Empfehlungen nach ja"). (1) `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 2 nennt neben dem Torus-Ergebnis den Fehler
+  exakter Waermeleitung mit Nullrand (0.543) und ohne Randfluss (0.341), weil das Modell die Periodizitaet nicht als Eingabe bekommt und
+  der Vergleichsloeser schon; Begruendung in Abschnitt 8. (2) Die reine Randbedingungs-Achse entfaellt in v1. Sinnvoll waere sie erst mit der
+  Randbedingung in der Modelleingabe und Training auf mehr als einer; das waere eine andere Aufgabe als T1.
+  Regeln, Schwellen und Testsets sind unveraendert, der Status bleibt DRAFT, D4, D5, E1b, E1c und E2 bleiben offen.
+  _Evidenz:_ `TestTorusReferences` haelt die Zahlen an `results/2026-12-29_neumann-boundary-shift_r2.json` und die Zeilenverweise der Datei fest.
+
+- [x] **Waermeleitung ohne Randfluss (Neumann) auf dem Dreieck, und was eine reine Randbedingungs-Achse messen kann (2026-12-29).**
+  Die Vorregistrierung (D6) verschiebt den reinen Randbedingungs-Test auf eine v2; dafuer fehlte das Gitter. _Jetzt:_
+  `hex_neumann_hex_v3.py` mit eigenem Gittertyp (`spec/HEX_NEUMANN_v1.md`), alle Randknoten, Zellen am Rand halb und an der Ecke ein
+  Sechstel. Alle (N+1)(N+2)/2 Eigenwerte stimmen mit der geschlossenen Form auf 2e-15 (N = 3 bis 32); Ordnung 2 in Raum (auch bei
+  variablem kappa) und Zeit. Der v1-Loeser, T1-Daten und die Vorregistrierung sind unveraendert.
+  _Befund:_ GINO bekommt nur `u0` und die Knoten. Bei gleichem `u0` ist die Antwort fuer beide Randbedingungen dieselbe; ein auf
+  Dirichlet exaktes Modell hat auf Neumann im Mittel den relativen Fehler 0.481 (`t_final` = 0.01), und bei keinem Modell liegen beide
+  Mittelwerte unter 0.278. Der Test misst so den Abstand der Gleichungen, nicht das Modell (entschieden: nicht in v1, oben).
+  _Korrigiert am selben Tag:_ hier stand 0.299 als Grenze fuer beide Mittelwerte. Das ist das Mittel der Grenzen je Probe; ein Modell darf
+  aber auf manchen Proben die eine, auf anderen die andere Gleichung treffen. Richtig ist 0.278 (mit Optimalitaetsnachweis, 1000 Proben).
+  _Auch die registrierte Torus-Achse:_ die Periodizitaet ist ebenfalls keine Eingabe. Exakte Waermeleitung mit Nullrand (wie im Training)
+  hat dort im Mittel den Fehler 0.543, ohne Randfluss 0.341; der numerische Vergleichsloeser kennt die Periodizitaet.
+  _Gefunden dabei:_ `relative_l2` und `relative_max` prueften ihr Gitter nicht und haetten auf diesem Gitter falsch gewichtet; jetzt
+  wie `rel_h1` nur mit dem Fabrikgitter.
+  _Grenzen:_ kein Robin, kein vorgegebener Fluss, keine Verfeinerungskurve, kein stationaerer Loeser; nicht an T1 angeschlossen.
+  _Evidenz:_ `scripts/oracles/neumann_boundary_shift_oracle.py`, `results/2026-12-29_neumann-boundary-shift_r2.json`,
+  `results/2026-12-29_neumann-layer_local-gate.log`; 23 neue Mutanten.
+
+- [x] **Der Abbau einer gloo-Gruppe haengt nicht mehr; Haenger haben ein Zeitlimit (2026-12-29).**
+  _Gefunden:_ In der vollen Mutationsprobe blieb ein unveraenderter Test fuer immer stehen (`TestNeverDataParallel`). Ursache ist ein
+  Deadlock in torch: Der gloo-Thread braucht das GIL, um einen Tensor freizugeben; der Destruktor der Gruppe wartet mit dem GIL auf den
+  Thread. torch behebt das ab 2.8 nur fuer `destroy_process_group` selbst. Lebt ein DDP-Modell laenger als die Gruppe, haengt auch 2.12.1.
+  _Jetzt:_ `ddp_hex_v3.close_process_group()` (`spec/DDP_RUNNER_v1.md` Abschnitt 9), benutzt in den Tests und fuenf Orakeln. Der
+  Baseline-Lauf der Mutationsprobe hat ein Zeitlimit (vorher nur die Mutanten), und jeder CI-Job hat `timeout-minutes` (vorher galten in
+  `ci.yml`, `gino-smoke.yml` und `zizmor.yml` 6 Stunden).
+  _Grenzen:_ Untergruppen aus `new_group` und NCCL sind nicht abgedeckt. `ddp_detail_isolation_probe.py` und die Crash-Matrix bauen
+  weiter mit torch ab; dort beendet der Elternprozess einen Haenger nach einer Frist.
+  _Evidenz:_ `scripts/oracles/gloo_teardown_gil_oracle.py`, `results/2026-12-29_gloo-teardown_torch26.json`,
+  `results/2026-12-29_gloo-teardown_torch212.json`, `results/2026-12-29_gloo-teardown_local-gate.log`; 4 neue Mutanten.
+
+- [x] **`rel_h1` ist eine Kantensumme: keine negative Energie, kein Rauschen, jeder Massstab (2026-12-29).**
+  Loest die beiden Punkte zu `rel_h1` vom 2026-12-28; sie standen dort als Owner-Entscheid, der Merge ist dieser Entscheid.
+  _Gefunden:_ `v . (L_h v)` hebt sich bei Feldern mit konstantem Anteil aus. Auf dem Torus wurden 54 von 192 Vorhersagen mit konstantem
+  Fehler als "negative Energie" abgelehnt, die uebrigen bekamen bis zu 6e-8 statt hoechstens 2e-15; eine konstante Wahrheit 0,1 gab
+  eine grosse Zahl statt `ValueError`. Felder bis 1e-162 gaben 0 oder "Null-Wahrheit", ab 1e160 `ValueError`.
+  _Jetzt:_ dieselbe Groesse als `sum (v_i - v_j)^2 / sqrt(3)` ueber die Kanten, skaliert wie `rel_l2` und `rel_max`. Die Regel zur
+  negativen Energie entfaellt (Spec Abschnitt 3). Auf den Feldern der Aufgabe aendert sich nur die Rundung (hoechstens 8e-16 relativ).
+  _Evidenz:_ `scripts/oracles/h1_seminorm_rounding_oracle.py`, `results/2026-12-29_h1-seminorm-rounding.json`,
+  `results/2026-12-29_h1-metric-and-replay_local-gate.log`; 8 neue Mutanten.
+
+- [x] **#40 P3-4: die Angaben zu #36/#37 sind aus dem Repo nachgerechnet (2026-12-29).** "Mutationsprobe 11/11" und "600/600 bitgleich"
+  gelten: `scripts/oracles/issue36_37_replay_oracle.py` stellt den Vergleich 6929097 gegen ff4041c aus der Git-Historie neu auf.
+  600/600 Faelle gleich; alle 11 Mutanten rot, mit derselben Zahl fehlgeschlagener Tests wie im Log vom 2026-09-25.
+  _Grenze:_ die Skripte der damaligen Sitzung fehlen weiter, Faelle und Mutanten sind nach dem Log neu geschrieben. Braucht die volle
+  Historie (`git fetch --unshallow`), deshalb nicht in CI. _Evidenz:_ `results/2026-12-29_issue36-37_replay.json`.
+
 - [x] **Randfaelle der T1-Metriken und der Zeitschrittverfahren getestet (2026-12-28).** Schrittzahl (0, -1, `True`, 1.5), Form (Spalte oder
   Stapel gegen ein Feld), eine Null-Wahrheit im Stapel, NaN und Unendlich auf jeder Seite, Felder um 1e-300 und 1e300. +8 Tests, vier erweitert.
   _Gefunden:_ `explicit_euler_heat` gab fuer endliche, sehr grosse Anfangswerte (ab 1e305 bei N = 64) NaN zurueck; jetzt `ValueError` wie bei
-  Crank-Nicolson. Alle anderen Faelle waren richtig oder stehen schon als Owner-Entscheid unten (`rel_h1` ohne Skalierung).
-  _Offen als Owner-Entscheid:_ `rel_h1` erkennt auf dem Torus eine konstante Wahrheit nur, wenn die Rundung mitspielt (1.0 ist `ValueError`,
+  Crank-Nicolson. Alle anderen Faelle waren richtig oder stehen schon als Owner-Entscheid unten (`rel_h1` ohne Skalierung; geloest 2026-12-29, oben).
+  _Offen als Owner-Entscheid (umgesetzt 2026-12-29, oben):_ `rel_h1` erkennt auf dem Torus eine konstante Wahrheit nur, wenn die Rundung mitspielt (1.0 ist `ValueError`,
   0.1 gibt 1.5e7), und lehnt aus demselben Grund manche Vorhersage mit konstantem Versatz ab (N = 16, Versatz 1.0). Die Basis von T1 enthaelt
   die Konstante nicht; betroffen sind fremde Wahrheiten und Vorhersagen mit exakt konstantem Fehler.
   _Evidenz:_ `TestTimeStepperInputs`, `TestMetrics`, `TestResponses.test_invalid`.
@@ -37,7 +91,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   angehobenem Rekursionslimit ab 3000 Ebenen (Windows, Python 3.12) Rang 0 allein ab. _T1:_ `generate_dataset` lehnt ein Gitter ab, auf dem
   sich zwei Moden der Aufgabe an allen Knoten gleichen; alle Gitter der Spec bleiben erlaubt.
   _Grenzen:_ ein neuer Manager kennt weder Bestwert noch Namen eines alten Ordners und ersetzt dessen Datei. Offen als Owner-Entscheid:
-  `rel_h1` hat anders als `rel_l2` und `rel_max` keine Skalierung (bei Feldern um 1e-162 kommt 0 statt 0,01 heraus).
+  `rel_h1` hat anders als `rel_l2` und `rel_max` keine Skalierung (bei Feldern um 1e-162 kommt 0 statt 0,01 heraus); umgesetzt 2026-12-29, oben.
   _Evidenz:_ `results/2026-12-28_metric-files-depth-aliasing_local-gate.log`.
 
 - [x] **JSON-Checkpoints der Engine: was geschrieben wird, kommt bedeutungsgleich zurueck (2026-12-26).**
@@ -1338,7 +1392,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   optionale Abhaengigkeit `neuraloperator==2.0.0`, Lizenzanfrage GAOT/GINOT). Erst nach Freigabe:
   Datensaetze mit Manifest erzeugen, GINO-Raster auf Validierung, 5 Seeds, Testsets einmal,
   Kosten-Genauigkeits-Kurve der Baseline, Bericht mit IQM + Bootstrap-KI. Neumann-Achse braeuchte
-  ein Neumann-Gitter im Loeser (v2). Nachtrag 2026-10-19: die Rechenvorschriften der Abschnitte 4-7
+  ein Neumann-Gitter im Loeser (v2; seit 2026-12-29 vorhanden, oben). Nachtrag 2026-10-19: die Rechenvorschriften der Abschnitte 4-7
   sind als Instrument festgelegt (`spec/PHASE1_PROTOCOL_v1.md`, oben unter Erledigt); offen bleiben
   D4 (Raster, <= 8 Konfigurationen; Radius-Tie-Tabelle als Entscheidungshilfe in
   `results/2026-10-19_gino_radius_tie_survey.json`) und die D5-Maschine. Nachtrag 2026-11-05: D4/D5
@@ -1406,7 +1460,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   ueberholt: resume_from kam mit PR #31, der Ratchet hiermit — Schliessen empfohlen.
 - [x] ~~**Nachbarn der float→int-Klasse (P3).**~~ Erledigt 2026-09-27 (`as_step_count`, siehe oben).
 - [x] ~~**Nachbarn im Split-Modul (P3, #42).**~~ Erledigt 2026-09-27 (siehe oben).
-- [ ] **Evidenz-Nachtrag zu frueheren Eintraegen (#40 P3-4).** Die Angaben "Mutationsprobe 11/11"
+- [x] **Evidenz-Nachtrag zu frueheren Eintraegen (#40 P3-4).** Erledigt 2026-12-29, siehe oben. Damals: Die Angaben "Mutationsprobe 11/11"
   und "Differential alt/neu 600/600 bitgleich" (Eintrag #36/#37) stammen aus Skripten einer
   externen Sitzung, die nie ins Repo kamen; sie sind **aus dem Repo nicht reproduzierbar** und
   gelten hier nur als Bericht, nicht als Evidenz. Neue Mutationsbehauptungen nur noch mit

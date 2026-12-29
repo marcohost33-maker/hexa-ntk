@@ -578,7 +578,8 @@ if grep -qw avx512f /proc/cpuinfo && grep -qw avx512bw /proc/cpuinfo \\
 fi
 for kernel in $kernels; do
   echo "== OPENBLAS_CORETYPE=$kernel"
-  OPENBLAS_CORETYPE="$kernel" python -m unittest test_hex_fv_solver_hex_v3 test_reference_case_hex_v3
+  OPENBLAS_CORETYPE="$kernel" python -m unittest test_hex_fv_solver_hex_v3 test_reference_case_hex_v3 \
+    test_hex_neumann_hex_v3
 done
 """, working_directory="src/toolkit"),
     Step("tests: multi-rank jobs under collective-consistency checks", "required",

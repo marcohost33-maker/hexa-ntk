@@ -82,7 +82,7 @@ boundary condition, so it MUST NOT be reported as a pure BC-family effect.
 v1 therefore names this axis a **composite domain/topology/BC OOD**. A pure
 BC-family test requires the same domain and mesh geometry with an alternate
 boundary condition (for example triangle Neumann/Robin); that is deferred to a
-v2 written before any such run.
+v2 written before any such run. The model is not given the periodicity, the numerical baseline is. The torus result is reported next to the error of exact heat flow on the same nodes with zero boundary values (0.543) and with no flux (0.341), and is not read as a failure to learn the equation. (Amendment 2026-12-29; section 8.)
 
 **Recording.** Before training, every `dataset_sha256` goes into the run
 manifest (section 7), and `verify_dataset` must report `integrity` and
@@ -397,6 +397,20 @@ PROPOSED. The survey rerun on the D5 machine comes before the first fit (E1108-0
 still named the evaluation lattice as the only solve lattice; it now names `N_solve = k N_eval`, as the
 curve paragraph of the same amendment and `decide_preregistered` already do. No decision rule, threshold,
 number, test set or timing rule changes, and the line numbers of sections 1-7 stay the same.
+
+2026-12-29 (owner decision, given in the working session on PR #152: "deinen Empfehlungen nach ja"):
+section 2, torus axis, now names two reference values. The input of GINO is `u0` and the nodes; it does
+not contain the periodicity, which the baseline gets with its lattice. The references are the mean
+`rel_l2` against the periodic truth of exact heat flow on the rectangle `[0, 1] x [0, sqrt(3)/2]`, same
+fields and nodes (`N = 32`, `t_final = 0.01`), with zero boundary values as in training (0.543) and with
+no flux (0.341). They are means over 1000 synthetic samples of the T1 torus distribution with their own
+seed, standard error at most 0.004, no test-set id and no model
+(`results/2026-12-29_neumann-boundary-shift_r2.json`, `spec/HEX_NEUMANN_v1.md` section 6.3). They are
+references, not bounds and not thresholds: the torus score is reported in full, the rules of section 6
+apply to it unchanged, and a score near them is no advantage and no excuse. By the same decision v1 has no
+pure boundary-condition axis (D6 as accepted): without the boundary condition in the input it would
+measure the two equations, not the model (same spec, section 6.4). No decision rule, threshold, test set,
+timing rule or open item (D4, D5, E1b, E1c, E2) changes, and the line numbers of sections 1-7 stay the same.
 
 The status line therefore stays DRAFT; nothing here allows a fit on T1 data.
 

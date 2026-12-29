@@ -18,6 +18,7 @@ import torch.multiprocessing as mp
 from torch.distributed.checkpoint.state_dict import get_state_dict
 from torch.nn.parallel import DistributedDataParallel as DDP
 
+from dcp_2rank_gloo_oracle import close_process_group
 from distributed_checkpoint_bundle_v1 import finalize_bundle, validate_bundle
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -93,7 +94,7 @@ def worker(rank: int, init_file: str, bundle_dir: str, source_sha: str) -> None:
             )
         dist.barrier()
     finally:
-        dist.destroy_process_group()
+        close_process_group()
 
 
 def rejected(callable_obj) -> str:

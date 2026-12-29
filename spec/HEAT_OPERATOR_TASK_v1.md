@@ -16,7 +16,10 @@ The operator to learn is the heat semigroup `G: u0 -> u(., T)` for
 
 - **In distribution (ID):** unit equilateral triangle, homogeneous Dirichlet
   (`triangle_dirichlet`).
-- **Boundary-condition-family OOD:** periodic hex torus (`torus_periodic`).
+- **Composite domain/topology/boundary OOD:** periodic hex torus (`torus_periodic`).
+  Renamed 2026-12-29 from "boundary-condition-family OOD": the preregistration (D6)
+  forbids reading this axis as a pure boundary-condition effect. The model is not told
+  that the domain is periodic; reference values in `spec/HEX_NEUMANN_v1.md` section 6.3.
 
 Inputs and outputs are the values at the lattice nodes, `h = 1/N`.
 
@@ -93,23 +96,38 @@ comparable (added 2026-12-28).
 **The H1 seminorm** is defined through the energy form of the verified
 operator, `|v|_{1,h}^2 = -A * v . (L_h v)`.
 - On the triangle, the edges to Dirichlet nodes are included.
-- Equivalently, it is `sum over edges (v_i - v_j)^2 / sqrt(3)`.
+- Equivalently, it is `sum over edges (v_i - v_j)^2 / sqrt(3)`, with `v = 0`
+  on Dirichlet nodes. The code evaluates this edge sum (since 2026-12-29,
+  before: the product `v . (L_h v)`). Both are the same number; only the
+  rounding differs. The edge sum cannot be negative and its error is relative
+  to itself, the product cancels and its error is relative to `|v|^2`.
 - For an exact eigenvector, `|phi|_{1,h}^2 = lambda_h * ||phi||_A^2`.
 - This is not the H1 proxy in `benchmark_hex_v3`, which drops `-1` slots.
 
 **Fail-closed rules:**
 - shapes must match and be exactly `[S, M]`; a 1-D field counts as one
   sample, any further axis raises `ValueError` (added 2026-10-12);
+- the lattice must equal its factory lattice (solver spec, section 2); `rel_l2` and
+  `rel_max` check this since 2026-12-29, before only `rel_h1` did;
 - values must be finite;
-- a zero truth norm raises `ValueError`;
-- `rel_l2` and `rel_max` divide both fields per sample by one power of two
+- a zero truth norm raises `ValueError`; for `rel_h1` this includes every
+  constant truth on the torus, whatever the constant (exact since 2026-12-29).
+  A truth that differs from a constant by one rounding error is not constant:
+  its ratio is finite, correct and about `1e16` (measured), so check for it
+  where the truth does not come from `generate_dataset`;
+- all three metrics (`rel_h1` since 2026-12-29) divide both fields per sample by one power of two
   before differencing and taking norms, which is exact and leaves the ratio
   unchanged, so finite inputs near the binary64 limits neither over- nor
   underflow; a ratio that binary64 cannot represent raises `ValueError`
   instead of returning `inf` or `NaN` (added 2026-10-12);
-- materially negative discrete energy raises `ValueError`; only a
-  floating-point roundoff band of `64 * eps * max(1, |energy|)` may be
-  clamped to zero.
+- dropped 2026-12-29: "materially negative discrete energy raises
+  `ValueError`; only a band of `64 * eps * max(1, |energy|)` may be clamped to
+  zero". On the torus that rule refused valid predictions whose error is a
+  constant (54 of 192 measured cases) and returned up to `6e-8` of noise for
+  the others, where the exact value is below `2e-15`. A sum of squares needs
+  no such rule. On the task's own fields the two evaluations differ by
+  rounding only (at most `8e-16` relative):
+  `results/2026-12-29_h1-seminorm-rounding.json`.
 
 ## 4. Manifest and digests
 

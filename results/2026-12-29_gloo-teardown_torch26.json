@@ -1,0 +1,30 @@
+{
+ "schema": "hexantk_gloo_teardown_v1",
+ "torch": "2.6.0+cu124",
+ "python": "3.12.3",
+ "machine": "x86_64",
+ "seconds": 25.0,
+ "cases": {
+  "torch": {
+   "cycles_completed": 18,
+   "hangs": true,
+   "exit_code": 1
+  },
+  "torch_outlived": {
+   "cycles_completed": 25,
+   "hangs": true,
+   "exit_code": 1
+  },
+  "closed": {
+   "cycles_completed": 1193,
+   "hangs": false,
+   "exit_code": 0
+  },
+  "closed_outlived": {
+   "cycles_completed": 1139,
+   "hangs": false,
+   "exit_code": 0
+  }
+ },
+ "passed": true
+}

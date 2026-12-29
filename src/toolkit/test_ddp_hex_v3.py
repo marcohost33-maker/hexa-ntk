@@ -29,6 +29,8 @@ import logging
 import math
 import os
 import random
+import subprocess
+import sys
 import tempfile
 import time
 import types
@@ -58,6 +60,7 @@ from ddp_hex_v3 import (
     DistributedRunContext,
     ExactDistributedEvalSampler,
     PeerRankError,
+    close_process_group,
     refuse_data_parallel,
     restore_rng_state_tensors,
     rng_state_tensors,
@@ -1927,6 +1930,72 @@ class TestCarriersWP3(unittest.TestCase):
                 del _GRAPH.nodes[key]
 
 
+# One process, one gloo group per cycle. The interval keeps the GIL in the main thread, so after the busy loop the
+# worker waits for the GIL to free the tensor Python dropped -- unless it was done before Python dropped it, which
+# happens on a loaded machine: hence several cycles.
+_TEARDOWN = """
+import faulthandler, pathlib, sys, tempfile, time
+import torch
+import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel
+import ddp_hex_v3 as ddp
+
+def busy_group(rendezvous, outlives):
+    dist.init_process_group("gloo", init_method=rendezvous.as_uri(), rank=0, world_size=1)
+    model = DistributedDataParallel(torch.nn.Linear(2, 2)) if outlives else None
+    sys.setswitchinterval(1000.0)
+    work = dist.broadcast(torch.ones(1024), 0, async_op=True)
+    del work
+    end = time.monotonic() + 0.05
+    while time.monotonic() < end:
+        pass
+    (dist.destroy_process_group if how == "torch" else ddp.close_process_group)()
+    return model
+
+how = sys.argv[1]
+with tempfile.TemporaryDirectory() as tmp:
+    for cycle in range(30):
+        faulthandler.dump_traceback_later(10.0, exit=True)
+        model = busy_group(pathlib.Path(tmp, f"r{cycle}"), how == "outlived")
+        del model
+faulthandler.cancel_dump_traceback_later()
+print("closed", dist.is_initialized(), len(ddp._CLOSED_BACKENDS) > 0)
+"""
+
+
+@unittest.skipUnless(dist.is_gloo_available(), "gloo backend not available")
+class TestCloseProcessGroup(unittest.TestCase):
+    """Spec section 9: torch can deadlock in the teardown of a gloo group (pytorch/pytorch#154976).
+
+    With "outlived" a hang without the kept backend is likely, not certain; the last value printed pins the
+    backend itself. The rates are in scripts/oracles/gloo_teardown_gil_oracle.py.
+    """
+
+    def _teardown(self, how: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-c", _TEARDOWN, how], cwd=Path(__file__).parent, timeout=120,
+                              capture_output=True, text=True)
+
+    def test_the_group_ends_although_the_worker_waits_for_the_gil(self) -> None:
+        for how in ("closed", "outlived"):  # "outlived": the last reference is the one of DDP's reducer
+            with self.subTest(how=how):
+                result = self._teardown(how)
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, "closed False True"), result.stderr)
+
+    def test_the_teardown_of_torch_before_2_8_hangs_there(self) -> None:
+        # the premise: without it the test above could not fail
+        if tuple(int(x) for x in torch.__version__.split("+")[0].split(".")[:2]) >= (2, 8):
+            self.skipTest("torch >= 2.8 drops its own reference without the GIL")
+        result = self._teardown("torch")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Timeout (0:00:10)!", result.stderr)
+
+    def test_without_a_group_it_is_refused(self) -> None:
+        if dist.is_initialized():
+            self.skipTest("a process group is already active")
+        with self.assertRaisesRegex(DistributedContractError, "not initialized"):
+            close_process_group()
+
+
 class TestWorldSizeOne(unittest.TestCase):
     """The distributed path under coverage; world 1 must equal no DDP at all."""
 
@@ -1946,7 +2015,7 @@ class TestWorldSizeOne(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
-        dist.destroy_process_group()
+        close_process_group()
         cls._tmp.cleanup()
 
     def _runner(self, out: Path, *, distributed: bool, **kw: Any) -> HexTrainingRunner:
@@ -4164,7 +4233,7 @@ def _worker(rank: int, world: int, root: str, suite: str = "two") -> None:
                 _write_atomic(out, results)
                 break
     finally:
-        dist.destroy_process_group()
+        close_process_group()
 
 
 class _MultiRankJob(unittest.TestCase):

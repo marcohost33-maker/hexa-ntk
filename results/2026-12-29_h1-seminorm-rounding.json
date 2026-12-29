@@ -1,0 +1,145 @@
+{
+ "schema": "hexantk_h1_seminorm_rounding_v1",
+ "source_sha256": "42205c79fd235d31556f18d9bb4498a058878a13cd6de29ce2ced5f9faa6bb26",
+ "python": "3.12.3",
+ "numpy": "2.5.3",
+ "machine": "x86_64",
+ "seed": 20261229,
+ "A_study_lattices": [
+  {
+   "domain": "triangle_dirichlet",
+   "n": 16,
+   "cases": 9,
+   "smallest_rel_h1": 0.006338071951918482,
+   "worst_relative_error_before": 4.440892098500626e-16,
+   "worst_relative_error_after": 2.220446049250313e-16
+  },
+  {
+   "domain": "triangle_dirichlet",
+   "n": 32,
+   "cases": 9,
+   "smallest_rel_h1": 0.0016487190077846758,
+   "worst_relative_error_before": 6.661338147750939e-16,
+   "worst_relative_error_after": 2.220446049250313e-16
+  },
+  {
+   "domain": "triangle_dirichlet",
+   "n": 64,
+   "cases": 9,
+   "smallest_rel_h1": 0.0004498001278521322,
+   "worst_relative_error_before": 5.551115123125783e-16,
+   "worst_relative_error_after": 2.220446049250313e-16
+  },
+  {
+   "domain": "torus_periodic",
+   "n": 16,
+   "cases": 9,
+   "smallest_rel_h1": 0.009627168626233753,
+   "worst_relative_error_before": 2.220446049250313e-16,
+   "worst_relative_error_after": 2.220446049250313e-16
+  },
+  {
+   "domain": "torus_periodic",
+   "n": 32,
+   "cases": 9,
+   "smallest_rel_h1": 0.0016697344810597003,
+   "worst_relative_error_before": 5.551115123125783e-16,
+   "worst_relative_error_after": 1.1102230246251565e-16
+  },
+  {
+   "domain": "torus_periodic",
+   "n": 64,
+   "cases": 9,
+   "smallest_rel_h1": 0.0005900212132192619,
+   "worst_relative_error_before": 7.771561172376096e-16,
+   "worst_relative_error_after": 2.220446049250313e-16
+  }
+ ],
+ "B_constant_offset_torus": [
+  {
+   "n": 16,
+   "cases": 64,
+   "refused_before": 11,
+   "largest_before": 2.847503142487009e-08,
+   "refused_after": 0,
+   "largest_after": 5.409768520830284e-16,
+   "largest_exact": 5.054576289813739e-16
+  },
+  {
+   "n": 32,
+   "cases": 64,
+   "refused_before": 18,
+   "largest_before": 5.297703902824474e-08,
+   "refused_after": 0,
+   "largest_after": 1.0279196911027104e-15,
+   "largest_exact": 9.991061620242306e-16
+  },
+  {
+   "n": 64,
+   "cases": 64,
+   "refused_before": 25,
+   "largest_before": 5.998689799931944e-08,
+   "refused_after": 0,
+   "largest_after": 1.921504801527611e-15,
+   "largest_exact": 1.9196457880265093e-15
+  }
+ ],
+ "C_scales": [
+  {
+   "scale": 1e-300,
+   "before": null,
+   "after": 0.01
+  },
+  {
+   "scale": 1e-170,
+   "before": null,
+   "after": 0.010000000000000007
+  },
+  {
+   "scale": 1e-162,
+   "before": -0.0,
+   "after": 0.010000000000000016
+  },
+  {
+   "scale": 1e-160,
+   "before": 0.009999112363096838,
+   "after": 0.010000000000000009
+  },
+  {
+   "scale": 1e-155,
+   "before": 0.009999999999998035,
+   "after": 0.010000000000000004
+  },
+  {
+   "scale": 1e-100,
+   "before": 0.010000000000000009,
+   "after": 0.01000000000000001
+  },
+  {
+   "scale": 1.0,
+   "before": 0.009999999999999998,
+   "after": 0.009999999999999998
+  },
+  {
+   "scale": 1e+100,
+   "before": 0.010000000000000007,
+   "after": 0.010000000000000007
+  },
+  {
+   "scale": 1e+150,
+   "before": 0.010000000000000016,
+   "after": 0.010000000000000012
+  },
+  {
+   "scale": 1e+160,
+   "before": null,
+   "after": 0.009999999999999998
+  },
+  {
+   "scale": 1e+300,
+   "before": null,
+   "after": 0.010000000000000014
+  }
+ ],
+ "passed": true
+}

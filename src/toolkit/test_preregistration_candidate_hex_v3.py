@@ -13,7 +13,8 @@ spec/PREREGISTRATION_PHASE1_v1.md (section 8) to the evidence it cites:
 
 Every number in the paragraph is recomputed from the JSON in the format the
 paragraph prints it; a changed number fails. A missing row fails by count,
-not by silence. Reads files only; no model, no T1 data.
+not by silence. The two torus reference values of the 2026-12-29 amendment are
+bound to their measurement in the same way. Reads files only; no model, no T1 data.
 """
 
 from __future__ import annotations
@@ -207,6 +208,32 @@ class TestApprovalCandidate20261029(unittest.TestCase):
         paragraph = " ".join(_paragraph().split())
         self.assertIn(f"source `{cost['source']['git_sha'][:7]}`", paragraph)
         self.assertIn("`" + " ".join(["python", *cost["command"][1:]]) + "`", paragraph)
+
+
+class TestTorusReferences(unittest.TestCase):
+    """Amendment 2026-12-29: the two reference values of the torus axis (section 2, reasons in section 8)."""
+
+    def test_the_values_are_the_measured_ones(self) -> None:
+        report = json.loads((_ROOT / "results" / "2026-12-29_neumann-boundary-shift_r2.json").read_text("utf-8"))
+        self.assertEqual(report["verdict"], "PASS")
+        axis = report["torus_axis"]
+        self.assertEqual((axis["n"], axis["samples"]), (32, 1000))
+        row, = (r for r in axis["rows"] if r["t_final"] == 0.01)
+        zero, no_flux = (row[key]["exact_on_a_error_on_b"] for key in ("a_zero_b_periodic", "a_no_flux_b_periodic"))
+        self.assertLessEqual(max(zero["standard_error"], no_flux["standard_error"]), 0.004)
+        text = " ".join(_PREREG.read_text(encoding="utf-8").split())
+        section_2 = text[text.index("## 2. "):text.index("## 3. ")]
+        self.assertIn(f"with zero boundary values ({zero['mean']:.3f}) and with no flux ({no_flux['mean']:.3f})",
+                      section_2)
+        section_8 = text[text.index("## 8. "):text.index("## 9. ")]
+        self.assertIn(f"as in training ({zero['mean']:.3f}) and with no flux ({no_flux['mean']:.3f})", section_8)
+
+    def test_lines_the_file_cites_by_number_are_still_there(self) -> None:
+        lines = _PREREG.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(lines[14 - 1].startswith("**Until approval, no model may be fit"))
+        self.assertIn("synthetic tensors is allowed", lines[15 - 1])   # the same paragraph
+        self.assertTrue(lines[111 - 1].startswith("**Model selection** [D4]."))
+        self.assertTrue(lines[116 - 1].startswith("- No other configuration, schedule or early-stopping rule"))
 
 
 if __name__ == "__main__":

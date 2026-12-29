@@ -87,7 +87,7 @@ from torch.func import functional_call  # noqa: E402
 from torch.nn.parallel import DistributedDataParallel as DDP  # noqa: E402
 from torch.utils.data import DataLoader, DistributedSampler  # noqa: E402
 
-from ddp_hex_v3 import ExactDistributedEvalSampler  # noqa: E402
+from ddp_hex_v3 import ExactDistributedEvalSampler, close_process_group  # noqa: E402
 from gino_ddp_gloo_oracle import (  # noqa: E402
     _CONFIG, _EPOCHS, _LR, _PREMISE_ERROR, _data, _module, _refusal_lifted, _runner,
 )
@@ -196,7 +196,7 @@ def _worker(rank: int, root: str, part: str, optimizer: str) -> None:
             result = {"run": _outcome(run)}
     finally:
         (Path(root) / f"rank{rank}.json").write_text(json.dumps(result))
-        dist.destroy_process_group()
+        close_process_group()
 
 
 def _runner_on(out: Path, model: nn.Module, params: list, train: DataLoader, val: DataLoader, optimizer: str,

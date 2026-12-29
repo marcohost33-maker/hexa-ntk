@@ -1372,3 +1372,44 @@
 | 52BF5411203E43A4 | 2026-12-28 17:42 | src/toolkit | edge cases of the time steppers: step count, shape, finiteness, magnitude: test_hex_fv_solver_hex_v3.py |
 | 37DC4DEE692CA4F9 | 2026-12-28 17:42 | src/toolkit | edge cases of the T1 metrics: broadcasting, NaN and inf, one zero truth, H1 range: test_heat_operator_task_hex_v3.py |
 | 34E99A9E6F1CF350 | 2026-12-28 17:34 | src/toolkit | Crank-Nicolson response: step counts -1 and 1.5: test_spectral_audit_hex_v3.py |
+| 42205C79FD235D31 | 2026-12-29 11:14 | src/toolkit | H1 seminorm as a scaled edge sum: heat_operator_task_hex_v3.py |
+| 5CBBD323AE33BC87 | 2026-12-29 11:14 | src/toolkit | comments follow the scaled H1 metric: phase1_protocol_hex_v3.py |
+| 432EC0A6C2C11435 | 2026-12-29 11:14 | src/toolkit | H1 against exact arithmetic, constants, scales, forged lattice: test_heat_operator_task_hex_v3.py |
+| D7C65937EDCCF36E | 2026-12-29 11:14 | src/toolkit | the former H1 overflow is an ordinary swap: test_phase1_protocol_hex_v3.py |
+| 4057E863A60DF97F | 2026-12-29 11:14 | spec | in-repo derived, 2026-12-29: H1 edge sum, the rule on negative energy dropped: HEAT_OPERATOR_TASK_v1.md |
+| 69453B0455544FF0 | 2026-12-29 11:14 | spec | in-repo derived, 2026-12-29: note on the former H1 overflow: PHASE1_PROTOCOL_v1.md |
+| E8D31C6E3CF76764 | 2026-12-29 11:14 | scripts | 8 H1 mutants added, 2 obsolete ones removed: mutation_probe.py |
+| 46D57B74CBAC4651 | 2026-12-29 11:14 | scripts/oracles | H1 rounding before and after, against exact arithmetic: h1_seminorm_rounding_oracle.py |
+| 041372C7F691732B | 2026-12-29 11:14 | scripts/oracles | replay of the #36/#37 differential and mutation claims from git history: issue36_37_replay_oracle.py |
+| 61227A939490B5AC | 2026-12-29 11:47 | src/toolkit | close_process_group: no GIL deadlock at the end of a gloo group: ddp_hex_v3.py |
+| 5328924864DFD6B0 | 2026-12-29 11:47 | src/toolkit | TestCloseProcessGroup; the tests end their groups with it: test_ddp_hex_v3.py |
+| 6E03757A4C578C7E | 2026-12-29 11:47 | src/toolkit | the tests end their groups with close_process_group: test_gino_training_hex_v3.py |
+| A01089DB700CD121 | 2026-12-29 11:47 | src/toolkit | a hanging baseline run of the mutation probe is stopped and red: test_hex_timestep_contract.py |
+| 968BC455259A2378 | 2026-12-29 11:47 | src/toolkit | every CI job has a time limit: test_ci_parity.py |
+| 8329E49490DAB078 | 2026-12-29 11:47 | spec | in-repo derived, 2026-12-29: v1.13, section 9, ending the process group: DDP_RUNNER_v1.md |
+| 1CFFB41D227137D6 | 2026-12-29 11:47 | spec | in-repo derived, 2026-12-29: a truth constant up to rounding: HEAT_OPERATOR_TASK_v1.md |
+| DE86309708B2CDBF | 2026-12-29 11:47 | scripts | time limit for baseline runs, 4 mutants, lines shown at once: mutation_probe.py |
+| EBE8A9E0F16A467A | 2026-12-29 11:47 | scripts/oracles | hang or no hang at the end of a gloo group: gloo_teardown_gil_oracle.py |
+| C761F0521AEFDF26 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: dcp_2rank_gloo_oracle.py |
+| 696B7A365EA51C7F | 2026-12-29 11:47 | scripts/oracles | ends its groups with close_process_group: dcp_worldsize_change_oracle.py |
+| BEE59BB2F0F720A7 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: dcp_bundle_2rank_oracle.py |
+| CE177F3EAAC90DB0 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: gino_ddp_gloo_oracle.py |
+| B66400382ED84EAE | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: gino_ddp_realview_oracle.py |
+| 3E08A593B71B10FA | 2026-12-29 14:08 | src/toolkit | in-repo derived, 2026-12-29: no-flux heat layer on the hex triangle: hex_neumann_hex_v3.py |
+| 57135A8553A44081 | 2026-12-29 14:08 | src/toolkit | in-repo derived, 2026-12-29: contract tests of the no-flux layer: test_hex_neumann_hex_v3.py |
+| 634E79BF363A62A3 | 2026-12-29 14:08 | src/toolkit | every T1 metric checks its lattice: heat_operator_task_hex_v3.py |
+| BE0F9CDDA8CE2BBB | 2026-12-29 14:08 | src/toolkit | every T1 metric checks its lattice: test_heat_operator_task_hex_v3.py |
+| 9DA28FE67F4E6E27 | 2026-12-29 14:08 | spec | in-repo derived, 2026-12-29: no-flux layer, and what a boundary shift can measure: HEX_NEUMANN_v1.md |
+| 16E703D3719CCD07 | 2026-12-29 14:08 | spec | in-repo derived, 2026-12-29: lattice rule of the metrics: HEAT_OPERATOR_TASK_v1.md |
+| 55E2B0606CD87AF7 | 2026-12-29 14:08 | scripts | 19 mutants of the no-flux layer, 1 adapted: mutation_probe.py |
+| ED1FE99A1519E888 | 2026-12-29 14:08 | scripts | the no-flux tests under every OpenBLAS kernel, as in ci.yml: ci_local.py |
+| 18306F3BB5849753 | 2026-12-29 14:08 | scripts/oracles | verification of the no-flux layer and the boundary-shift bound: neumann_boundary_shift_oracle.py |
+| 633A438DFF18900D | 2026-12-29 17:00 | scripts/oracles | bound for the means of a test set, the registered torus axis: neumann_boundary_shift_oracle.py |
+| F46DA0A91B48A58D | 2026-12-29 17:00 | scripts | 4 mutants of the boundary-shift bound: mutation_probe.py |
+| 6CE25DFAD8B20675 | 2026-12-29 17:00 | src/toolkit | tests of the boundary-shift bound: test_hex_neumann_hex_v3.py |
+| 85894BB022403115 | 2026-12-29 17:00 | src/toolkit | the boundary condition is no input of the model: test_gino_adapter_hex_v3.py |
+| 970A33C0C21FA0BE | 2026-12-29 17:00 | spec | in-repo derived, 2026-12-29: corrected bound, section 6.3 on the torus axis: HEX_NEUMANN_v1.md |
+| CDB0796A46C3AD9E | 2026-12-29 17:00 | spec | in-repo derived, 2026-12-29: torus axis named as in D6: HEAT_OPERATOR_TASK_v1.md |
+| C58B03A841F2A1A4 | 2026-12-29 17:13 | spec | in-repo derived, 2026-12-29: torus reference values, owner decision, still DRAFT: PREREGISTRATION_PHASE1_v1.md |
+| 6579240F5E9631F2 | 2026-12-29 17:13 | spec | in-repo derived, 2026-12-29: owner decision on section 6.4: HEX_NEUMANN_v1.md |
+| B7817AE726AFACED | 2026-12-29 17:13 | src/toolkit | binds the torus reference values and the cited line numbers: test_preregistration_candidate_hex_v3.py |
