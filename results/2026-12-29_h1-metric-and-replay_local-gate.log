@@ -1,0 +1,23 @@
+rel_h1 as a scaled edge sum, and the replay of the #36/#37 claims: local gate log, 2026-12-29.
+Base fa96ef6. Engine blob 5d1ebda43d2e1fe75d051313c08280e0b03a5826 (unchanged).
+Linux x86_64, Python 3.12.3, numpy 2.5.3, torch 2.6.0, neuraloperator 2.0.0, ruff 0.17.8.
+
+A. scripts/oracles/h1_seminorm_rounding_oracle.py: PASS (results/2026-12-29_h1-seminorm-rounding.json; exact rational arithmetic is the reference)
+ fields of the task, N = 16, 32, 64, both domains: worst relative error 7.8e-16 before, 2.3e-16 now. Results move by rounding only.
+ torus, prediction = truth + constant, 64 cases per N = 16 / 32 / 64:
+   before: 11 / 18 / 25 refused as negative energy, the others up to 6.0e-8;  now: 0 refused, at most 1.9e-15, the exact value
+ one ratio of 0.01 at scales 1e-300 ... 1e300: before 0 or refused at 1e-162 and below and at 1e160 and above; now 0.01 everywhere
+
+B. scripts/oracles/issue36_37_replay_oracle.py: PASS (results/2026-12-29_issue36-37_replay.json; needs the full git history)
+ 6929097 against ff4041c: 600/600 cases equal (1790 save calls, 200 splits); the control cases differ, as they must
+ all 11 mutants red, each with the number of failing tests in results/2026-09-25_issues36-37_local-gate.log
+ The scripts of that session are lost: cases and mutants were written again from the log.
+
+C. Gates
+ unittest, 47 test modules in four parallel processes: every module OK. 2311 tests discovered. A first run without neuraloperator skipped
+   17 of them; the three modules concerned were run again with it: OK (1 skip left in test_spectral_audit_hex_v3).
+   The 2 tests of TestCollectiveOrderCheck* (skipped by default) ran with TORCH_DISTRIBUTED_DEBUG=DETAIL: OK.
+ engine_gate: doctests 53/53, selftests PASS.  ruff check src scripts: PASS.  verify_sources: 74 + 22 + 33 entries, PASS.
+ mutation_probe, the 40 mutants of heat_operator_task and H1: 40 killed, 0 by error only.
+   First run: 39. "_check_lattice left out of the H1 seminorm" survived, because the forged lattice of the test had no edge left and was
+   refused as a zero truth. The test forges one slot now; that mutant and the other H1 mutants were run again, all killed.

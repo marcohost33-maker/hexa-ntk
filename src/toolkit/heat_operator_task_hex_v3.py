@@ -51,7 +51,6 @@ from torch.utils.data import Dataset
 from hex_fv_solver_hex_v3 import (
     HexLattice,
     _check_lattice,
-    apply_hex_laplacian,
     crank_nicolson_heat,
     torus_hex_lattice,
     triangle_hex_lattice,
@@ -474,16 +473,10 @@ def _pair(pred: Any, truth: Any, lattice: HexLattice) -> Tuple[np.ndarray, np.nd
     return p, t
 
 
-def _nonzero(norms: np.ndarray, name: str) -> np.ndarray:
-    if np.any(norms <= 0.0):
-        raise ValueError(f"{name} of the truth is zero for at least one sample")
-    return norms
-
-
 def _scaled_pair(p: np.ndarray, t: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """(p - t, t), both divided per sample by one power of two 2^k with max(|p|, |t|) / 2^k in [0.5, 1).
 
-    Both metrics below are ratios of homogeneous norms, so the common factor
+    All three metrics are ratios of homogeneous (semi)norms, so the common factor
     cancels exactly; dividing by a power of two is exact in binary64 (unless an
     entry falls below the normal range, i.e. 2^-1022 times the row peak), and the
     difference of two scaled rows cannot overflow (PR #61 Codex P2: p - t, and
@@ -502,8 +495,8 @@ def _row_norm(v: np.ndarray) -> np.ndarray:
     return np.ldexp(np.linalg.norm(np.ldexp(v, -exponent), axis=1), exponent[:, 0])
 
 
-def _ratio(numerator: np.ndarray, denominator: np.ndarray, truth: np.ndarray, name: str) -> np.ndarray:
-    if np.any(np.all(truth == 0.0, axis=1)):
+def _ratio(numerator: np.ndarray, denominator: np.ndarray, truth_is_zero: np.ndarray, name: str) -> np.ndarray:
+    if np.any(truth_is_zero):
         raise ValueError(f"{name} of the truth is zero for at least one sample")
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
         values = numerator / denominator
@@ -516,35 +509,40 @@ def relative_l2(pred: Any, truth: Any, lattice: HexLattice) -> np.ndarray:
     """||e||_A / ||u||_A per sample (equal cell areas: an RMS ratio)."""
     p, t = _pair(pred, truth, lattice)
     error, scaled_t = _scaled_pair(p, t)
-    return _ratio(_row_norm(error), _row_norm(scaled_t), t, "L2 norm")
+    return _ratio(_row_norm(error), _row_norm(scaled_t), np.all(t == 0.0, axis=1), "L2 norm")
 
 
-def _energy_seminorm(v: np.ndarray, lattice: HexLattice) -> np.ndarray:
-    values = np.asarray(
-        [-lattice.cell_area * float(row @ apply_hex_laplacian(row, lattice)) for row in v],
-        dtype=np.float64,
-    )
-    if not np.all(np.isfinite(values)):
-        raise ValueError("discrete H1 energy must be finite")
-    # Per-sample roundoff band (spec section 3): a batch-wide max would let one
-    # high-energy sample hide a materially negative energy of another.
-    tolerance = 64.0 * np.finfo(np.float64).eps * np.maximum(1.0, np.abs(values))
-    if np.any(values < -tolerance):
-        raise ValueError("discrete H1 energy must be non-negative")
-    return np.sqrt(np.maximum(values, 0.0))
+def _h1_seminorm(v: np.ndarray, lattice: HexLattice) -> np.ndarray:
+    """|v|_{1,h} per row as the edge sum sqrt(sum over edges (v_i - v_j)^2 / sqrt(3)), v = 0 on Dirichlet nodes.
+
+    Equal to sqrt(-A v . (L_h v)) by summation by parts, but every term is a square: the sum cannot be
+    negative, is exactly 0 iff all edge differences are, and has a rounding error relative to itself. The
+    products of v . (L_h v) cancel instead; their rounding is relative to |v|^2 and turned a small error on
+    top of a constant into noise or a negative energy.
+    """
+    neighbors = _check_lattice(lattice).neighbors
+    # Every edge once: at its lower node, or at its only interior node if it ends on the Dirichlet boundary.
+    row, slot = np.nonzero((neighbors < 0) | (neighbors > np.arange(neighbors.shape[0])[:, None]))
+    other = neighbors[row, slot]
+    interior = other >= 0
+    norms = [_row_norm((u[row] - np.where(interior, u[other], 0.0))[None])[0] for u in v]
+    return np.asarray(norms, dtype=np.float64) / 3.0**0.25
 
 
 def relative_h1_seminorm(pred: Any, truth: Any, lattice: HexLattice) -> np.ndarray:
     """|e|_{1,h} / |u|_{1,h} with |v|_{1,h}^2 = -A v . (L_h v) (Dirichlet edges included)."""
     p, t = _pair(pred, truth, lattice)
-    return _energy_seminorm(p - t, lattice) / _nonzero(_energy_seminorm(t, lattice), "H1 seminorm")
+    error, scaled_t = _scaled_pair(p, t)
+    # Judged on the truth alone: next to a prediction 2^1100 times larger, scaled_t is 0 for any truth.
+    truth_is_zero = _h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0
+    return _ratio(_h1_seminorm(error, lattice), _h1_seminorm(scaled_t, lattice), truth_is_zero, "H1 seminorm")
 
 
 def relative_max(pred: Any, truth: Any, lattice: HexLattice) -> np.ndarray:
     """max|e| / max|u| per sample."""
     p, t = _pair(pred, truth, lattice)
     error, scaled_t = _scaled_pair(p, t)
-    return _ratio(np.max(np.abs(error), axis=1), np.max(np.abs(scaled_t), axis=1), t, "max norm")
+    return _ratio(np.max(np.abs(error), axis=1), np.max(np.abs(scaled_t), axis=1), np.all(t == 0.0, axis=1), "max norm")
 
 
 def evaluate_predictions(pred: Any, truth: Any, lattice: HexLattice) -> Dict[str, List[float]]:

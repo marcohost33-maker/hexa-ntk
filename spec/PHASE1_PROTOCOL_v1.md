@@ -290,11 +290,15 @@ fall back to `x / 2 + shift` where `2 x` overflows; and where the scored path or
 the metrics still refuse (no in-domain substitute, a refused substitute or
 replaced test set), the relation is reported as not holding with the reason --
 the probe reports its relations instead of raising, never as holding. Tests:
-`test_substituted_targets_keep_the_numerators_finite`,
+`test_substituted_targets_keep_the_numerators_finite` (replaced 2026-12-29, see the end of this item),
 `test_replacement_inputs_stay_finite`,
 `test_a_replaced_test_set_outside_the_metrics_domain_is_reported`,
 `test_targets_relation_reports_instead_of_raising`, and the control
 `test_substitute_targets_prefer_the_exact_swap`.
+Note 2026-12-29: `rel_h1` is scaled like the other two metrics now, so the H1
+example above is an ordinary swap (`test_the_former_h1_overflow_is_an_ordinary_swap`).
+The order of the substitutes stays: a ratio can still leave binary64
+(`test_substituted_targets_stay_in_the_range_of_the_metrics`).
 (6) Codex P2 on `7dbaa5f`: `training_order` formed the Frobenius norms of
 the QR products unscaled, so a nonzero, representable operator near `1e-200`
 squared to zero in both norms (`0/0`, NaN; train `[[1e200]] -> [[1.0]]` on

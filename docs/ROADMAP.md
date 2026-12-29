@@ -22,11 +22,27 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **`rel_h1` ist eine Kantensumme: keine negative Energie, kein Rauschen, jeder Massstab (2026-12-29).**
+  Loest die beiden Punkte zu `rel_h1` vom 2026-12-28; sie standen dort als Owner-Entscheid, der Merge ist dieser Entscheid.
+  _Gefunden:_ `v . (L_h v)` hebt sich bei Feldern mit konstantem Anteil aus. Auf dem Torus wurden 54 von 192 Vorhersagen mit konstantem
+  Fehler als "negative Energie" abgelehnt, die uebrigen bekamen bis zu 6e-8 statt hoechstens 2e-15; eine konstante Wahrheit 0,1 gab
+  eine grosse Zahl statt `ValueError`. Felder bis 1e-162 gaben 0 oder "Null-Wahrheit", ab 1e160 `ValueError`.
+  _Jetzt:_ dieselbe Groesse als `sum (v_i - v_j)^2 / sqrt(3)` ueber die Kanten, skaliert wie `rel_l2` und `rel_max`. Die Regel zur
+  negativen Energie entfaellt (Spec Abschnitt 3). Auf den Feldern der Aufgabe aendert sich nur die Rundung (hoechstens 8e-16 relativ).
+  _Evidenz:_ `scripts/oracles/h1_seminorm_rounding_oracle.py`, `results/2026-12-29_h1-seminorm-rounding.json`,
+  `results/2026-12-29_h1-metric-and-replay_local-gate.log`; 8 neue Mutanten.
+
+- [x] **#40 P3-4: die Angaben zu #36/#37 sind aus dem Repo nachgerechnet (2026-12-29).** "Mutationsprobe 11/11" und "600/600 bitgleich"
+  gelten: `scripts/oracles/issue36_37_replay_oracle.py` stellt den Vergleich 6929097 gegen ff4041c aus der Git-Historie neu auf.
+  600/600 Faelle gleich; alle 11 Mutanten rot, mit derselben Zahl fehlgeschlagener Tests wie im Log vom 2026-09-25.
+  _Grenze:_ die Skripte der damaligen Sitzung fehlen weiter, Faelle und Mutanten sind nach dem Log neu geschrieben. Braucht die volle
+  Historie (`git fetch --unshallow`), deshalb nicht in CI. _Evidenz:_ `results/2026-12-29_issue36-37_replay.json`.
+
 - [x] **Randfaelle der T1-Metriken und der Zeitschrittverfahren getestet (2026-12-28).** Schrittzahl (0, -1, `True`, 1.5), Form (Spalte oder
   Stapel gegen ein Feld), eine Null-Wahrheit im Stapel, NaN und Unendlich auf jeder Seite, Felder um 1e-300 und 1e300. +8 Tests, vier erweitert.
   _Gefunden:_ `explicit_euler_heat` gab fuer endliche, sehr grosse Anfangswerte (ab 1e305 bei N = 64) NaN zurueck; jetzt `ValueError` wie bei
-  Crank-Nicolson. Alle anderen Faelle waren richtig oder stehen schon als Owner-Entscheid unten (`rel_h1` ohne Skalierung).
-  _Offen als Owner-Entscheid:_ `rel_h1` erkennt auf dem Torus eine konstante Wahrheit nur, wenn die Rundung mitspielt (1.0 ist `ValueError`,
+  Crank-Nicolson. Alle anderen Faelle waren richtig oder stehen schon als Owner-Entscheid unten (`rel_h1` ohne Skalierung; geloest 2026-12-29, oben).
+  _Offen als Owner-Entscheid (umgesetzt 2026-12-29, oben):_ `rel_h1` erkennt auf dem Torus eine konstante Wahrheit nur, wenn die Rundung mitspielt (1.0 ist `ValueError`,
   0.1 gibt 1.5e7), und lehnt aus demselben Grund manche Vorhersage mit konstantem Versatz ab (N = 16, Versatz 1.0). Die Basis von T1 enthaelt
   die Konstante nicht; betroffen sind fremde Wahrheiten und Vorhersagen mit exakt konstantem Fehler.
   _Evidenz:_ `TestTimeStepperInputs`, `TestMetrics`, `TestResponses.test_invalid`.
@@ -37,7 +53,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   angehobenem Rekursionslimit ab 3000 Ebenen (Windows, Python 3.12) Rang 0 allein ab. _T1:_ `generate_dataset` lehnt ein Gitter ab, auf dem
   sich zwei Moden der Aufgabe an allen Knoten gleichen; alle Gitter der Spec bleiben erlaubt.
   _Grenzen:_ ein neuer Manager kennt weder Bestwert noch Namen eines alten Ordners und ersetzt dessen Datei. Offen als Owner-Entscheid:
-  `rel_h1` hat anders als `rel_l2` und `rel_max` keine Skalierung (bei Feldern um 1e-162 kommt 0 statt 0,01 heraus).
+  `rel_h1` hat anders als `rel_l2` und `rel_max` keine Skalierung (bei Feldern um 1e-162 kommt 0 statt 0,01 heraus); umgesetzt 2026-12-29, oben.
   _Evidenz:_ `results/2026-12-28_metric-files-depth-aliasing_local-gate.log`.
 
 - [x] **JSON-Checkpoints der Engine: was geschrieben wird, kommt bedeutungsgleich zurueck (2026-12-26).**
@@ -1406,7 +1422,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   ueberholt: resume_from kam mit PR #31, der Ratchet hiermit — Schliessen empfohlen.
 - [x] ~~**Nachbarn der float→int-Klasse (P3).**~~ Erledigt 2026-09-27 (`as_step_count`, siehe oben).
 - [x] ~~**Nachbarn im Split-Modul (P3, #42).**~~ Erledigt 2026-09-27 (siehe oben).
-- [ ] **Evidenz-Nachtrag zu frueheren Eintraegen (#40 P3-4).** Die Angaben "Mutationsprobe 11/11"
+- [x] **Evidenz-Nachtrag zu frueheren Eintraegen (#40 P3-4).** Erledigt 2026-12-29, siehe oben. Damals: Die Angaben "Mutationsprobe 11/11"
   und "Differential alt/neu 600/600 bitgleich" (Eintrag #36/#37) stammen aus Skripten einer
   externen Sitzung, die nie ins Repo kamen; sie sind **aus dem Repo nicht reproduzierbar** und
   gelten hier nur als Bericht, nicht als Evidenz. Neue Mutationsbehauptungen nur noch mit

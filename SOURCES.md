@@ -1372,3 +1372,12 @@
 | 52BF5411203E43A4 | 2026-12-28 17:42 | src/toolkit | edge cases of the time steppers: step count, shape, finiteness, magnitude: test_hex_fv_solver_hex_v3.py |
 | 37DC4DEE692CA4F9 | 2026-12-28 17:42 | src/toolkit | edge cases of the T1 metrics: broadcasting, NaN and inf, one zero truth, H1 range: test_heat_operator_task_hex_v3.py |
 | 34E99A9E6F1CF350 | 2026-12-28 17:34 | src/toolkit | Crank-Nicolson response: step counts -1 and 1.5: test_spectral_audit_hex_v3.py |
+| 42205C79FD235D31 | 2026-12-29 11:14 | src/toolkit | H1 seminorm as a scaled edge sum: heat_operator_task_hex_v3.py |
+| 5CBBD323AE33BC87 | 2026-12-29 11:14 | src/toolkit | comments follow the scaled H1 metric: phase1_protocol_hex_v3.py |
+| 432EC0A6C2C11435 | 2026-12-29 11:14 | src/toolkit | H1 against exact arithmetic, constants, scales, forged lattice: test_heat_operator_task_hex_v3.py |
+| D7C65937EDCCF36E | 2026-12-29 11:14 | src/toolkit | the former H1 overflow is an ordinary swap: test_phase1_protocol_hex_v3.py |
+| 4057E863A60DF97F | 2026-12-29 11:14 | spec | in-repo derived, 2026-12-29: H1 edge sum, the rule on negative energy dropped: HEAT_OPERATOR_TASK_v1.md |
+| 69453B0455544FF0 | 2026-12-29 11:14 | spec | in-repo derived, 2026-12-29: note on the former H1 overflow: PHASE1_PROTOCOL_v1.md |
+| E8D31C6E3CF76764 | 2026-12-29 11:14 | scripts | 8 H1 mutants added, 2 obsolete ones removed: mutation_probe.py |
+| 46D57B74CBAC4651 | 2026-12-29 11:14 | scripts/oracles | H1 rounding before and after, against exact arithmetic: h1_seminorm_rounding_oracle.py |
+| 041372C7F691732B | 2026-12-29 11:14 | scripts/oracles | replay of the #36/#37 differential and mutation claims from git history: issue36_37_replay_oracle.py |

@@ -14,6 +14,7 @@ import math
 import struct
 import time
 import unittest
+from fractions import Fraction
 from unittest import mock
 
 import numpy as np
@@ -354,16 +355,66 @@ class TestMetrics(unittest.TestCase):
                     total += v[row] ** 2  # edge to a Dirichlet node (value 0), seen once
                 elif j > row:
                     total += (v[row] - v[j]) ** 2
-        energy = task._energy_seminorm(v[None], lat)[0] ** 2
+        energy = task._h1_seminorm(v[None], lat)[0] ** 2
         self.assertAlmostEqual(energy, total / math.sqrt(3.0), delta=1e-9 * energy)
         phi = LameMode(1, 1).evaluate(lat.coords)
-        h1_sq = task._energy_seminorm(phi[None], lat)[0] ** 2
+        h1_sq = task._h1_seminorm(phi[None], lat)[0] ** 2
         self.assertAlmostEqual(h1_sq / (lat.cell_area * float(phi @ phi)), LameMode(1, 1).discrete_eigenvalue(lat.h),
                                delta=1e-9)
-        torus = torus_hex_lattice(12)
-        w = TorusMode(1, 1).evaluate(torus.coords)
-        self.assertAlmostEqual(-torus.cell_area * float(w @ apply_hex_laplacian(w, torus)),
-                               task._energy_seminorm(w[None], torus)[0] ** 2, places=9)
+        for lattice in (triangle_hex_lattice(3), triangle_hex_lattice(12), torus_hex_lattice(4), torus_hex_lattice(12)):
+            with self.subTest(domain=lattice.domain, n=lattice.n):
+                w = np.random.default_rng(4).standard_normal(lattice.num_nodes)
+                form = -lattice.cell_area * float(w @ apply_hex_laplacian(w, lattice))
+                self.assertAlmostEqual(task._h1_seminorm(w[None], lattice)[0] ** 2 / form, 1.0, places=12)
+
+    def test_h1_agrees_with_exact_arithmetic_on_top_of_a_constant(self) -> None:
+        # v . (L_h v) rounds relative to |v|^2: noise on top of a constant, or a negative energy (2026-12-29).
+        for lattice in (triangle_hex_lattice(9), torus_hex_lattice(8)):
+            noise = np.random.default_rng(5).standard_normal(lattice.num_nodes)
+            for offset, size in ((0.0, 1.0), (1.0, 1e-6), (0.1, 1e-12), (300.0, 1e-9)):
+                v = offset + size * noise
+                exact = [Fraction(float(x)) for x in v]
+                total = sum(((exact[i] - (exact[j] if j >= 0 else 0)) ** 2 for i in range(lattice.num_nodes)
+                             for j in lattice.neighbors[i].tolist() if j < 0 or j > i), Fraction(0))
+                with self.subTest(domain=lattice.domain, offset=offset, size=size):
+                    got = task._h1_seminorm(v[None], lattice)[0]
+                    self.assertGreater(got, 0.0)
+                    self.assertAlmostEqual(got / math.sqrt(total / Fraction(math.sqrt(3.0))), 1.0, places=14)
+
+    def test_h1_of_a_constant_on_the_torus(self) -> None:
+        # Until 2026-12-29 a quarter of these predictions was refused as "negative energy", and 0.1 was a valid truth.
+        data = generate_dataset(TORUS, n=16, sample_ids=range(4), dataset_seed=1)
+        lattice, truth = data["lattice"], data["uT"]
+        for c in (1.0, 0.1, 0.5, 3.0, 300.0, -0.7, 1e-3):
+            constant = np.full_like(truth, c)
+            with self.subTest(constant=c):
+                self.assertEqual(task._h1_seminorm(constant, lattice).tolist(), [0.0] * 4)
+                with self.assertRaisesRegex(ValueError, "H1 seminorm of the truth is zero"):
+                    relative_h1_seminorm(truth, constant, lattice)
+                try:
+                    got = relative_h1_seminorm(truth + constant, truth, lattice)
+                except ValueError as exc:
+                    self.fail(f"a constant offset was refused: {exc}")
+                peak = float(np.max(np.abs(truth + constant)))  # truth + c is rounded once per node
+                self.assertLess(float(np.max(got)), 1e-14 * max(1.0, peak))
+                np.testing.assert_allclose(relative_h1_seminorm(constant, truth, lattice), 1.0, rtol=1e-12)
+
+    def test_one_constant_truth_in_a_batch_is_refused(self) -> None:
+        lattice = torus_hex_lattice(8)
+        good = TorusMode(1, 0, "sin").evaluate(lattice.coords)
+        with self.assertRaisesRegex(ValueError, "H1 seminorm of the truth is zero"):
+            relative_h1_seminorm(np.stack([good, good]), np.stack([good, np.full_like(good, 0.1)]), lattice)
+
+    def test_h1_checks_the_lattice(self) -> None:
+        # One forged slot only: without the check this is a plausible number, not another ValueError.
+        lattice = triangle_hex_lattice(8)
+        neighbors = lattice.neighbors.copy()
+        neighbors[0, np.flatnonzero(neighbors[0] >= 0)[0]] = neighbors.shape[0] - 1
+        forged = HexLattice(n=lattice.n, h=lattice.h, domain=lattice.domain, coords=lattice.coords,
+                            neighbors=neighbors)
+        good = LameMode(1, 1).evaluate(lattice.coords)
+        with self.assertRaisesRegex(ValueError, "lattice"):
+            relative_h1_seminorm(good, 2.0 * good, forged)
 
     def test_fail_closed(self) -> None:
         lat = triangle_hex_lattice(8)
@@ -423,27 +474,14 @@ class TestMetrics(unittest.TestCase):
                 with self.subTest(metric=fn.__name__), self.assertRaisesRegex(ValueError, "truth is zero"):
                     fn(np.stack([good, good]), truth, lat)
 
-    def test_h1_is_exact_while_its_energy_is_in_the_normal_range(self) -> None:
-        # The energy is quadratic: 2^-500 and 2^500 are fields near 1e-150 and 1e150, energies near 1e-301 and 1e301.
-        lat = triangle_hex_lattice(8)
-        truth = np.stack([LameMode(1, 1).evaluate(lat.coords), LameMode(1, 2, "cos").evaluate(lat.coords)])
-        pred = 1.1 * truth
-        reference = relative_h1_seminorm(pred, truth, lat)
-        for scale in (2.0**-500, 2.0**500):
-            with self.subTest(scale=scale):
-                try:
-                    got = relative_h1_seminorm(scale * pred, scale * truth, lat)
-                except ValueError as exc:
-                    self.fail(f"a representable result was refused: {exc}")
-                np.testing.assert_allclose(got, reference, rtol=1e-12)
-
-    def test_l2_and_max_are_exact_at_extreme_finite_scales(self) -> None:
+    def test_metrics_are_exact_at_extreme_finite_scales(self) -> None:
         # Codex P2 on #61 @266900e: norm(axis=1) underflowed a nonzero truth to 0
         # (1e-300: "zero truth") or overflowed numerator and denominator to inf
         # (1e308: inf / inf = NaN); p - t itself overflows for p = -t = 1e308.
+        # The H1 energy is quadratic and lost fields below 1e-160 and above 1e154 (2026-12-29).
         lat = triangle_hex_lattice(8)
         truth = np.stack([LameMode(1, 1).evaluate(lat.coords), LameMode(1, 2, "cos").evaluate(lat.coords)])
-        reference = {fn: fn(1.1 * truth, truth, lat) for fn in (relative_l2, relative_max)}
+        reference = {fn: fn(1.1 * truth, truth, lat) for fn in (relative_l2, relative_h1_seminorm, relative_max)}
         for scale in (2.0**-990, 1e-300, 1e300, 2.0**1000, 1e308 / float(np.max(np.abs(truth)))):
             for fn, expected in reference.items():
                 with self.subTest(scale=scale, metric=fn.__name__):
@@ -453,53 +491,15 @@ class TestMetrics(unittest.TestCase):
                     self.assertTrue(np.all(np.isfinite(got)), got)
                     np.testing.assert_allclose(got, expected, rtol=1e-12)
         big = 1e308 * np.sign(truth + 0.5)
-        for fn in (relative_l2, relative_max):
+        for fn in (relative_l2, relative_h1_seminorm, relative_max):
             with self.subTest(case="p = -t near the overflow threshold", metric=fn.__name__):
                 got = fn(-big, big, lat)
                 np.testing.assert_allclose(got, 2.0, rtol=1e-12)
         # A ratio that binary64 cannot hold fails closed instead of reporting inf.
-        for fn in (relative_l2, relative_max):
+        for fn in (relative_l2, relative_h1_seminorm, relative_max):
             with self.subTest(case="unrepresentable ratio", metric=fn.__name__):
                 with self.assertRaisesRegex(ValueError, "not representable"):
                     fn(1e300 * truth, 1e-300 * truth, lat)
-
-    def test_h1_rejects_materially_negative_discrete_energy(self) -> None:
-        lat = triangle_hex_lattice(8)
-        v = LameMode(1, 1).evaluate(lat.coords)
-        original = task.apply_hex_laplacian
-        try:
-            task.apply_hex_laplacian = lambda row, lattice: np.asarray(row)
-            with self.assertRaisesRegex(ValueError, "non-negative"):
-                task._energy_seminorm(v[None], lat)
-        finally:
-            task.apply_hex_laplacian = original
-
-    def test_negative_energy_band_is_per_sample(self) -> None:
-        # Codex P2 on #61: the band was 64 eps * max over the WHOLE batch, so a
-        # high-energy sample hid a materially negative energy of another.
-        lat = triangle_hex_lattice(8)
-        loud = np.full(lat.num_nodes, 1e6)  # energy ~ 2.8e11 -> batch band ~ 4e-3
-        quiet = np.ones(lat.num_nodes)
-        original = task.apply_hex_laplacian
-
-        def fake_laplacian(row, lattice, factor):
-            row = np.asarray(row)
-            return -row if row[0] > 1.0 else factor * row
-
-        try:
-            task.apply_hex_laplacian = lambda row, lattice: fake_laplacian(row, lattice, 1e-3)
-            self.assertLess(-1e-3 * lat.cell_area * float(quiet @ quiet), -1e-4)  # materially negative
-            with self.assertRaisesRegex(ValueError, "non-negative"):
-                task._energy_seminorm(np.stack([loud, quiet]), lat)
-            with self.assertRaisesRegex(ValueError, "non-negative"):
-                task._energy_seminorm(np.stack([quiet, loud]), lat)
-            # Within its OWN band (|energy| < 1 -> 64 eps) a negative energy is clamped to 0.
-            task.apply_hex_laplacian = lambda row, lattice: fake_laplacian(row, lattice, 1e-14)
-            energies = task._energy_seminorm(np.stack([loud, quiet]), lat)
-            self.assertEqual(float(energies[1]), 0.0)
-            self.assertGreater(float(energies[0]), 0.0)
-        finally:
-            task.apply_hex_laplacian = original
 
 
 class TestMechanisticBaseline(unittest.TestCase):
@@ -670,7 +670,7 @@ class TestOperatorMutantGaps(unittest.TestCase):
             (lambda: relative_l2(ones, ones * math.inf, lat), "pred and truth must be finite"),
             (lambda: relative_l2(ones, 0.0 * ones, lat), "L2 norm of the truth is zero"),
             (lambda: relative_h1_seminorm(ones, 0.0 * ones, lat), "H1 seminorm of the truth is zero"),
-            (lambda: relative_h1_seminorm(ones, 1e200 * ones, lat), "energy must be finite"),
+            (lambda: relative_h1_seminorm(ones, 1e-310 * ones, lat), "H1 seminorm is not representable"),
         ):
             with self.subTest(text=text), np.errstate(all="ignore"), self.assertRaisesRegex(ValueError, text):
                 call()
@@ -683,20 +683,6 @@ class TestOperatorMutantGaps(unittest.TestCase):
             for metric in (relative_l2, relative_h1_seminorm, relative_max):
                 with self.subTest(scale=scale, metric=metric.__name__):
                     np.testing.assert_allclose(metric(1.5 * scale * truth, scale * truth, lat), [0.5], rtol=1e-12)
-
-    def test_negative_energy_band_is_64_eps(self) -> None:
-        lat = self.data["lattice"]
-        row = np.zeros(lat.num_nodes)
-        row[0] = 1.0
-        eps = float(np.finfo(np.float64).eps)
-        for energy, refused in ((-60 * eps, False), (-100 * eps, True), (-0.5, True)):
-            factor = -energy / lat.cell_area
-            with self.subTest(energy=energy), mock.patch.object(task, "apply_hex_laplacian", lambda v, _: factor * v):
-                if refused:
-                    with self.assertRaisesRegex(ValueError, "non-negative"):
-                        task._energy_seminorm(row[None], lat)
-                else:
-                    self.assertEqual(task._energy_seminorm(row[None], lat).tolist(), [0.0])
 
     def test_baseline_reports_an_elapsed_time(self) -> None:
         started = time.perf_counter()

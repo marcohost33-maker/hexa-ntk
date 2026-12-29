@@ -1,0 +1,135 @@
+{
+ "schema": "hexantk_issue36_37_replay_v1",
+ "old": "69290972138300025d5c6a9818b6f83e234409b0",
+ "new": "ff4041cf6ad12a3dd6a2d616846133226141820e",
+ "python": "3.12.3",
+ "differential": {
+  "cases": 600,
+  "equal": 600,
+  "save_best_calls": 1790,
+  "saved": 635,
+  "splits": 200
+ },
+ "controls": {
+  "nan_as_best_metric": {
+   "old": false,
+   "new": "ValueError"
+  },
+  "non_integral_trajectory_id": {
+   "old": "accepted",
+   "new": "ValueError"
+  }
+ },
+ "test_classes": [
+  "test_dataset_split_hex_v3.TestSplitValidation",
+  "test_checkpoint_integration_hex_v3.TestBestMetricContract",
+  "test_runner_hex_v3.TestNonFiniteValidationMetric"
+ ],
+ "old_code": {
+  "name": "old code",
+  "tests": 25,
+  "red": true,
+  "result": "FAILED (failures=33)",
+  "failed": 33,
+  "failed_in_the_log": 33
+ },
+ "new_code": {
+  "name": "new code",
+  "tests": 26,
+  "red": false,
+  "result": "OK",
+  "failed": 0,
+  "failed_in_the_log": 0
+ },
+ "mutants": [
+  {
+   "name": "M1",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=6)",
+   "failed": 6,
+   "failed_in_the_log": 6
+  },
+  {
+   "name": "M2",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=5)",
+   "failed": 5,
+   "failed_in_the_log": 5
+  },
+  {
+   "name": "M3",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=2)",
+   "failed": 2,
+   "failed_in_the_log": 2
+  },
+  {
+   "name": "M4",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (errors=1)",
+   "failed": 1,
+   "failed_in_the_log": 1
+  },
+  {
+   "name": "M5",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=10)",
+   "failed": 10,
+   "failed_in_the_log": 10
+  },
+  {
+   "name": "M6",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=2)",
+   "failed": 2,
+   "failed_in_the_log": 2
+  },
+  {
+   "name": "M7a",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=10)",
+   "failed": 10,
+   "failed_in_the_log": 10
+  },
+  {
+   "name": "M7b",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=1)",
+   "failed": 1,
+   "failed_in_the_log": 1
+  },
+  {
+   "name": "M8",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=1)",
+   "failed": 1,
+   "failed_in_the_log": 1
+  },
+  {
+   "name": "M9",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (errors=4)",
+   "failed": 4,
+   "failed_in_the_log": 4
+  },
+  {
+   "name": "M10",
+   "tests": 26,
+   "red": true,
+   "result": "FAILED (failures=1)",
+   "failed": 1,
+   "failed_in_the_log": 1
+  }
+ ],
+ "passed": true
+}

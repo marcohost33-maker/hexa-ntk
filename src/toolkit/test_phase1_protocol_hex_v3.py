@@ -3377,14 +3377,12 @@ class TestComparatorSplitProbe(unittest.TestCase):
             y = np.array(given)
             with self.subTest(given=given):
                 np.testing.assert_array_equal(pp._substitute_targets(y, np.zeros_like(y), lattice), expected)
-        # Near the limit p + y overflows in the metric: only reversed, and halved where reversing changes nothing.
-        y = np.array([[1.2e153], [1.3e153]])
-        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y[::-1])
-        y = np.array([[1.2e153], [1.2e153]])
-        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), y / 2.0)
-        # Near underflow the energy of y / 2 is zero and the relative error against -y overflows: only 2 y is left.
-        y = np.full((2, 1), 2.0 ** -539)
-        np.testing.assert_array_equal(pp._substitute_targets(y, np.full((2, 1), 2.0 ** -60), lattice), 2.0 * y)
+        # Rows of very different size: the ratio of a reversed pair is no binary64 number, that of p + y is.
+        y = np.array([[1e200], [1e-200]])
+        np.testing.assert_array_equal(pp._substitute_targets(y, y, lattice), -y)
+        # Predictions 1.5 * 2^1024 times the targets: y / 2 makes the ratio larger, only 2 y brings it back in range.
+        y = np.full((2, 1), 2.0 ** -1000)
+        np.testing.assert_array_equal(pp._substitute_targets(y, np.full((2, 1), 1.5 * 2.0 ** 24), lattice), 2.0 * y)
 
     def test_the_norm_of_the_order_relation_at_its_ends(self):
         for matrix, norm in ((np.zeros((2, 2)), 0.0), (np.empty((0, 3)), 0.0), (np.array([[3.0, 4.0]]), 5.0),
@@ -3401,27 +3399,22 @@ class TestComparatorSplitProbe(unittest.TestCase):
         except Exception as exc:  # noqa: BLE001 -- any raise of the probe on a valid split is the failure
             self.fail(f"the probe of a valid split raised {type(exc).__name__}: {exc}")
 
-    def test_substituted_targets_keep_the_numerators_finite(self):
-        """Review 2026-11-30 on #114: -y[::-1] keeps every denominator, but the H1 energy of p + y is formed
-        unscaled; near the binary64 limit it overflowed where p - y did not, and the probe raised."""
+    def test_substituted_targets_stay_in_the_range_of_the_metrics(self):
+        """Review 2026-11-30 on #114: the metrics can refuse -y[::-1] where they accept y, and the probe raised."""
         import heat_operator_task_hex_v3 as ht
         lattice = triangle_hex_lattice(3)
-
-        def energy_finite(v: float) -> bool:
-            try:
-                with np.errstate(over="ignore"):
-                    ht._energy_seminorm(np.array([[v]]), lattice)
-            except ValueError:
-                return False
-            return True
-
-        # The smallest 10^(k/100) whose 1.9-fold has no finite H1 energy (measured: s = 1.2e153).
-        s = next(10.0 ** (k / 100) for k in range(15000, 15600) if not energy_finite(1.9 * 10.0 ** (k / 100)))
-        self.assertTrue(energy_finite(s))
-        targets = np.array([[s], [0.9 * s]])
+        targets = np.array([[1e200], [1e-200]])
         ht.evaluate_predictions(targets, targets, lattice)               # precondition: base metrics defined
-        with np.errstate(over="ignore"), self.assertRaises(ValueError):  # precondition: the old swap leaves
+        with self.assertRaisesRegex(ValueError, "not representable"):    # precondition: the old swap leaves
             ht.evaluate_predictions(targets, -targets[::-1], lattice)    # the domain
+        result = self._probe_or_fail(self.config, lattice, [[2.5]], [[2.5]], [0], targets, targets, [10, 11])
+        self.assertNotIn("targets_do_not_enter_the_prediction", result.failed())
+
+    def test_the_former_h1_overflow_is_an_ordinary_swap(self):
+        """The example of that review: the H1 energy of p + y overflowed. The seminorm is scaled since 2026-12-29."""
+        targets = np.array([[1.2e153], [0.9 * 1.2e153]])
+        lattice = triangle_hex_lattice(3)
+        np.testing.assert_array_equal(pp._substitute_targets(targets, targets, lattice), -targets[::-1])
         result = self._probe_or_fail(self.config, lattice, [[2.5]], [[2.5]], [0], targets, targets, [10, 11])
         self.assertTrue(result.passed, result.failed())
 
@@ -3456,10 +3449,10 @@ class TestComparatorSplitProbe(unittest.TestCase):
         self.assertNotIn("samples_are_independent", result.failed())
 
     def test_a_replaced_test_set_outside_the_metrics_domain_is_reported(self):
-        """Near the binary64 limit the replaced rows' errors leave the metrics' domain: the relation is
-        reported as not evaluable (not holding), the probe does not raise."""
+        """A replaced row can be too large for its target (0.5 against 1e-310): the relation is reported as
+        not evaluable (not holding), the probe does not raise."""
         lattice = triangle_hex_lattice(3)
-        rows = [[1.0e153], [-1.0e153]]
+        rows = [[1.0], [1e-310]]
         result = self._probe_or_fail(self.config, lattice, [[2.5]], [[2.5]], [0], rows, rows, [10, 11])
         self.assertIn("samples_are_independent", result.failed())
         detail = {r.name: r.detail for r in result.relations}["samples_are_independent"]

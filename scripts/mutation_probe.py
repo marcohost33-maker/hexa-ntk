@@ -160,6 +160,8 @@ CKR = "test_checkpoint_integration_hex_v3.TestReadableModelCheckpoints"
 PE = "test_hex_timestep_contract.TestMutationProbeEvidence"
 CKO = "test_checkpoint_integration_hex_v3.TestOperatorMutantGaps"
 T1A = "test_heat_operator_task_hex_v3.TestAliasing"
+T1M = "test_heat_operator_task_hex_v3.TestMetrics"
+T1E = "test_h1_is_the_energy_form_with_dirichlet_edges"
 T1F = "test_a_dataset_exists_exactly_where_the_sampled_basis_has_full_rank"
 EN = "src/hexantk_v3.py"
 EG = "scripts/engine_gate.py"
@@ -364,13 +366,21 @@ MUTANTS = (
            "test_heat_operator_task_hex_v3.TestPriorAndTruth"),
     Mutant(T1, "    digest.update(np.ascontiguousarray(u_t, dtype=\"<f8\").tobytes())\n", "",
            "test_heat_operator_task_hex_v3.TestManifest"),
-    Mutant(T1, "        [-lattice.cell_area * float(row @ apply_hex_laplacian(row, lattice)) for row in v],\n",
-           "        [lattice.cell_area * float(row @ row) for row in v],\n",
-           "test_heat_operator_task_hex_v3.TestMetrics"),
-    # 2026-10-12 Codex P2: the negative-energy band is per sample, not batch-wide.
-    Mutant(T1, "    tolerance = 64.0 * np.finfo(np.float64).eps * np.maximum(1.0, np.abs(values))\n",
-           "    tolerance = 64.0 * np.finfo(np.float64).eps * max(1.0, float(np.max(np.abs(values))))\n",
-           "test_heat_operator_task_hex_v3.TestMetrics"),
+    # 2026-12-29: the H1 seminorm is a sum of squared edge differences, each edge once, on scaled fields.
+    Mutant(T1, "np.nonzero((neighbors < 0) | (neighbors >", "np.nonzero((neighbors >", T1M, expect=(T1E,)),
+    Mutant(T1, "(neighbors > np.arange(neighbors.shape[0])[:, None])", "(neighbors >= 0)", T1M, expect=(T1E,)),
+    Mutant(T1, "u[row] - np.where(interior, u[other], 0.0)", "u[row] - u[other]", T1M, expect=(T1E,)),
+    Mutant(T1, " / 3.0**0.25\n", " / 3.0**0.5\n", T1M, expect=(T1E,)),
+    Mutant(T1, "    norms = [_row_norm((u[row] - np.where(interior, u[other], 0.0))[None])[0] for u in v]\n",
+           "    norms = [max(-lattice.cell_area * float(u @ __import__('hex_fv_solver_hex_v3').apply_hex_laplacian("
+           "u, lattice)), 0.0) ** 0.5 * 3.0**0.25 for u in v]\n", T1M,
+           expect=("test_h1_agrees_with_exact_arithmetic_on_top_of_a_constant", "test_h1_of_a_constant_on_the_torus")),
+    Mutant(T1, "    neighbors = _check_lattice(lattice).neighbors\n", "    neighbors = lattice.neighbors\n", T1M,
+           expect=("test_h1_checks_the_lattice",)),
+    Mutant(T1, "_h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0", "_h1_seminorm(scaled_t, lattice) == 0.0", T1M,
+           expect=("test_metrics_are_exact_at_extreme_finite_scales",)),
+    Mutant(T1, "_h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0", "np.all(t == 0.0, axis=1)", T1M,
+           expect=("test_h1_of_a_constant_on_the_torus", "test_one_constant_truth_in_a_batch_is_refused")),
     # 2026-10-23 HNT-R86-03/-04 (issue #82, cross-family GPT-6 R86): whole-string digests,
     # break-even beyond the float range.
     Mutant(P1, '_HEX40 = re.compile(r"^[0-9a-f]{40}\\Z")\n', '_HEX40 = re.compile(r"^[0-9a-f]{40}$")\n',
@@ -1117,7 +1127,7 @@ MUTANTS = (
     Mutant(P1, "        try:\n            with np.errstate(over=\"ignore\", invalid=\"ignore\"):\n"
            "                evaluate_predictions(predictions, candidate, lattice)\n        except ValueError:\n"
            "            continue\n", "", SPP,
-           expect=("test_substituted_targets_keep_the_numerators_finite",)),
+           expect=("test_substituted_targets_stay_in_the_range_of_the_metrics",)),
     Mutant(P1, "    for candidate in (-y_test[::-1], y_test[::-1], -y_test, "
            "np.ldexp(y_test, -1), np.ldexp(y_test, 1)):\n",
            "    for candidate in (np.ldexp(y_test, -1), -y_test[::-1], y_test[::-1], -y_test, "
