@@ -25,3 +25,5 @@ C. Gates
  TestCloseProcessGroup beside 4 busy processes, 4 at a time, 8 runs: 8 OK. (Its first form ran one cycle and was red under load in 2 of 4.)
  The three DCP oracles, with close_process_group: exit 0.  ruff check src scripts: PASS.  verify_sources: 74 + 22 + 34 entries, PASS.
  mutation_probe, the 36 mutants of ddp_hex_v3.py and mutation_probe.py (4 new): 36 killed, 4 by error only.
+ mutation_probe, the whole catalogue, in four parts on clones of 091b065 (torch 2.6.0): every baseline green, 769/769 killed
+   (193 + 192 + 192 + 192), 53 of them by error only; no TIMEOUT, no survivor. About 40 minutes on 4 CPUs.
