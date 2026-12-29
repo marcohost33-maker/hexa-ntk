@@ -22,6 +22,20 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Waermeleitung ohne Randfluss (Neumann) auf dem Dreieck, und was eine reine Randbedingungs-Achse messen kann (2026-12-29).**
+  Die Vorregistrierung (D6) verschiebt den reinen Randbedingungs-Test auf eine v2; dafuer fehlte das Gitter. _Jetzt:_
+  `hex_neumann_hex_v3.py` mit eigenem Gittertyp (`spec/HEX_NEUMANN_v1.md`), alle Randknoten, Zellen am Rand halb und an der Ecke ein
+  Sechstel. Alle (N+1)(N+2)/2 Eigenwerte stimmen mit der geschlossenen Form auf 2e-15 (N = 3 bis 32); Ordnung 2 in Raum (auch bei
+  variablem kappa) und Zeit. Der v1-Loeser, T1-Daten und die Vorregistrierung sind unveraendert.
+  _Befund:_ GINO bekommt nur `u0` und die Knoten. Bei gleichem `u0` ist die Antwort fuer beide Randbedingungen dieselbe; ein auf
+  Dirichlet exaktes Modell hat auf Neumann im Mittel den relativen Fehler 0.485 (`t_final` = 0.01), und kein Modell kommt bei beiden
+  unter 0.299. Der Test misst so den Abstand der Gleichungen, nicht das Modell (offener Punkt unten).
+  _Gefunden dabei:_ `relative_l2` und `relative_max` prueften ihr Gitter nicht und haetten auf diesem Gitter falsch gewichtet; jetzt
+  wie `rel_h1` nur mit dem Fabrikgitter.
+  _Grenzen:_ kein Robin, kein vorgegebener Fluss, keine Verfeinerungskurve, kein stationaerer Loeser; nicht an T1 angeschlossen.
+  _Evidenz:_ `scripts/oracles/neumann_boundary_shift_oracle.py`, `results/2026-12-29_neumann-boundary-shift.json`,
+  `results/2026-12-29_neumann-layer_local-gate.log`; 19 neue Mutanten.
+
 - [x] **Der Abbau einer gloo-Gruppe haengt nicht mehr; Haenger haben ein Zeitlimit (2026-12-29).**
   _Gefunden:_ In der vollen Mutationsprobe blieb ein unveraenderter Test fuer immer stehen (`TestNeverDataParallel`). Ursache ist ein
   Deadlock in torch: Der gloo-Thread braucht das GIL, um einen Tensor freizugeben; der Destruktor der Gruppe wartet mit dem GIL auf den
@@ -1355,6 +1369,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   GHSA-8g5g-8vmr-9782, GHSA-cp9v-662q-vvx9; die CVE-Nummern dazu nennen parallele Pruefungen uneinheitlich);
   eine Untergrenze waere Defense-in-Depth, der Code des Repos nutzt PIL nicht.
 
+- [ ] **Reine Randbedingungs-Achse (D6, v2): Owner-Entscheid (2026-12-29).** Das Gitter steht (oben, `spec/HEX_NEUMANN_v1.md`
+  Abschnitt 6). Zu entscheiden, bevor jemand sie misst: (1) weglassen; (2) nur zusammen mit der Schranke berichten; (3) die
+  Randbedingung in die Modelleingabe aufnehmen und auf mehr als einer trainieren, das ist eine andere Aufgabe als T1.
+  Empfehlung: (1) fuer v1, (3) nur, wenn Verallgemeinerung ueber Randbedingungen eine Frage der Studie sein soll.
 - [ ] **Engine-Abdeckung als Gate? (Gesamtbericht 2026-10-27, HXB-09).** Gemessen, nicht gegated:
   Branch-Coverage `src/hexantk_v3.py` 86 % (Engine-Gate allein) / 87 % (mit Toolkit-Tests),
   `results/2026-10-27_gesamtbericht_local-gate.log`. Ob daraus ein eigener `fail_under` im CI wird
@@ -1366,7 +1384,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   optionale Abhaengigkeit `neuraloperator==2.0.0`, Lizenzanfrage GAOT/GINOT). Erst nach Freigabe:
   Datensaetze mit Manifest erzeugen, GINO-Raster auf Validierung, 5 Seeds, Testsets einmal,
   Kosten-Genauigkeits-Kurve der Baseline, Bericht mit IQM + Bootstrap-KI. Neumann-Achse braeuchte
-  ein Neumann-Gitter im Loeser (v2). Nachtrag 2026-10-19: die Rechenvorschriften der Abschnitte 4-7
+  ein Neumann-Gitter im Loeser (v2; seit 2026-12-29 vorhanden, oben). Nachtrag 2026-10-19: die Rechenvorschriften der Abschnitte 4-7
   sind als Instrument festgelegt (`spec/PHASE1_PROTOCOL_v1.md`, oben unter Erledigt); offen bleiben
   D4 (Raster, <= 8 Konfigurationen; Radius-Tie-Tabelle als Entscheidungshilfe in
   `results/2026-10-19_gino_radius_tie_survey.json`) und die D5-Maschine. Nachtrag 2026-11-05: D4/D5

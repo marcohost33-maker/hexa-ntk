@@ -120,6 +120,12 @@ DCP = "scripts/oracles/distributed_checkpoint_bundle_v1.py"
 E1DP = "scripts/oracles/e1d_refinement_sensitivity_pilot.py"
 RC = "reference_case_hex_v3.py"
 FV = "hex_fv_solver_hex_v3.py"
+NM = "hex_neumann_hex_v3.py"
+NML = "test_hex_neumann_hex_v3.TestLattice"
+NMO = "test_hex_neumann_hex_v3.TestOperator"
+NMC = "test_hex_neumann_hex_v3.TestCoefficients"
+NMH = "test_hex_neumann_hex_v3.TestHeat"
+NMM = "test_hex_neumann_hex_v3.TestNeumannMode"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
 LB = "linear_baseline_hex_v3.py"
@@ -375,8 +381,8 @@ MUTANTS = (
            "    norms = [max(-lattice.cell_area * float(u @ __import__('hex_fv_solver_hex_v3').apply_hex_laplacian("
            "u, lattice)), 0.0) ** 0.5 * 3.0**0.25 for u in v]\n", T1M,
            expect=("test_h1_agrees_with_exact_arithmetic_on_top_of_a_constant", "test_h1_of_a_constant_on_the_torus")),
-    Mutant(T1, "    neighbors = _check_lattice(lattice).neighbors\n", "    neighbors = lattice.neighbors\n", T1M,
-           expect=("test_h1_checks_the_lattice",)),
+    Mutant(T1, "    lattice = _check_lattice(lattice)\n    p = np.atleast_2d(", "    p = np.atleast_2d(", T1M,
+           expect=("test_every_metric_checks_the_lattice",)),
     Mutant(T1, "_h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0", "_h1_seminorm(scaled_t, lattice) == 0.0", T1M,
            expect=("test_metrics_are_exact_at_extreme_finite_scales",)),
     Mutant(T1, "_h1_seminorm(_scaled_pair(t, t)[1], lattice) == 0.0", "np.all(t == 0.0, axis=1)", T1M,
@@ -2301,6 +2307,49 @@ MUTANTS = (
            'return "stopped', PB, expect=("test_a_hanging_baseline_is_stopped_and_red",)),
     Mutant("scripts/mutation_probe.py", "timeout=_TIME_LIMITS.get(test, " "_DEFAULT_LIMIT)",
            "timeout=_TIME_LIMITS.get(test)", PB, expect=("test_a_hanging_baseline_is_stopped_and_red",)),
+    # 2026-12-29: the no-flux layer on the triangle (HEX_NEUMANN_v1)
+    Mutant(NM, "np.where(along, 0.5, 1.0)", "np.where(along, 1.0, 1.0)", NMO,
+           expect=("test_equals_the_lumped_p1_finite_element_operator",
+                   "test_closed_form_modes_are_the_complete_spectrum",
+                   "test_second_order_for_a_variable_coefficient")),
+    Mutant(NM, "np.array([6, 3, 1], dtype=np.int64)", "np.array([6, 3, 2], dtype=np.int64)", NMO,
+           expect=("test_equals_the_lumped_p1_finite_element_operator",
+                   "test_closed_form_modes_are_the_complete_spectrum")),
+    Mutant(NM, "np.any(sides & _sides(ni, nj, n), axis=1)", "sides.any(axis=1) & _sides(ni, nj, n).any(axis=1)",
+           NMO,
+           expect=("test_equals_the_lumped_p1_finite_element_operator",)),
+    Mutant(NM, "        or not all(\n", "        or False and not all(\n", NML,
+           expect=("test_only_the_factory_lattice_is_accepted",)),
+    Mutant(NM, "        or not float(h) == canonical.h\n", "", NML,
+           expect=("test_only_the_factory_lattice_is_accepted",)),
+    Mutant(NM, "(ii + jj <= n - 1))[0]", "(ii + jj <= n))[0]", NML,
+           expect=("test_interior_nodes_are_the_dirichlet_unknowns",)),
+    Mutant(NM, "    return (coupling * (u[np.maximum(neighbors, 0)] - u[:, None])).sum(axis=1)\n",
+           "    return (coupling * u[np.maximum(neighbors, 0)]).sum(axis=1) - coupling.sum(axis=1) * u\n", NMH,
+           expect=("test_a_constant_is_kept_bit_for_bit",)),
+    Mutant(NM, "        c[lattice.neighbors[rows, slot], slot + 3] = values\n",
+           "        c[lattice.neighbors[rows, slot], slot + 3] = values * (1.0 + 1e-15)\n", NMC,
+           expect=("test_midpoints_symmetry_and_missing_edges",)),
+    Mutant(NM, "+ 0.5 * lattice.h * SLOT_DIRECTIONS[slot]), dtype", "+ 0.0 * lattice.h * SLOT_DIRECTIONS[slot]), dtype",
+           NMC, expect=("test_midpoints_symmetry_and_missing_edges",)),
+    Mutant(NM, "        if not np.all(np.isfinite(values)) or np.any(values <= 0.0):\n", "        if False:\n", NMC,
+           expect=("test_invalid",)),
+    Mutant(NM, "    if not np.all(np.isfinite(c)) or np.any(c[edge] <= 0.0):\n",
+           "    if not np.all(np.isfinite(c)):\n", NMC, expect=("test_invalid",)),
+    Mutant(NM, "    if np.any(c[~edge] != 0.0):\n", "    if False:\n", NMC, expect=("test_invalid",)),
+    Mutant(NM, "        if not np.array_equal(c[rows, slot], c[lattice.neighbors[rows, slot], slot + 3]):\n",
+           "        if False:\n", NMC, expect=("test_invalid",)),
+    Mutant(NM, "    if dt > bound:\n", "    if False:\n", NMH, expect=("test_positivity_bound",)),
+    Mutant(NM, "    half = 0.5 * dt\n", "    half = dt\n", NMH, expect=("test_a_mode_decays_with_the_scheme_factor",)),
+    Mutant(NM, "        return phi * v - half * _net_flux(coupling, lattice.neighbors, v)\n",
+           "        return v - half * _net_flux(coupling, lattice.neighbors, v)\n", NMH,
+           expect=("test_a_mode_decays_with_the_scheme_factor",)),
+    Mutant(NM, "    if not np.all(np.isfinite(u)):\n", "    if False:\n", NMH, expect=("test_invalid",)),
+    Mutant(NM, "        return sum(func(xy @ (g @ k)) for g, _ in _GROUP)\n",
+           "        return sum(sign * func(xy @ (g @ k)) for g, sign in _GROUP)\n", NMM,
+           expect=("test_no_flux_on_every_side", "test_constant_and_swapped_indices")),
+    Mutant(NM, '        if self.parity == "sin" and self.m == self.n:\n', "        if False:\n", NMM,
+           expect=("test_invalid",)),
 )
 
 

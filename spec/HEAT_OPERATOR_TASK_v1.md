@@ -104,6 +104,8 @@ operator, `|v|_{1,h}^2 = -A * v . (L_h v)`.
 **Fail-closed rules:**
 - shapes must match and be exactly `[S, M]`; a 1-D field counts as one
   sample, any further axis raises `ValueError` (added 2026-10-12);
+- the lattice must equal its factory lattice (solver spec, section 2); `rel_l2` and
+  `rel_max` check this since 2026-12-29, before only `rel_h1` did;
 - values must be finite;
 - a zero truth norm raises `ValueError`; for `rel_h1` this includes every
   constant truth on the torus, whatever the constant (exact since 2026-12-29).

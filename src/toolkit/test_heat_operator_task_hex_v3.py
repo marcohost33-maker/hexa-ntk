@@ -405,7 +405,7 @@ class TestMetrics(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "H1 seminorm of the truth is zero"):
             relative_h1_seminorm(np.stack([good, good]), np.stack([good, np.full_like(good, 0.1)]), lattice)
 
-    def test_h1_checks_the_lattice(self) -> None:
+    def test_every_metric_checks_the_lattice(self) -> None:
         # One forged slot only: without the check this is a plausible number, not another ValueError.
         lattice = triangle_hex_lattice(8)
         neighbors = lattice.neighbors.copy()
@@ -413,8 +413,9 @@ class TestMetrics(unittest.TestCase):
         forged = HexLattice(n=lattice.n, h=lattice.h, domain=lattice.domain, coords=lattice.coords,
                             neighbors=neighbors)
         good = LameMode(1, 1).evaluate(lattice.coords)
-        with self.assertRaisesRegex(ValueError, "lattice"):
-            relative_h1_seminorm(good, 2.0 * good, forged)
+        for fn in (relative_l2, relative_h1_seminorm, relative_max):
+            with self.subTest(metric=fn.__name__), self.assertRaisesRegex(ValueError, "lattice"):
+                fn(good, 2.0 * good, forged)
 
     def test_fail_closed(self) -> None:
         lat = triangle_hex_lattice(8)

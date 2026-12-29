@@ -462,6 +462,8 @@ class HeatOperatorDataset(Dataset):
 
 
 def _pair(pred: Any, truth: Any, lattice: HexLattice) -> Tuple[np.ndarray, np.ndarray]:
+    # All three metrics assume equal cell areas and slot -1 = value 0: only a factory lattice has both.
+    lattice = _check_lattice(lattice)
     p = np.atleast_2d(np.asarray(pred, dtype=np.float64))
     t = np.atleast_2d(np.asarray(truth, dtype=np.float64))
     # Exactly [S, M] (a 1-D field is one sample): [S, M, C] with M nodes would
@@ -518,9 +520,9 @@ def _h1_seminorm(v: np.ndarray, lattice: HexLattice) -> np.ndarray:
     Equal to sqrt(-A v . (L_h v)) by summation by parts, but every term is a square: the sum cannot be
     negative, is exactly 0 iff all edge differences are, and has a rounding error relative to itself. The
     products of v . (L_h v) cancel instead; their rounding is relative to |v|^2 and turned a small error on
-    top of a constant into noise or a negative energy.
+    top of a constant into noise or a negative energy. The caller has checked the lattice (``_pair``).
     """
-    neighbors = _check_lattice(lattice).neighbors
+    neighbors = lattice.neighbors
     # Every edge once: at its lower node, or at its only interior node if it ends on the Dirichlet boundary.
     row, slot = np.nonzero((neighbors < 0) | (neighbors > np.arange(neighbors.shape[0])[:, None]))
     other = neighbors[row, slot]

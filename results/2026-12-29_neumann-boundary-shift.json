@@ -1,0 +1,260 @@
+{
+ "schema": "hexantk_neumann_boundary_shift_v1",
+ "spectrum": [
+  {
+   "n": 3,
+   "nodes": 10,
+   "modes": 10,
+   "eigenvalue_error": 5.26327952414889e-16,
+   "eigenvector_residual": 3.157967714489334e-15
+  },
+  {
+   "n": 4,
+   "nodes": 15,
+   "modes": 15,
+   "eigenvalue_error": 7.401486830834377e-16,
+   "eigenvector_residual": 4.144832625267251e-15
+  },
+  {
+   "n": 5,
+   "nodes": 21,
+   "modes": 21,
+   "eigenvalue_error": 9.473903143468004e-16,
+   "eigenvector_residual": 4.926429634603362e-15
+  },
+  {
+   "n": 8,
+   "nodes": 45,
+   "modes": 45,
+   "eigenvalue_error": 1.1842378929335002e-15,
+   "eigenvector_residual": 7.105427357601002e-15
+  },
+  {
+   "n": 16,
+   "nodes": 153,
+   "modes": 153,
+   "eigenvalue_error": 1.1842378929335002e-15,
+   "eigenvector_residual": 1.5987211554602254e-14
+  },
+  {
+   "n": 32,
+   "nodes": 561,
+   "modes": 561,
+   "eigenvalue_error": 1.4802973661668755e-15,
+   "eigenvector_residual": 4.440892098500626e-14
+  }
+ ],
+ "variable_kappa": [
+  {
+   "n": 8,
+   "l2": 0.2551738882508157,
+   "max": 0.6827795560142533
+  },
+  {
+   "n": 16,
+   "l2": 0.06006887959518928,
+   "max": 0.16303408165833577,
+   "order_l2": 2.086791046695093,
+   "order_max": 2.066246275486948
+  },
+  {
+   "n": 32,
+   "l2": 0.014803589862507783,
+   "max": 0.04076520145971729,
+   "order_l2": 2.0206706839206814,
+   "order_max": 1.9997635360486048
+  },
+  {
+   "n": 48,
+   "l2": 0.006562134825002282,
+   "max": 0.01812278609030127,
+   "order_l2": 2.006470378611634,
+   "order_max": 1.999330520262173
+  }
+ ],
+ "crank_nicolson": {
+  "n": 32,
+  "t_final": 0.01,
+  "integral": 2.6140501682830073,
+  "rows": [
+   {
+    "steps": 32,
+    "relative_l2": 3.798597589212396e-05,
+    "integral_drift": 9.703349235223868e-13,
+    "integral_drift_bound": 1.0836842997950523e-10,
+    "cg_iterations": 583
+   },
+   {
+    "steps": 64,
+    "relative_l2": 9.495846337803496e-06,
+    "integral_drift": 3.644196056029614e-12,
+    "integral_drift_bound": 2.2875522707192117e-10,
+    "cg_iterations": 967,
+    "order": 2.000098391258379
+   },
+   {
+    "steps": 128,
+    "relative_l2": 2.3739199178096894e-06,
+    "integral_drift": 1.4635848089028514e-11,
+    "integral_drift_bound": 2.7289157961000624e-10,
+    "cg_iterations": 1664,
+    "order": 2.000025321717309
+   },
+   {
+    "steps": 256,
+    "relative_l2": 5.934726962811458e-07,
+    "integral_drift": 1.1085488083040218e-10,
+    "integral_drift_bound": 9.174633488919117e-10,
+    "cg_iterations": 2850,
+    "order": 2.000017704825639
+   }
+  ]
+ },
+ "boundary_shift": {
+  "n": 32,
+  "samples": 200,
+  "dataset_seed": 20261229,
+  "convergence": {
+   "levels": [
+    64,
+    128,
+    256
+   ],
+   "worst_relative_change": [
+    0.006296533955302408,
+    0.0015738170156736476
+   ],
+   "ratio": 4.000804345483122,
+   "worst_change_of_extrapolation": 2.38484348763165e-06
+  },
+  "rows": [
+   {
+    "t_final": 0.0025,
+    "exact_on_dirichlet": {
+     "min": 0.09743724599089644,
+     "q05": 0.11589609826183934,
+     "median": 0.1727746005820182,
+     "mean": 0.18146131027204393,
+     "q95": 0.273494833802772,
+     "max": 0.321467200608067
+    },
+    "best_possible_worst": {
+     "min": 0.04924089374900756,
+     "q05": 0.058966733915458557,
+     "median": 0.0893331318856875,
+     "mean": 0.09485320340574856,
+     "q95": 0.14764298585114458,
+     "max": 0.17828997877437777
+    },
+    "bound_attained_to": 8.326672684688674e-17,
+    "mean_error_of_returning_u0": 0.3411413142126781
+   },
+   {
+    "t_final": 0.005,
+    "exact_on_dirichlet": {
+     "min": 0.17623225602240472,
+     "q05": 0.20657719780773284,
+     "median": 0.29491511186266706,
+     "mean": 0.3103460495973303,
+     "q95": 0.45953960286578294,
+     "max": 0.5457265391392764
+    },
+    "best_possible_worst": {
+     "min": 0.09124380454064576,
+     "q05": 0.10811296920020573,
+     "median": 0.15964345730600038,
+     "mean": 0.17202332941563628,
+     "q95": 0.2708662599992315,
+     "max": 0.33983624869064694
+    },
+    "bound_attained_to": 1.1102230246251565e-16,
+    "mean_error_of_returning_u0": 0.5618709152115138
+   },
+   {
+    "t_final": 0.01,
+    "exact_on_dirichlet": {
+     "min": 0.29696292820908765,
+     "q05": 0.35656824759102523,
+     "median": 0.4561900830415472,
+     "mean": 0.4851400847357618,
+     "q95": 0.6706363529615756,
+     "max": 0.8109573400867769
+    },
+    "best_possible_worst": {
+     "min": 0.15853839316536372,
+     "q05": 0.20124528260021746,
+     "median": 0.27151967819331213,
+     "mean": 0.2993981325161413,
+     "q95": 0.45472925296702765,
+     "max": 0.601415868924694
+    },
+    "bound_attained_to": 1.6653345369377348e-16,
+    "mean_error_of_returning_u0": 0.8570436260715567
+   },
+   {
+    "t_final": 0.02,
+    "exact_on_dirichlet": {
+     "min": 0.4564224784639816,
+     "q05": 0.5841725953369505,
+     "median": 0.6665621199969407,
+     "mean": 0.693933596504772,
+     "q95": 0.8707619333644024,
+     "max": 0.994893871400246
+    },
+    "best_possible_worst": {
+     "min": 0.27158189740119437,
+     "q05": 0.3800273849504178,
+     "median": 0.46806924172105846,
+     "mean": 0.5039986991489581,
+     "q95": 0.7265064710233137,
+     "max": 0.858794890278855
+    },
+    "bound_attained_to": 1.6653345369377348e-16,
+    "mean_error_of_returning_u0": 1.2176739274788049
+   },
+   {
+    "t_final": 0.04,
+    "exact_on_dirichlet": {
+     "min": 0.6234980651381055,
+     "q05": 0.8318713733765745,
+     "median": 0.8774526390298366,
+     "mean": 0.8879436273153124,
+     "q95": 0.9846262400369469,
+     "max": 1.0298217710220345
+    },
+    "best_possible_worst": {
+     "min": 0.4025424335967198,
+     "q05": 0.6870406024968636,
+     "median": 0.7605775867610709,
+     "mean": 0.7761495792793022,
+     "q95": 0.923088531366575,
+     "max": 0.9796447309175033
+    },
+    "bound_attained_to": 2.220446049250313e-16,
+    "mean_error_of_returning_u0": 1.6424998085899298
+   }
+  ]
+ },
+ "provenance": {
+  "sha256": {
+   "src/toolkit/hex_neumann_hex_v3.py": "3e08a593b71b10fafee3005fcb62445672b933e5424e9936b1806371851eb781",
+   "src/toolkit/hex_fv_solver_hex_v3.py": "a4ed938c0086290f33fce247e4e132ef0bb271fc63a47dcdcaf120b28d810864",
+   "src/toolkit/heat_operator_task_hex_v3.py": "634e79bf363a62a312ec53d60d7c931586e9a0ef4c317a0313a497a9cc1743bd",
+   "src/toolkit/reference_case_hex_v3.py": "89381675b25a5511249eba21bbc822759e418afbd91a151d16f6bb462cde118d",
+   "scripts/oracles/neumann_boundary_shift_oracle.py": "18306f3bb5849753460646d3c3f9a1ae4ecd42c20d59e22e813710703f110543"
+  },
+  "numpy": "2.5.3",
+  "python": "3.12.3",
+  "machine": "x86_64"
+ },
+ "checks": {
+  "spectrum_complete": true,
+  "spectrum_exact": true,
+  "second_order_in_space": true,
+  "crank_nicolson_second_order": true,
+  "integral_conserved": true,
+  "reference_converged": true,
+  "bound_attained": true
+ },
+ "verdict": "PASS"
+}

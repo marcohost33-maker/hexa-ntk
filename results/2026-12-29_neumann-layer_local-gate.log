@@ -1,0 +1,24 @@
+No-flux (Neumann) heat layer on the hex triangle, and the boundary-shift bound: local gate log, 2026-12-29.
+Base: 22afa6f. Engine blob 5d1ebda43d2e1fe75d051313c08280e0b03a5826 (unchanged). hex_fv_solver_hex_v3.py unchanged.
+Linux x86_64, 4 CPUs, Python 3.12.3, numpy 2.5.3, torch 2.6.0, neuraloperator 2.0.0, ruff 0.17.8.
+
+A. scripts/oracles/neumann_boundary_shift_oracle.py: PASS, all 7 checks (results/2026-12-29_neumann-boundary-shift.json)
+ complete spectrum, N = 3, 4, 5, 8, 16, 32: as many modes as nodes; eigenvalues within 2e-15, eigenvectors within 5e-14 of the largest eigenvalue
+ variable kappa, N = 8, 16, 32, 48: order 2.01 (L2) and 2.00 (maximum) at the finest pair
+ Crank-Nicolson, 32 to 256 steps: order 2.00
+ T1 fields, N = 32, 200 synthetic samples, t = 0.01: a model exact on Dirichlet and blind to the boundary condition has the mean relative
+   L2 error 0.485 on Neumann (0.297 to 0.811 over the samples); the larger of its two errors is at least 0.299 in the mean, for any model.
+ Changed while writing it: the check that the integral is conserved first used a guessed limit of 1e-11 and was red (1.1e-10 at 256 steps).
+   Crank-Nicolson conserves up to the CG tolerance; the check now uses the bound derived from the reported residual (9.2e-10 there).
+
+B. Found by the new tests: relative_l2 and relative_max accepted a lattice that is not the factory lattice. Both now refuse it, as rel_h1 did.
+
+C. Gates
+ unittest, 48 modules in four parallel processes, 2341 tests: 47 modules OK at once; test_hex_timestep_contract was red on two README counts
+   (module count, wording of the mutant line), corrected, then OK together with test_ci_parity and test_verify_sources_gate.
+   Skipped: 1 in test_spectral_audit_hex_v3 and the classes TestCollectiveOrderCheck*, which need TORCH_DISTRIBUTED_DEBUG=DETAIL (CI runs them).
+ test_hex_neumann_hex_v3 and test_heat_operator_task_hex_v3 with OPENBLAS_CORETYPE Prescott, Sandybridge, Haswell, Zen, SkylakeX: OK.
+ Branch coverage of hex_neumann_hex_v3.py by its own tests: 100 %.
+ mutation_probe, the 35 mutants of hex_neumann_hex_v3.py (19, new) and heat_operator_task_hex_v3.py (16, 1 adapted): 35 killed, 1 by error only.
+   The other 753 last ran in the full probe at 091b065; not repeated.
+ h1_seminorm_rounding_oracle.py: exit 0.  ruff check src scripts: PASS.  verify_sources: 76 + 23 + 35 entries, PASS.

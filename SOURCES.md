@@ -1395,3 +1395,12 @@
 | BEE59BB2F0F720A7 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: dcp_bundle_2rank_oracle.py |
 | CE177F3EAAC90DB0 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: gino_ddp_gloo_oracle.py |
 | B66400382ED84EAE | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: gino_ddp_realview_oracle.py |
+| 3E08A593B71B10FA | 2026-12-29 14:08 | src/toolkit | in-repo derived, 2026-12-29: no-flux heat layer on the hex triangle: hex_neumann_hex_v3.py |
+| 57135A8553A44081 | 2026-12-29 14:08 | src/toolkit | in-repo derived, 2026-12-29: contract tests of the no-flux layer: test_hex_neumann_hex_v3.py |
+| 634E79BF363A62A3 | 2026-12-29 14:08 | src/toolkit | every T1 metric checks its lattice: heat_operator_task_hex_v3.py |
+| BE0F9CDDA8CE2BBB | 2026-12-29 14:08 | src/toolkit | every T1 metric checks its lattice: test_heat_operator_task_hex_v3.py |
+| 9DA28FE67F4E6E27 | 2026-12-29 14:08 | spec | in-repo derived, 2026-12-29: no-flux layer, and what a boundary shift can measure: HEX_NEUMANN_v1.md |
+| 16E703D3719CCD07 | 2026-12-29 14:08 | spec | in-repo derived, 2026-12-29: lattice rule of the metrics: HEAT_OPERATOR_TASK_v1.md |
+| 55E2B0606CD87AF7 | 2026-12-29 14:08 | scripts | 19 mutants of the no-flux layer, 1 adapted: mutation_probe.py |
+| ED1FE99A1519E888 | 2026-12-29 14:08 | scripts | the no-flux tests under every OpenBLAS kernel, as in ci.yml: ci_local.py |
+| 18306F3BB5849753 | 2026-12-29 14:08 | scripts/oracles | verification of the no-flux layer and the boundary-shift bound: neumann_boundary_shift_oracle.py |
