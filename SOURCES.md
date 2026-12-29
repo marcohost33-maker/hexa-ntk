@@ -1422,3 +1422,4 @@
 | AFAEF621548F83BB | 2026-12-29 22:58 | src/toolkit | owner decisions of 2026-12-29: recipe docstring only: gino_training_hex_v3.py |
 | ED4C79298CB7ADD7 | 2026-12-29 22:58 | src/toolkit | binds the eleven decisions to code and evidence: test_preregistration_candidate_hex_v3.py |
 | DAE6020570CB8A8F | 2026-12-29 22:58 | scripts | 8 mutants for the owner decisions of 2026-12-29: mutation_probe.py |
+| 6277C135A72F002D | 2026-12-29 23:07 | spec | in-repo derived, owner decisions of 2026-12-29: two sentences of section 8 made exact: PREREGISTRATION_PHASE1_v1.md |

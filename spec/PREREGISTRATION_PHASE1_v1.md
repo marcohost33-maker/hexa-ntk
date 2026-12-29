@@ -423,8 +423,9 @@ T1 data before it. Entered in the lines of sections 3-6 they belong to; the line
    cost at batch size 10: 49.2 h, with the slowest measured epochs 51.5 h (the D5 epochs at batch size 20 times the cost ratios
    measured on another machine, `results/2026-12-29_gino_epoch_cost_batch{20,10}_r{1,2}.json`).
 3. *Margin and tie band.* As in the candidate; the survey rerun on the D5 machine with 0 flips comes before the first fit.
-4. *Throughput.* 500 samples in batches of 100 on every lattice, instead of one batch of 500: that needs more memory at `N = 128` than
-   the D5 machine has. No decision rule reads the throughput.
+4. *Throughput.* 500 samples in batches of 100 on every lattice, instead of one batch of 500: at `N = 128` and
+   width 64 that reached 7.6 GiB (latent 16) and 8.7 GiB (latent 24) without finishing (measured on Linux); the D5 machine has 7.69 GiB in
+   total. No decision rule reads the throughput.
 5. *Timed inputs.* The baseline's wall times are those of the first 50 of the 500 test inputs. The text fixed no number before;
    `decide_preregistered` now refuses any other (`PREREGISTERED_TIMED_SAMPLES`).
 6. *ADR-003 E1b.* Richardson and the curve from the exact initial condition are reported, not registered.
@@ -437,8 +438,8 @@ T1 data before it. Entered in the lines of sections 3-6 they belong to; the line
    (`error_at_time`, `time_at_error`): rounding could put it one ulp outside and give a claim against a measured point.
 11. *ABSTAIN gate.* Not used in Phase 1 v1.
 
-Changed by this: the computation of an interpolated value by at most its rounding (10), the timed inputs (5) and the throughput
-batch (4). The decision rules, thresholds, test sets, seeds and sample counts are the same. **This is not the approval.** Before it, on the D5 machine and on
+Changed by this: batch size (1), budget (2), throughput batch (4), timed inputs (5) and an interpolated value by at most its
+rounding (10); named for the first time: the training settings (9); added to the report: the linear maps (8) and the upper bound (6). The decision rules, thresholds, test sets, seeds and sample counts are the same. **This is not the approval.** Before it, on the D5 machine and on
 synthetic tensors: `scripts/oracles/gino_epoch_cost_synthetic.py` with `--threads 4 --batch-size 10`, and
 `scripts/oracles/gino_radius_tie_survey.py`. The approval sentence is then: "Ich gebe spec/PREREGISTRATION_PHASE1_v1.md in der Fassung
 von Commit <SHA> frei, mit D4, D5, Marge und Tie-Band wie in den Absaetzen 2026-10-29 und 2026-12-29 (elf Entscheidungen)."

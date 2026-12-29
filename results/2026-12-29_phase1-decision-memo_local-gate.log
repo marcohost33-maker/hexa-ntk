@@ -44,3 +44,11 @@ try:
     with torch.no_grad(): predict_gino(mod,L,u,c)
     print(f"N={n} b={b} w={w} lat={lat} nodes={L.num_nodes}: {time.perf_counter()-t:.2f}s peak {rss():.2f} GiB (before {r0:.2f})",flush=True)
 except (RuntimeError,MemoryError) as e: print(f"N={n} b={b} w={w} lat={lat}: FAIL {str(e)[:110]} peak {rss():.2f}",flush=True)
+
+F. After the owner decision ("ja zu allen", 2026-12-29): the eleven decisions entered; the preregistration stays DRAFT, no approval, no T1 data
+ Code: error_at_time / time_at_error clamped to the two measured neighbours; timed_samples = 50 required (PREREGISTERED_TIMED_SAMPLES).
+   On the code before, the new tests failed: the constructed case gave "advantage" (now H0), and 49 or 500 timed inputs were accepted.
+ Tests at 29d2022: 48/48 modules OK, 2353 tests in the discovery (torch 2.6.0).  ruff: PASS.  verify_sources: 76 + 23 + 35, PASS.
+ mutation_probe on clones of 29d2022, in four parts: all 102 mutants of phase1_protocol_hex_v3 and gino_training_hex_v3 (8 new): baseline green,
+   102/102 killed. The other 698 of 800 were killed in the full probe at 5bc33f2 and were not repeated.
+ Since 29d2022: two sentences of the preregistration's section 8 made exact (memory only at width 64; the list of what changed), and this section.
