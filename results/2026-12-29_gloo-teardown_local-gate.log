@@ -1,0 +1,27 @@
+Ending a gloo process group, and time limits for hangs: local gate log, 2026-12-29.
+Base: the first commit of this branch (rel_h1 as an edge sum). Engine blob 5d1ebda43d2e1fe75d051313c08280e0b03a5826 (unchanged).
+Linux x86_64, 4 CPUs, Python 3.12.3, numpy 2.5.3, torch 2.6.0 (and 2.12.1 where named), neuraloperator 2.0.0, ruff 0.17.8.
+
+A. Found: a full run of scripts/mutation_probe.py stood still for 9 minutes at 0 % CPU, in the unmutated baseline run of
+ test_gino_training_hex_v3.TestNeverDataParallel. Native stacks of the two threads (py-spy):
+   main, holds the GIL:  Reducer dealloc -> ~Reducer -> ~ProcessGroup -> ~ProcessGroupGloo -> pthread_mutex_lock
+   gloo worker:          runLoop -> ~AsyncBroadcastWork -> ~TensorImpl -> decref -> gil_scoped_acquire
+ The baseline run had no time limit, so the probe would have waited for good. (Mutant runs have one, and TIMEOUT is no kill.)
+
+B. scripts/oracles/gloo_teardown_gil_oracle.py, 25 s per case, order of events provoked (cycles completed, then hang or not)
+                                       torch 2.6.0        torch 2.12.1
+   torch's destroy_process_group       hangs at once      no hang in 2331
+   the same, a DDP model lives on      hangs              hangs            (2.12.1: main waits in std::thread::join instead)
+   close_process_group                 no hang            no hang
+   the same, a DDP model lives on      no hang            no hang
+ exact numbers: results/2026-12-29_gloo-teardown_torch26.json, results/2026-12-29_gloo-teardown_torch212.json
+ Tried and dropped, torch 2.6.0: deleting the model before destroy_process_group (hangs after 96 cycles); holding the backends only during
+ the teardown (fine without a model, hangs after 9 cycles with one).
+ An unprovoked loop of 600 cycles did not hang: in a normal run the hang is rare.
+
+C. Gates
+ unittest, 47 modules in four parallel processes: every module OK, 2316 tests discovered; skipped: 1 in test_spectral_audit_hex_v3 and the
+   2 classes TestCollectiveOrderCheck*, which ran with TORCH_DISTRIBUTED_DEBUG=DETAIL: OK.  test_ddp_hex_v3 with torch 2.12.1: OK.
+ TestCloseProcessGroup beside 4 busy processes, 4 at a time, 8 runs: 8 OK. (Its first form ran one cycle and was red under load in 2 of 4.)
+ The three DCP oracles, with close_process_group: exit 0.  ruff check src scripts: PASS.  verify_sources: 74 + 22 + 34 entries, PASS.
+ mutation_probe, the 36 mutants of ddp_hex_v3.py and mutation_probe.py (4 new): 36 killed, 4 by error only.

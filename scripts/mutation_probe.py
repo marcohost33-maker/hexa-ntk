@@ -2290,6 +2290,17 @@ MUTANTS = (
     Mutant(RU, "        if isinstance(self.scheduler, _lrs.ReduceLROnPlateau):", "        if False:",
            "test_runner_hex_v3.TestRunnerConstruction",
            expect=("test_a_scheduler_that_needs_a_metric_is_refused_before_the_first_step",)),
+    # 2026-12-29: a deadlock in torch's gloo teardown, and a baseline run of this probe that it held for good
+    Mutant("ddp_hex_v3.py", "    _CLOSED_BACKENDS.extend(group", "    list(group",
+           "test_ddp_hex_v3.TestCloseProcessGroup",
+           expect=("test_the_group_ends_although_the_worker_waits_for_the_gil",)),
+    Mutant("ddp_hex_v3.py", "    _require_initialized()\n    group = dist.group.WORLD\n",
+           "    group = dist.group.WORLD\n",
+           "test_ddp_hex_v3.TestCloseProcessGroup", expect=("test_without_a_group_it_is_refused",)),
+    Mutant("scripts/mutation_probe.py", '    if returncode is None:\n        return "stopped', '    if False:\n        '
+           'return "stopped', PB, expect=("test_a_hanging_baseline_is_stopped_and_red",)),
+    Mutant("scripts/mutation_probe.py", "timeout=_TIME_LIMITS.get(test, " "_DEFAULT_LIMIT)",
+           "timeout=_TIME_LIMITS.get(test)", PB, expect=("test_a_hanging_baseline_is_stopped_and_red",)),
 )
 
 
@@ -2297,15 +2308,16 @@ _RAN = re.compile(r"^Ran (\d+) tests?", re.MULTILINE)
 
 
 _TIME_LIMITS: dict[str, float] = {}  # seconds per target class, set by check_baseline
-_DEFAULT_LIMIT = 1800.0
+_DEFAULT_LIMIT = 600.0  # and the limit of a baseline run; the slowest class takes about a minute
 
 
-def _run_tests(test: str) -> subprocess.CompletedProcess:
+def _run_tests(test: str, command: list[str] | None = None,
+               cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
     """One run of a target class; returncode None = stopped at its time limit."""
-    command = [sys.executable, "-m", "unittest", test]
+    command = command or [sys.executable, "-m", "unittest", test]
     with subprocess.Popen(
         command,
-        cwd=TOOLKIT,
+        cwd=cwd or TOOLKIT,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -2498,11 +2510,11 @@ _BASELINE_RUN = (
 )
 
 
-def _run_baseline(test: str, cwd: pathlib.Path = TOOLKIT) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-c", _BASELINE_RUN, test], cwd=cwd, capture_output=True, text=True)
+def _run_baseline(test: str, cwd: pathlib.Path | None = None) -> subprocess.CompletedProcess:
+    return _run_tests(test, [sys.executable, "-c", _BASELINE_RUN, test], cwd)
 
 
-def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozenset()) -> str | None:
+def baseline_red(returncode: int | None, stdout: str, expect: frozenset[str] = frozenset()) -> str | None:
     """Why one target class's unmutated run proves nothing, else None.
 
     Red when the run ended without its report (a crash), a test failed or
@@ -2511,6 +2523,8 @@ def baseline_red(returncode: int, stdout: str, expect: frozenset[str] = frozense
     expected failure: such a test cannot fail here, so its mutant would end
     SURVIVED for want of a running test, not for want of a guard.
     """
+    if returncode is None:
+        return "stopped at its time limit: a test hangs"
     lines = stdout.strip().splitlines()
     try:
         report = json.loads(lines[-1])
@@ -2589,7 +2603,7 @@ def main() -> int:
         if status == "KILLED" and error_only(output):
             by_error += 1
             line += f" | ERROR only ({', '.join(error_types(output))})"
-        print(line)
+        print(line, flush=True)  # a run of the whole catalogue takes long: show where it is
     ok = killed == len(MUTANTS)
     print(f"[MUTATION-PROBE] baseline green | {killed}/{len(MUTANTS)} killed | {by_error} by ERROR only | "
           f"{'PASS' if ok else 'FAIL'}")

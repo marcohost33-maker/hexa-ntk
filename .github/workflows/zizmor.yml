@@ -21,6 +21,7 @@ jobs:
   zizmor:
     name: zizmor workflow audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       security-events: write  # SARIF upload (no-op on private without GHAS)

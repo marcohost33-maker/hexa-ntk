@@ -37,6 +37,7 @@ from ddp_hex_v3 import (
     DATA_PARALLEL_REFUSAL_ATTR,
     DataParallelRefusedError,
     DistributedContractError,
+    close_process_group,
     refuse_data_parallel,
 )
 from gino_adapter_hex_v3 import (
@@ -643,7 +644,7 @@ class TestNeverDataParallel(unittest.TestCase):
                                     distributed=True)
                 self.assertIsNotNone(runner.dist)
             finally:
-                dist.destroy_process_group()
+                close_process_group()
 
     def test_single_process_gino_is_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -892,7 +893,7 @@ class TestRealBackend(unittest.TestCase):
                 DistributedDataParallel._set_params_and_buffers_to_ignore_for_model(module, complex_names)
                 DistributedDataParallel(module)
             finally:
-                dist.destroy_process_group()
+                close_process_group()
 
     def test_every_built_gino_refuses_data_parallel(self) -> None:
         """Owner decision 2026-11-27: build_gino marks its model, so the refusal also holds for the raw GINO in a

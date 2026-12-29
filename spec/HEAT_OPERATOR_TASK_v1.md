@@ -106,7 +106,10 @@ operator, `|v|_{1,h}^2 = -A * v . (L_h v)`.
   sample, any further axis raises `ValueError` (added 2026-10-12);
 - values must be finite;
 - a zero truth norm raises `ValueError`; for `rel_h1` this includes every
-  constant truth on the torus, whatever the constant (exact since 2026-12-29);
+  constant truth on the torus, whatever the constant (exact since 2026-12-29).
+  A truth that differs from a constant by one rounding error is not constant:
+  its ratio is finite, correct and about `1e16` (measured), so check for it
+  where the truth does not come from `generate_dataset`;
 - all three metrics (`rel_h1` since 2026-12-29) divide both fields per sample by one power of two
   before differencing and taking norms, which is exact and leaves the ratio
   unchanged, so finite inputs near the binary64 limits neither over- nor

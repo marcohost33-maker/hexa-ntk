@@ -84,7 +84,8 @@ import torch.nn as nn  # noqa: E402
 from torch.nn.parallel import DistributedDataParallel as DDP  # noqa: E402
 from torch.utils.data import DataLoader, DistributedSampler  # noqa: E402
 
-from ddp_hex_v3 import DATA_PARALLEL_REFUSAL_ATTR, DataParallelRefusedError, ExactDistributedEvalSampler  # noqa: E402
+from ddp_hex_v3 import (  # noqa: E402
+    DATA_PARALLEL_REFUSAL_ATTR, DataParallelRefusedError, ExactDistributedEvalSampler, close_process_group)
 from gino_adapter_hex_v3 import GinoPhase1Config  # noqa: E402
 from gino_training_hex_v3 import GinoRunnerModule, RelativeL2Loss, RunnerPairDataset  # noqa: E402
 from hex_fv_solver_hex_v3 import triangle_hex_lattice  # noqa: E402
@@ -274,7 +275,7 @@ def _worker(rank: int, root: str, part: str, optimizer: str) -> None:
             result = {"run": _outcome(run)}
     finally:
         (Path(root) / f"rank{rank}.json").write_text(json.dumps(result))
-        dist.destroy_process_group()
+        close_process_group()
 
 
 def _job(part: str, optimizer: str = "") -> list:

@@ -14,7 +14,7 @@ import torch.multiprocessing as mp
 from torch.distributed.checkpoint.state_dict import get_state_dict, set_state_dict
 from torch.nn.parallel import DistributedDataParallel as DDP
 
-from dcp_2rank_gloo_oracle import nested_equal
+from dcp_2rank_gloo_oracle import close_process_group, nested_equal
 
 
 class Tiny(torch.nn.Module):
@@ -80,7 +80,7 @@ def save_two_rank(
             )
         dist.barrier()
     finally:
-        dist.destroy_process_group()
+        close_process_group()
 
 
 def load_one_from_two(checkpoint_dir: Path, reference_path: Path) -> dict[str, bool]:
@@ -164,7 +164,7 @@ def load_two_rank(
         )
         dist.barrier()
     finally:
-        dist.destroy_process_group()
+        close_process_group()
 
 
 def run() -> dict[str, Any]:

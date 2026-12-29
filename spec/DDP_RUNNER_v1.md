@@ -194,6 +194,8 @@ the name of its parameter (`ValueError`, agreed under DDP like every clipping er
 item 6). All three failed at the first update before, with torch's message about a missing
 argument, dense gradients or `aten::linalg_vector_norm` for `SparseCPU`.
 No change to what a run computes that worked before.
+**Version 1.13** (2026-12-29): ending the process group (section 9, `close_process_group`).
+No change to what a run computes.
 **Status:** ACTIVE for `HexTrainingRunner` with `RunnerConfig(distributed=True)`.
 Infrastructure contract; it trains no model for the Phase 1 study and makes no
 learning claim (`spec/PREREGISTRATION_PHASE1_v1.md` stays DRAFT).
@@ -1027,3 +1029,31 @@ Not covered (open):
 - Training batches follow `DistributedSampler` semantics: with `drop_last=False`
   a few samples are seen twice per epoch (gradient weight), which the contract
   accepts for training and refuses for validation.
+
+## 9. Ending the process group (v1.13)
+
+The caller opens the process group and ends it; the runner does neither. On gloo, end it with
+`ddp_hex_v3.close_process_group()` instead of `torch.distributed.destroy_process_group()`.
+
+**Why.** A gloo worker thread frees the tensors of a finished collective and needs the GIL for a tensor
+that Python has already dropped. The group's destructor waits for that thread. If the last reference to the
+group is dropped with the GIL held, both wait for each other and the process never ends; neither the
+process-group timeout nor the watchdog applies, because no collective is running. Two ways lead there:
+
+| Last reference held by | torch 2.6.0 | torch 2.12.1 |
+|---|---|---|
+| `destroy_process_group` itself | hangs | does not (fixed by pytorch/pytorch#154976, reported for 2.8) |
+| the reducer of a `DistributedDataParallel` model that outlives the group | hangs | **hangs** |
+
+Found on 2026-12-29: a test of this repository stopped for good in an unmutated run, with both threads'
+stacks showing this cycle. Deleting the model first does not help on 2.6.0 (measured), and holding the
+backends only during the teardown does not help where the model lives on (measured).
+
+**What `close_process_group` does.** It keeps one Python reference to each backend of the default group
+until the interpreter exits. That reference is dropped without the GIL. Cost: the group's idle threads stay
+until then. It raises `DistributedContractError` without a group. Subgroups of `new_group` are not covered.
+
+**Evidence:** `scripts/oracles/gloo_teardown_gil_oracle.py`,
+`results/2026-12-29_gloo-teardown_torch26.json`, `results/2026-12-29_gloo-teardown_torch212.json`;
+`TestCloseProcessGroup`. The oracle provokes the order of events, so its rates say nothing about how often a
+normal run would hang. NCCL was not measured.

@@ -22,6 +22,18 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Der Abbau einer gloo-Gruppe haengt nicht mehr; Haenger haben ein Zeitlimit (2026-12-29).**
+  _Gefunden:_ In der vollen Mutationsprobe blieb ein unveraenderter Test fuer immer stehen (`TestNeverDataParallel`). Ursache ist ein
+  Deadlock in torch: Der gloo-Thread braucht das GIL, um einen Tensor freizugeben; der Destruktor der Gruppe wartet mit dem GIL auf den
+  Thread. torch behebt das ab 2.8 nur fuer `destroy_process_group` selbst. Lebt ein DDP-Modell laenger als die Gruppe, haengt auch 2.12.1.
+  _Jetzt:_ `ddp_hex_v3.close_process_group()` (`spec/DDP_RUNNER_v1.md` Abschnitt 9), benutzt in den Tests und fuenf Orakeln. Der
+  Baseline-Lauf der Mutationsprobe hat ein Zeitlimit (vorher nur die Mutanten), und jeder CI-Job hat `timeout-minutes` (vorher galten in
+  `ci.yml`, `gino-smoke.yml` und `zizmor.yml` 6 Stunden).
+  _Grenzen:_ Untergruppen aus `new_group` und NCCL sind nicht abgedeckt. `ddp_detail_isolation_probe.py` und die Crash-Matrix bauen
+  weiter mit torch ab; dort beendet der Elternprozess einen Haenger nach einer Frist.
+  _Evidenz:_ `scripts/oracles/gloo_teardown_gil_oracle.py`, `results/2026-12-29_gloo-teardown_torch26.json`,
+  `results/2026-12-29_gloo-teardown_torch212.json`, `results/2026-12-29_gloo-teardown_local-gate.log`; 4 neue Mutanten.
+
 - [x] **`rel_h1` ist eine Kantensumme: keine negative Energie, kein Rauschen, jeder Massstab (2026-12-29).**
   Loest die beiden Punkte zu `rel_h1` vom 2026-12-28; sie standen dort als Owner-Entscheid, der Merge ist dieser Entscheid.
   _Gefunden:_ `v . (L_h v)` hebt sich bei Feldern mit konstantem Anteil aus. Auf dem Torus wurden 54 von 192 Vorhersagen mit konstantem

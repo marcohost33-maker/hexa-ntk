@@ -1381,3 +1381,17 @@
 | E8D31C6E3CF76764 | 2026-12-29 11:14 | scripts | 8 H1 mutants added, 2 obsolete ones removed: mutation_probe.py |
 | 46D57B74CBAC4651 | 2026-12-29 11:14 | scripts/oracles | H1 rounding before and after, against exact arithmetic: h1_seminorm_rounding_oracle.py |
 | 041372C7F691732B | 2026-12-29 11:14 | scripts/oracles | replay of the #36/#37 differential and mutation claims from git history: issue36_37_replay_oracle.py |
+| 61227A939490B5AC | 2026-12-29 11:47 | src/toolkit | close_process_group: no GIL deadlock at the end of a gloo group: ddp_hex_v3.py |
+| 5328924864DFD6B0 | 2026-12-29 11:47 | src/toolkit | TestCloseProcessGroup; the tests end their groups with it: test_ddp_hex_v3.py |
+| 6E03757A4C578C7E | 2026-12-29 11:47 | src/toolkit | the tests end their groups with close_process_group: test_gino_training_hex_v3.py |
+| A01089DB700CD121 | 2026-12-29 11:47 | src/toolkit | a hanging baseline run of the mutation probe is stopped and red: test_hex_timestep_contract.py |
+| 968BC455259A2378 | 2026-12-29 11:47 | src/toolkit | every CI job has a time limit: test_ci_parity.py |
+| 8329E49490DAB078 | 2026-12-29 11:47 | spec | in-repo derived, 2026-12-29: v1.13, section 9, ending the process group: DDP_RUNNER_v1.md |
+| 1CFFB41D227137D6 | 2026-12-29 11:47 | spec | in-repo derived, 2026-12-29: a truth constant up to rounding: HEAT_OPERATOR_TASK_v1.md |
+| DE86309708B2CDBF | 2026-12-29 11:47 | scripts | time limit for baseline runs, 4 mutants, lines shown at once: mutation_probe.py |
+| EBE8A9E0F16A467A | 2026-12-29 11:47 | scripts/oracles | hang or no hang at the end of a gloo group: gloo_teardown_gil_oracle.py |
+| C761F0521AEFDF26 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: dcp_2rank_gloo_oracle.py |
+| 696B7A365EA51C7F | 2026-12-29 11:47 | scripts/oracles | ends its groups with close_process_group: dcp_worldsize_change_oracle.py |
+| BEE59BB2F0F720A7 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: dcp_bundle_2rank_oracle.py |
+| CE177F3EAAC90DB0 | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: gino_ddp_gloo_oracle.py |
+| B66400382ED84EAE | 2026-12-29 11:47 | scripts/oracles | ends its group with close_process_group: gino_ddp_realview_oracle.py |
