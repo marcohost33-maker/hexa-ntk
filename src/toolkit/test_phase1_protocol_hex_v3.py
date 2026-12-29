@@ -407,6 +407,30 @@ class TestFrontierAndInterpolation(unittest.TestCase):
         self.assertEqual(pp.time_at_error([2.0], [3.0], 3.0), 2.0)
         self.assertIsNone(pp.time_at_error([2.0], [3.0], 2.0))
 
+    def test_an_interpolated_value_stays_between_its_two_measured_neighbours(self):
+        # Owner decision 2026-12-29 (10). exp(interp(log)) can land one ulp beyond a neighbour; the first
+        # front is such a case for the time, found by the sweep below on the unclamped code.
+        times = [0.0015429314455864117, 0.004167121653368383, 0.031486652234396124, 0.27487820965722937]
+        errors = [0.09438129121514793, 0.02487902934740484, 0.002882500561028489, 0.0013665613237491246]
+        self.assertEqual(pp.time_at_error(times, errors, math.nextafter(errors[1], 1.0)), times[1])
+        rng = np.random.default_rng(0)
+        for _ in range(1500):
+            t = np.sort(np.exp(rng.uniform(-7.0, 0.0, 4)))
+            e = np.sort(np.exp(rng.uniform(-7.0, -1.0, 4)))[::-1]
+            for i in range(3):
+                for x in (math.nextafter(t[i], 1.0), math.nextafter(t[i + 1], 0.0), math.sqrt(t[i] * t[i + 1])):
+                    self.assertTrue(e[i + 1] <= pp.error_at_time(t, e, x) <= e[i], (t, e, x))
+                for x in (math.nextafter(e[i], 0.0), math.nextafter(e[i + 1], 1.0), math.sqrt(e[i] * e[i + 1])):
+                    self.assertTrue(t[i] <= pp.time_at_error(t, e, x) <= t[i + 1], (t, e, x))
+
+    def test_rounding_gives_no_advantage_over_a_measured_point(self):
+        # A baseline point exactly as fast as GINO and one ulp more accurate than its bound: no claim.
+        times = [0.0015429314455864117, 0.004167121653368383, 0.031486652234396124, 0.27487820965722937]
+        errors = [0.09438129121514793, 0.02487902934740484, 0.002882500561028489, 0.0013665613237491246]
+        runtime, accuracy, verdict = pp._rules(math.nextafter(errors[1], 1.0), times[1], times, errors)
+        self.assertEqual((runtime.evaluable, accuracy.evaluable), (True, True))
+        self.assertEqual((runtime.claim, accuracy.claim, verdict), (False, False, "H0"))
+
     def test_dominated_points_do_not_influence_the_interpolation(self):
         times, errors = [1.0, 2.0, 4.0], [4.0, 2.0, 1.0]
         more_t, more_e = times + [3.0, 2.0], errors + [3.0, 2.5]     # both dominated
@@ -644,7 +668,7 @@ _REGISTERED_STEPS = (1, 2, 4, 8, 16, 32, 64)
 
 
 def _curve_points(times, errors, *, steps=_REGISTERED_STEPS, n=32, domain="triangle_dirichlet", sample_count=500,
-                  timed_samples=5, config=None, protocol=None, rtol=1e-12, clock="time.perf_counter", n_solve=None,
+                  timed_samples=50, config=None, protocol=None, rtol=1e-12, clock="time.perf_counter", n_solve=None,
                   prolongation=None, scheme="cn"):
     """Baseline points with explicit measurement coordinates, as ``baseline_cost_accuracy_curve`` writes them.
 
@@ -1176,8 +1200,8 @@ class TestPreregisteredDecision(unittest.TestCase):
             ({"domain": "triangle"}, "measured on domain 'triangle'"),      # registry name, not the lattice's
             ({"sample_count": 50}, "sample_count 50"),
             ({"sample_count": 501}, "sample_count 501"),
-            ({"timed_samples": 0}, "timed_samples 0"),
-            ({"timed_samples": 501}, "timed_samples 501"),
+            ({"timed_samples": 49}, "timed_samples 49"),
+            ({"timed_samples": 500}, "timed_samples 500"),
             ({"n": 16}, "lattice n = 16"),
             # Equalita R5-F1: the settings, each alone (the fixture writes them as the producer does).
             ({"config": HeatOperatorTaskConfig(kappa=2.0)}, r"solved with kappa = 2\.0;.*:51-55 \[D1\]"),
@@ -1264,8 +1288,11 @@ class TestPreregisteredDecision(unittest.TestCase):
                 expected = list(value) if field == "wall_time_ci_s" else value
                 self.assertEqual(record["provenance"]["baseline_points"][3][field], expected)
 
-    def test_the_timed_samples_lie_between_one_and_the_sample_count(self):
-        for timed, accepted in ((0, False), (1, True), (500, True), (501, False)):
+    def test_only_the_registered_number_of_timed_samples_is_accepted(self):
+        # Owner decision 2026-12-29 (5): the wall times are those of the first 50 inputs. Before, any
+        # number from 1 to 500 passed, so a caller chose which inputs set the median.
+        self.assertEqual(pp.PREREGISTERED_TIMED_SAMPLES, 50)
+        for timed, accepted in ((0, False), (1, False), (49, False), (50, True), (51, False), (500, False)):
             points = list(_registered_curve(self.times, self.curve))
             points[3] = dataclasses.replace(points[3], timed_samples=timed)
             with self.subTest(timed=timed):
@@ -1273,7 +1300,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                     record = pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
                     self.assertEqual(record.provenance["baseline_points"][3]["timed_samples"], timed)
                 else:
-                    with self.assertRaisesRegex(pp.DecisionInputError, rf"timed_samples {timed}, outside 1\.\.500"):
+                    with self.assertRaisesRegex(pp.DecisionInputError, rf"timed_samples {timed}; .* first 50 "):
                         pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
 
     def test_a_point_field_that_nobody_checks_is_noticed(self):
@@ -2446,6 +2473,9 @@ class TestRegisteredBaselineCurve(unittest.TestCase):
             "config", "u0", "truth", "lattice", steps_grid=_REGISTERED_STEPS, protocol=pp.TimingProtocol(),
             timed_samples=3, rtol=1e-12, clock=pp.time.perf_counter, refinements=(1, 2), prolongation="linear",
             richardson=False)
+        with mock.patch.object(pp, "baseline_cost_accuracy_curve", return_value=("sentinel",)) as producer:
+            pp.registered_baseline_curve("config", "u0", "truth", "lattice")
+        self.assertEqual(producer.call_args.kwargs["timed_samples"], 50)   # the registered number, not all
 
     def test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not(self):
         # N = 16 is a registered lattice (test set resolution_ood); with one input the first refusal a

@@ -1,6 +1,6 @@
 # ADR-003 — Phase-1-Baseline: Raumverfeinerung (D-T1-2) und linearer Vergleichsmassstab (D-T1-1) (E1 entschieden, Rest offen)
 
-**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d; Folgepunkt mittlere Zeiten 2026-12-10 erledigt; B3 neu bewertet, E1d bleibt A: Owner-Entscheid E1210-01 vom 2026-12-10); E1b / E1c / E2 PROPOSED** · Owner-Entscheid 2026-11-08
+**Status: E1 ACCEPTED (Option A), umgesetzt in 437f627c50da1914a54e7f4d957567a019ab8e94; E1d entschieden: A (2026-12-05, keine Regel geaendert, Abschnitt E1d; Folgepunkt mittlere Zeiten 2026-12-10 erledigt; B3 neu bewertet, E1d bleibt A: Owner-Entscheid E1210-01 vom 2026-12-10); E1b, E1c, E2 und das 1-ulp-Klemmen entschieden 2026-12-29 (E1b: nur berichten; E1c: nicht in v1; E2: A; geklemmt), letzter Abschnitt** · Owner-Entscheid 2026-11-08
 (ENTSCHEIDE_LOG E1108-01, Wortlaut: "#98 ADR-003 E1 Option A (faire lineare Prolongation k in (1,2))
 -> PENDING-ACTION Welle 2 (Statuszeile spec, Survey-Rerun D5 vor erstem Fit)"). Umsetzung
 2026-11-30 (437f627): `_REGISTERED_REFINEMENTS = (1, 2)`, `decide_preregistered` verlangt 14 Punkte
@@ -664,3 +664,15 @@ Fairness-Entscheid; das Instrument ist nicht gebaut.
 - Pilotmessung r2 (gebunden an den Commit, Exit 0):
   `results/2026-11-05_t1-baseline-refinement-pilot_r2_{triangle_dirichlet,torus_periodic}.json`; erste Runde (Orakel allein):
   `results/2026-11-05_t1-baseline-refinement-pilot.json`.
+
+## Entscheid 2026-12-29: E1b, E1c, E2 und das 1-ulp-Klemmen
+
+Der Owner hat den elf Empfehlungen in `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md` zugestimmt ("ja zu allen", Arbeitssitzung zu PR #153). Fuer dieses ADR heisst das:
+
+- **E1b:** Richardson und die Kurve mit exakter Anfangsbedingung werden als Obergrenze berichtet, nicht registriert.
+- **E1c:** keine Prolongation hoeherer Ordnung in v1.
+- **E2 = A:** der gelernte und der exakte lineare Massstab stehen neben jeder Kurve und in jeder Aussage; keine neue Entscheidungsregel.
+- **1-ulp-Klemmen (E1d, Einordnung nach der zweiten Gegenpruefung, Punkt 2):** umgesetzt in `error_at_time` und `time_at_error`; der nachgestellte Fall gibt jetzt `H0`.
+
+Datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8, 2026-12-29. Die aelteren Saetze "offen bleiben ... E1b, E1c, E2" oben gelten fuer ihren
+Stand. Offen bleibt die Freigabe der Vorregistrierung.

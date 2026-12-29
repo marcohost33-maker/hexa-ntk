@@ -175,6 +175,9 @@ PREREGISTERED_IQM_PROPORTION = 0.25
 # subset of seeds or samples is another statistic (Equalita R2-P2-1).
 PREREGISTERED_SEEDS = 5
 PREREGISTERED_TEST_SAMPLES = 500
+# The wall times of a baseline point are those of the first 50 of the 500 test inputs
+# (owner decision 2026-12-29, preregistration section 8); the errors use all of them.
+PREREGISTERED_TIMED_SAMPLES = 50
 # The seeds and test sets themselves (preregistration section 2, [D2] training
 # seeds 0-4, [D3] sample-id table): the decision-grade entry
 # ``decide_preregistered`` accepts raw errors only for these.
@@ -720,7 +723,7 @@ def registered_baseline_curve(
     truth: Any,
     lattice: HexLattice,
     *,
-    timed_samples: Optional[int] = None,
+    timed_samples: Optional[int] = PREREGISTERED_TIMED_SAMPLES,
 ) -> Tuple[CostAccuracyPoint, ...]:
     """The curve ``decide_preregistered`` accepts, by construction (follow-up of ADR-003 E1, PR #116).
 
@@ -729,7 +732,8 @@ def registered_baseline_curve(
     setting the preregistration fixes: the steps grid, the refinements ``_REGISTERED_REFINEMENTS``
     with the timed linear prolongation, the plain Crank-Nicolson scheme, the tolerance, the timing
     protocol and the clock are the registered ones. Only the data (``u0``, ``truth``, ``lattice``,
-    ``config``) and ``timed_samples`` remain, and the decision checks those per point.
+    ``config``) and ``timed_samples`` remain, and the decision checks those per point; the default
+    of ``timed_samples`` is the registered 50, another value is for pilots.
     """
     return baseline_cost_accuracy_curve(
         config, u0, truth, lattice, steps_grid=_DEFAULT_STEPS_GRID, protocol=TimingProtocol(),
@@ -1343,6 +1347,12 @@ def pareto_frontier(times: Any, errors: Any) -> np.ndarray:
     return _frontier_arrays(times, errors)[0]
 
 
+def _clamped(value: float, low: float, high: float) -> float:
+    """``value`` inside the interval of its two measured neighbours: ``exp(interp(log))`` can land an ulp
+    outside, and a claim must not rest on that (owner decision 2026-12-29, spec section 3)."""
+    return float(min(max(value, low), high))
+
+
 def error_at_time(times: Any, errors: Any, t: Any) -> Optional[float]:
     """Frontier error at time ``t`` by log-log interpolation; ``None`` outside the measured range."""
     _, ft, fe = _frontier_arrays(times, errors)
@@ -1352,7 +1362,8 @@ def error_at_time(times: Any, errors: Any, t: Any) -> Optional[float]:
     hit = np.flatnonzero(ft == t)
     if hit.size:  # a measured point answers exactly, without log/exp rounding
         return float(fe[hit[0]])
-    return float(math.exp(np.interp(math.log(t), np.log(ft), np.log(fe))))
+    i = int(np.searchsorted(ft, t))  # ft[i - 1] < t < ft[i]
+    return _clamped(math.exp(np.interp(math.log(t), np.log(ft), np.log(fe))), fe[i], fe[i - 1])
 
 
 def time_at_error(times: Any, errors: Any, e: Any) -> Optional[float]:
@@ -1365,7 +1376,8 @@ def time_at_error(times: Any, errors: Any, e: Any) -> Optional[float]:
     if hit.size:  # a measured point answers exactly, without log/exp rounding
         return float(ft[hit[0]])
     # np.interp needs increasing abscissae: the frontier error decreases with time.
-    return float(math.exp(np.interp(math.log(e), np.log(fe[::-1]), np.log(ft[::-1]))))
+    i = int(np.count_nonzero(fe > e))  # fe[i - 1] > e > fe[i]
+    return _clamped(math.exp(np.interp(math.log(e), np.log(fe[::-1]), np.log(ft[::-1]))), ft[i - 1], ft[i])
 
 
 # ------------------------------------------------------------------
@@ -2041,9 +2053,10 @@ def _registered_baseline_points(curve: Any, *, test_set: str, n: int) -> List[Di
             raise DecisionInputError(
                 f"{at} has sample_count {p['sample_count']}; the curve runs on "
                 f"the {PREREGISTERED_TEST_SAMPLES} registered test inputs (preregistration :62-68, :136)")
-        if not 1 <= p["timed_samples"] <= p["sample_count"]:
+        if p["timed_samples"] != PREREGISTERED_TIMED_SAMPLES:
             raise DecisionInputError(
-                f"{at} has timed_samples {p['timed_samples']}, outside 1..{p['sample_count']}")
+                f"{at} has timed_samples {p['timed_samples']}; the registered wall times are those of the "
+                f"first {PREREGISTERED_TIMED_SAMPLES} test inputs (preregistration :134-137, section 8)")
     times = [p["median_wall_time_s"] for p in points]
     errors = [p["mean_rel_l2"] for p in points]
     # Self-check after R3 F1: two genuine points copied to seven pass a count check. This
@@ -2144,7 +2157,7 @@ def decide_preregistered(
       (preregistration :134-137); every point's ``n`` is the decided lattice
       and its ``domain`` the test set's domain; every ``sample_count`` is the
       500 registered test inputs (:62-68 [D3], :136 "on the same test
-      inputs"); ``1 <= timed_samples <= sample_count``. Since Equalita R5-F1
+      inputs"); every ``timed_samples`` is 50 (since 2026-12-29). Since Equalita R5-F1
       also the settings: ``kappa`` and ``t_final`` of [D1] (:51-55), ``dt ==
       t_final / steps``, ``task_config_sha256`` the digest of the [D1]
       configuration of the domain, ``rtol`` the baseline's 1e-12, ``warmup``
@@ -2546,7 +2559,8 @@ def refinement_sensitivity(**raw: Any) -> RefinementSensitivity:
     ``_block_envelope_values``) and ``"attained_points"`` uses measured points alone (the
     attainment surface). Per rule the values are ordered ``every_front <= block_envelope <=
     attained_points`` and ``every_front <= registered <= attained_points``, up to the rounding of
-    ``exp(interp(log))`` (1-2 ulp at a knot; measured points and held floors are exact);
+    ``exp(interp(log))`` (an ulp or two between knots; an interpolated value never leaves the
+    interval of its two neighbours, and measured points and held floors are exact);
     ``block_envelope`` can lie on either side of the registered value (above: the registered
     front holds a chord between two blocks; below: the chord lift of F3 or its mirror); (4) the
     exact chord lift of

@@ -286,11 +286,10 @@ class Phase1TrainingRecipe:
 
     The first four fields have no default: the preregistration fixes them
     (epoch budget and learning rate per grid configuration, batch size, seed).
-    The others are settings the preregistration text does not name. Their
-    defaults are the plain reading of "Adam, cosine schedule, relative L2, no
-    early stopping" and they enter the digest, so a run that changes one is a
-    different recipe. The approved preregistration has to name them
-    (spec section 6).
+    The others have the values the preregistration names since 2026-12-29
+    (sections 3 and 8, owner decision) as defaults; they enter the digest, so a
+    run that changes one is a different recipe. ``ema_decay`` has no effect
+    without ``use_ema``.
     """
 
     epochs: int

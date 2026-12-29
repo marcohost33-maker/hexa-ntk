@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import statistics
 import unittest
 
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -234,6 +235,60 @@ class TestTorusReferences(unittest.TestCase):
         self.assertIn("synthetic tensors is allowed", lines[15 - 1])   # the same paragraph
         self.assertTrue(lines[111 - 1].startswith("**Model selection** [D4]."))
         self.assertTrue(lines[116 - 1].startswith("- No other configuration, schedule or early-stopping rule"))
+
+
+class TestDecisions20261229(unittest.TestCase):
+    """Amendment 2026-12-29 (eleven decisions): text, code constants and evidence say the same."""
+
+    def setUp(self) -> None:
+        self.text = " ".join(_PREREG.read_text(encoding="utf-8").split())
+        start = self.text.index('"ja zu allen"')
+        self.amendment = self.text[start:self.text.index("## 9. ", start)]
+        self.section_3 = self.text[self.text.index("## 3. "):self.text.index("## 4. ")]
+
+    def test_the_training_settings_are_the_recipe(self) -> None:
+        from gino_training_hex_v3 import Phase1TrainingRecipe
+        r = Phase1TrainingRecipe(epochs=50, learning_rate=1e-3, batch_size=10, seed=0)
+        self.assertIn(f"{r.epochs} epochs at batch size {r.batch_size} (180 steps per epoch, 9000 per run)",
+                      self.section_3)
+        self.assertEqual((1800 // r.batch_size, r.epochs * 1800 // r.batch_size), (180, 9000))
+        self.assertIn("betas (0.9, 0.999), eps 1e-8, no weight decay, no gradient clipping, no EMA", self.section_3)
+        self.assertEqual((r.adam_betas, r.adam_eps, r.weight_decay, r.grad_clip_max_norm, r.use_ema),
+                         ((0.9, 0.999), 1e-8, 0.0, float("inf"), False))
+        self.assertIn("cosine to 0, one step per epoch, no warm-up; the samples are shuffled every epoch",
+                      self.section_3)
+        self.assertEqual((r.cosine_eta_min, r.warmup_steps, r.shuffle), (0.0, 0, True))
+        self.assertIn("model after the last epoch", self.section_3)
+
+    def test_the_timed_inputs_are_the_code_constant(self) -> None:
+        import phase1_protocol_hex_v3 as pp
+        self.assertIn(f"`timed_samples = {pp.PREREGISTERED_TIMED_SAMPLES}`", self.text)
+        self.assertIn(f"first {pp.PREREGISTERED_TIMED_SAMPLES} of the {pp.PREREGISTERED_TEST_SAMPLES} test inputs",
+                      self.amendment)
+
+    def test_the_cost_estimate_follows_from_the_measurements(self) -> None:
+        seconds: dict = {10: {}, 20: {}}
+        for batch, table in seconds.items():
+            for run in (1, 2):
+                report = _load(_ROOT / "results" / f"2026-12-29_gino_epoch_cost_batch{batch}_r{run}.json")
+                self.assertTrue(report["passed"] and report["source"]["bound"])
+                self.assertEqual(report["data"]["batch_size"], batch)
+                for c in report["configs"]:
+                    table.setdefault((c["hidden_channels"], c["latent_resolution"]), []).extend(c["epoch_seconds"])
+        self.assertEqual({len(v) for table in seconds.values() for v in table.values()}, {16})
+        ratio = {k: statistics.median(seconds[10][k]) / statistics.median(seconds[20][k]) for k in seconds[20]}
+        hours = []
+        for pick in (statistics.median, max):
+            t = [pick(c["epoch_seconds"]) * ratio[c["hidden_channels"], c["latent_resolution"]]
+                 for c in _load(_COST)["configs"]]
+            hours.append(50 * (sum(t) + _FINAL_SEEDS * max(t)) / 3600.0)
+        self.assertIn(f"at batch size 10: {hours[0]:.1f} h, with the slowest measured epochs {hours[1]:.1f} h",
+                      self.amendment)
+        self.assertLess(hours[1], 72.0)
+
+    def test_it_is_not_the_approval(self) -> None:
+        self.assertIn("**This is not the approval.**", self.amendment)
+        self.assertIn("stays DRAFT; nothing here allows a fit on T1 data", self.amendment)
 
 
 if __name__ == "__main__":

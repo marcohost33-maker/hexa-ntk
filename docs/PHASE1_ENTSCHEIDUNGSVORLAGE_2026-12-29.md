@@ -1,7 +1,8 @@
 # Phase 1: Entscheidungsvorlage vor der Freigabe (2026-12-29)
 
-**Status: VORLAGE, nichts entschieden.** Die Vorregistrierung (`spec/PREREGISTRATION_PHASE1_v1.md`) bleibt DRAFT und ist durch
-dieses Dokument nicht geaendert. Es gab keinen Fit und keine Auswertung auf T1-Daten; alle neuen Messungen nutzen Zufallstensoren.
+**Status: ENTSCHIEDEN am 2026-12-29, alle elf Empfehlungen angenommen ("ja zu allen"), eingetragen in
+`spec/PREREGISTRATION_PHASE1_v1.md` Abschnitte 3-6 und 8. Das ist nicht die Freigabe: die Vorregistrierung bleibt DRAFT.** Der Text darunter ist die
+Vorlage, wie sie zur Entscheidung vorlag. Es gab keinen Fit und keine Auswertung auf T1-Daten; alle neuen Messungen nutzen Zufallstensoren.
 
 **Antwort genuegt so:** "Ja zu allen Empfehlungen" oder "Ja, ausser Nr. ...". Das ist noch nicht die Freigabe (Ablauf unten).
 
