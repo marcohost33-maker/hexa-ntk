@@ -25,9 +25,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,
   Durchsatz in Bloecken zu 100, 50 getimte Proben, E1b nur berichten, E1c nicht in v1, E2 = A, Trainingseinstellungen benannt, Klemmen der Interpolation,
-  ABSTAIN nicht in v1. _Code:_ `error_at_time` / `time_at_error` geklemmt (vorher gab ein Rundungsfall `advantage` gegen einen gleich schnellen, genaueren
-  Messpunkt); `decide_preregistered` verlangt `timed_samples = 50` (vorher 1 bis 500). **Keine Freigabe**, Status bleibt DRAFT.
-  _Evidenz:_ `results/2026-12-29_phase1-decision-memo_local-gate.log` Abschnitt F, `TestDecisions20261229`.
+  ABSTAIN nicht in v1. Nachtrag vom selben Tag (Owner: "ja"): GINOs Latenz auf denselben ersten 50 Testproben. _Code:_ `error_at_time` / `time_at_error` geklemmt (vorher gab ein Rundungsfall `advantage` gegen einen gleich schnellen, genaueren
+  Messpunkt); `decide_preregistered` verlangt `timed_samples = 50` (vorher 1 bis 500) und GINO-Zeiten der Form `(50, 10)`
+  (vorher ging auch eine einzelne oder eine billige Auswahl); `phase1_config_digest` bindet Rezepte aller Seeds und Modellkonfiguration. **Keine Freigabe**, Status bleibt DRAFT.
+  _Evidenz:_ `results/2026-12-29_phase1-decision-memo_local-gate.log` Abschnitte F und G, `TestDecisions20261229`.
 
 - [x] **Torus-Referenzwerte in der Vorregistrierung; keine reine Randbedingungs-Achse in v1 (Owner-Entscheid 2026-12-29).** Der Owner ist
   beiden Empfehlungen gefolgt ("deinen Empfehlungen nach ja"). (1) `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 2 nennt neben dem Torus-Ergebnis den Fehler
@@ -1429,8 +1430,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   nicht `val_nrmse` des Runners ist -- vor der Freigabe zu benennen (Spec Abschnitt 7).
   Nachtrag 2026-12-29: **alle offenen Entscheidungen stehen mit Empfehlung in `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`** (elf Punkte, am
   selben Tag alle wie empfohlen entschieden, oben unter Erledigt). **Offen vor der Freigabe:** Kostenmessung mit Batch 10 und Radius-Survey auf dem D5-Rechner, dann der
-  Freigabesatz des Owners; ausserdem ist nicht festgelegt, ueber wie viele Proben GINOs Latenz gemessen wird, und
-  kein Code bildet den einen `config_digest` des Lauf-Manifests aus Rezept- und Modell-Digest. Neu gefunden: Batch 500 passt auf `N = 128` nicht in den Speicher des D5-Rechners; `timed_samples` ist nirgends festgelegt und die
+  Freigabesatz des Owners. Neu gefunden: Batch 500 passt auf `N = 128` nicht in den Speicher des D5-Rechners; `timed_samples` ist nirgends festgelegt und die
   Dauer der Vergleichskurven fehlt im Budget; der D4-Vorschlag ergibt nur 4 500 Schritte je Lauf (Empfehlung: Batch 10). Weight Decay und
   letzte Epoche nennt der Vorschlag vom 2026-10-29 schon.
 - [x] ~~**ADR-003 E1d, Folgepunkt aus dem Entscheid A (2026-12-05): mittlere Zeiten mitspeichern, dann B3 neu

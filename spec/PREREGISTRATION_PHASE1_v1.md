@@ -134,7 +134,7 @@ weak baseline (rule 2).
 **Cost-accuracy curve.** For each evaluation lattice `N_eval` in `16, 32, 64, 128`, the baseline solves on `N_solve = k N_eval` for `k` in `1, 2`, with `steps` in
 `1, 2, 4, 8, 16, 32, 64`, on the same test inputs; for `k = 2` the initial condition is the piecewise-linear prolongation of `u0` from `N_eval`, inside the timed call, and the solution is
 injected onto the evaluation nodes (`spec/PHASE1_PROTOCOL_v1.md` section 2a). Per point it records the mean `rel_l2` on `N_eval` and the median
-wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.) The errors use all 500 test inputs, the wall times the first 50 (`timed_samples = 50`). The curve from the exact initial condition and Richardson extrapolation are reported beside it as an upper bound of the solver; no rule reads them. (Amendment 2026-12-29; section 8.)
+wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.) The errors use all 500 test inputs, the wall times the first 50 (`timed_samples = 50`); GINO's latency is timed on the same 50. The curve from the exact initial condition and Richardson extrapolation are reported beside it as an upper bound of the solver; no rule reads them. (Amendment 2026-12-29; section 8.)
 
 **Timing protocol.**
 - Primary algorithmic comparison: GINO and the mechanistic baseline run on the
@@ -151,7 +151,7 @@ wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.) The err
   throughput and is not substituted for latency.
 
 **GINO cost.** Recorded separately:
-- inference time per sample, at batch size 1 and for 500 samples in batches of 100;
+- inference time per sample, at batch size 1 on the first 50 test inputs (section 8, addendum of 2026-12-29) and for 500 samples in batches of 100;
 - training time;
 - data-generation time.
 
@@ -223,7 +223,7 @@ Every run writes a manifest with:
 - the `dataset_sha256` of every set;
 - the split ids;
 - the backend and all versions;
-- the config digest;
+- the config digest (`phase1_config_digest`: the recipes of all seeds of the run and the model configuration);
 - the seed set;
 - hardware, dtype/AMP and CUDA;
 - the Phase 0 ReferenceSpec IDs;
@@ -432,7 +432,7 @@ T1 data before it. Entered in the lines of sections 3-6 they belong to; the line
 7. *ADR-003 E1c.* No prolongation of higher order in v1.
 8. *ADR-003 E2 = A.* The learned and the exact linear map stand beside every curve and in every statement; no new decision rule.
 9. *Training settings.* Those of section 3, equal to the defaults of `Phase1TrainingRecipe`. The one `config_digest` of the
-   run manifest has to bind `Phase1TrainingRecipe.digest()` and `GinoPhase1Config.digest()`; no code builds it from both yet. A failed configuration cannot be selected; with a failed
+   run manifest has to bind `Phase1TrainingRecipe.digest()` and `GinoPhase1Config.digest()`; `phase1_config_digest` does (addendum below). A failed configuration cannot be selected; with a failed
    final seed there is no decision, because the rules need all five.
 10. *Rounding.* An interpolated baseline value is clamped to the interval of its two neighbouring measured points
    (`error_at_time`, `time_at_error`): rounding could put it one ulp outside and give a claim against a measured point.
@@ -443,6 +443,13 @@ rounding (10); named for the first time: the training settings (9); added to the
 synthetic tensors: `scripts/oracles/gino_epoch_cost_synthetic.py` with `--threads 4 --batch-size 10`, and
 `scripts/oracles/gino_radius_tie_survey.py`. The approval sentence is then: "Ich gebe spec/PREREGISTRATION_PHASE1_v1.md in der Fassung
 von Commit <SHA> frei, mit D4, D5, Marge und Tie-Band wie in den Absaetzen 2026-10-29 und 2026-12-29 (elf Entscheidungen)."
+
+Addendum, 2026-12-29 (owner decision, same session: "ja", to the question whether the 50 inputs are fixed for GINO as well). GINO's
+latency is timed at batch size 1 on the same first 50 test inputs as the baseline's, 10 repeats each; `decide_preregistered` refuses any
+other layout than `(50, 10)`. The text fixed no number before, and calls of a cheap subset of the inputs were accepted. Not fixed: which of the
+five final models is timed. They have the same architecture; the report names the one used. The run manifest's `config_digest` is
+`phase1_config_digest` over the recipes of all its seeds, which may differ in the seed only, and the model configuration. The approval
+sentence above covers this addendum.
 
 The status line therefore stays DRAFT; nothing here allows a fit on T1 data.
 

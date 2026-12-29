@@ -54,6 +54,7 @@ from gino_training_hex_v3 import (
     RelativeL2Loss,
     RunnerPairDataset,
     build_phase1_runner,
+    phase1_config_digest,
     mean_rel_l2,
 )
 from heat_operator_task_hex_v3 import relative_l2
@@ -442,6 +443,48 @@ class TestPhase1TrainingRecipe(unittest.TestCase):
             with self.subTest(name=name, value=value):
                 with self.assertRaises(ValueError):
                     _recipe(**{name: value})
+
+
+class TestPhase1ConfigDigest(unittest.TestCase):
+    """The run manifest has one ``config_digest`` for a model configuration trained with several seeds."""
+
+    def setUp(self) -> None:
+        self.recipes = [_recipe(seed=s) for s in range(5)]
+        self.config = GinoPhase1Config()
+
+    def test_it_is_the_digest_of_the_two_digests(self) -> None:
+        body = {"schema": "hexantk_phase1_config_digest_v1", "gino_config": self.config.digest(),
+                "recipes": [[r.seed, r.digest()] for r in self.recipes]}
+        expected = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(phase1_config_digest(self.recipes, self.config), expected)
+        self.assertEqual(phase1_config_digest(self.recipes[::-1], self.config), expected)
+
+    def test_model_recipe_and_seeds_each_change_it(self) -> None:
+        digests = {phase1_config_digest(self.recipes, self.config),
+                   phase1_config_digest(self.recipes, dataclasses.replace(self.config, radius_factor=1.25)),
+                   phase1_config_digest([dataclasses.replace(r, use_ema=True) for r in self.recipes], self.config),
+                   phase1_config_digest(self.recipes[:4], self.config)}
+        self.assertEqual(len(digests), 4)
+
+    def test_what_is_not_one_configuration_is_refused(self) -> None:
+        r = self.recipes
+        for error, message, recipes, config in (
+            (ValueError, "differ only in the seed", [*r[:4], dataclasses.replace(r[4], batch_size=8)], self.config),
+            (ValueError, "repeats a seed", [*r, r[0]], self.config),
+            (ValueError, "at least one recipe", [], self.config),
+            (TypeError, "sequence of Phase1TrainingRecipe", r[0], self.config),
+            (TypeError, "sequence of Phase1TrainingRecipe", [*r, r[0].digest()], self.config),
+            (TypeError, "GinoPhase1Config", r, self.config.digest()),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(error, message):
+                phase1_config_digest(recipes, config)
+
+    def test_the_run_manifest_takes_it(self) -> None:
+        import phase1_protocol_hex_v3 as pp
+        from test_phase1_protocol_hex_v3 import _manifest_fields
+        digest = phase1_config_digest(self.recipes, self.config)
+        manifest = pp.build_run_manifest({**_manifest_fields(), "config_digest": digest})
+        self.assertEqual(manifest["config_digest"], digest)
 
 
 class TestBuildPhase1Runner(unittest.TestCase):

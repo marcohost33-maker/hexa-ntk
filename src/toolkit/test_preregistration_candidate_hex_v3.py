@@ -265,6 +265,8 @@ class TestDecisions20261229(unittest.TestCase):
         self.assertIn(f"`timed_samples = {pp.PREREGISTERED_TIMED_SAMPLES}`", self.text)
         self.assertIn(f"first {pp.PREREGISTERED_TIMED_SAMPLES} of the {pp.PREREGISTERED_TEST_SAMPLES} test inputs",
                       self.amendment)
+        self.assertIn(f"any other layout than `({pp.PREREGISTERED_TIMED_SAMPLES}, {pp.TimingProtocol().repeats})`",
+                      self.amendment)
 
     def test_the_cost_estimate_follows_from_the_measurements(self) -> None:
         seconds: dict = {10: {}, 20: {}}

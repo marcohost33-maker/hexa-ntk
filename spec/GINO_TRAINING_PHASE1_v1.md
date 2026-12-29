@@ -1,6 +1,6 @@
 # GINO_TRAINING_PHASE1_v1 — the pinned GINO through the training runner
 
-**Version:** 1.7 (2026-12-29: questions 1-6 of section 7 decided, no code change; 1.6 of 2026-12-25: the premise of section 8a holds for torch 2.6.0, the pin, and no longer
+**Version:** 1.7 (2026-12-29: questions 1-6 of section 7 decided; `phase1_config_digest` added; 1.6 of 2026-12-25: the premise of section 8a holds for torch 2.6.0, the pin, and no longer
 for torch 2.12.1; the owner decision is unchanged; 1.5 of 2026-11-29; 1.0 of 2026-11-19, 1.1 added section 8a, 1.2 sharpened 8a: mechanism at
 source level, rounding control, emulated `init_sync=False`; 1.3 added option 4 of 8a, real views inside
 DDP's reducer, measured, not adopted; 1.4 records the owner decision on question 7: GINO is never trained
@@ -175,7 +175,9 @@ the plain reading as default. The approved preregistration should state:
 3. weight decay, Adam betas and eps, `eta_min` (defaults: torch's, 0);
 4. that the evaluated model is the last epoch, not `best.pt`;
 5. that selection uses `mean_rel_l2`, not the runner's `val_loss` or `val_nrmse`;
-6. the run manifest should carry `Phase1TrainingRecipe.digest()` and `GinoPhase1Config.digest()`;
+6. the run manifest should carry `Phase1TrainingRecipe.digest()` and `GinoPhase1Config.digest()`
+   (since 2026-12-29 `phase1_config_digest(recipes, gino_config)` is the one `config_digest`: a manifest
+   names several seeds, a recipe one; the recipes may differ in the seed only);
 7. whether Phase 1 ever runs data-parallel on CPU (gloo). D5 names one CPU machine, so a
    single process needs nothing here; if more processes are wanted, section 8a needs a decision.
    **Decided by the owner on 2026-11-27: (a) GINO is never trained data-parallel** (section 8a,

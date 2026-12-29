@@ -608,10 +608,11 @@ recomputed (claim boundary).
   (the sorted list of the points' lattices), `baseline_n_solve`,
   `baseline_prolongation` and `baseline_scheme` (per point, in order;
   amendment 2026-11-05).
-- `gino_latency_times_s` are the timed calls, exactly the preregistered 10
-  measured repeats per sample (`TimingProtocol().repeats`, section 1): shape
-  `(10,)` for one sample or `(samples, 10)`; any other count, including a flat
-  1-D vector of several samples, raises `DecisionInputError` (HEXA-TIM-01). The
+- `gino_latency_times_s` are the timed calls, shape `(50, 10)`: the first 50
+  test inputs, the ones the baseline is timed on (owner decision 2026-12-29;
+  before, `(10,)` and any number of samples passed), with the preregistered 10
+  measured repeats each (`TimingProtocol().repeats`, section 1, HEXA-TIM-01).
+  Any other shape raises `DecisionInputError`. The
   latency is their median, as for `median_wall_time_s` of the baseline.
   Limit: the 3 warm-up runs are untimed and leave no trace in these numbers, so
   they are not checked here; binding them needs a pipeline attestation of the
@@ -682,7 +683,9 @@ R4-F1 fix):
   `median_wall_time_s`. Equalita R6-F2 (a caller may time a cheaper subset)
   is closed for the baseline since 2026-12-29: the preregistration fixes 50 and any other
   number is refused. That the first 50 were timed is the producer's
-  statement, and the number of inputs behind GINO's latency is not fixed.
+  statement. The same number and the same limit hold for GINO's latency since
+  the addendum of 2026-12-29: 50 rows are required, which inputs they are is
+  the caller's statement.
 - Copies shifted by one ulp or `1e-12` and chord points pass the repeat check
   (R4-F2); only a recomputation of the errors or an attestation of the times
   closes that.
@@ -1036,7 +1039,7 @@ Required, each non-empty and typed:
 | `datasets` | set name -> `dataset_sha256` (64-hex) from `dataset_manifest` |
 | `split_ids` | `{"train": [...], "val": [...]}`, disjoint non-negative ints |
 | `backend` | name -> version string (torch, numpy, neuraloperator, python) |
-| `config_digest` | `GinoPhase1Config.digest()` (64-hex) |
+| `config_digest` | 64-hex; for a Phase 1 run `phase1_config_digest(recipes, gino_config)` (`gino_training_hex_v3`, since 2026-12-29; before: `GinoPhase1Config.digest()`, which leaves the training settings out). Only the form is checked here |
 | `seeds` | distinct non-negative training seeds |
 | `hardware` | at least `machine`, `threads`, `dtype`, `cuda` |
 | `reference_spec_ids` | the Phase 0 ReferenceSpec ids |
