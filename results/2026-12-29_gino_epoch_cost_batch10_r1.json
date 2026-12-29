@@ -1,0 +1,559 @@
+{
+  "command": [
+    "python",
+    "scripts/oracles/gino_epoch_cost_synthetic.py",
+    "--threads",
+    "4",
+    "--n-train",
+    "100",
+    "--n-val",
+    "20",
+    "--repeats",
+    "4",
+    "--warmup-steps",
+    "5",
+    "--batch-size",
+    "10",
+    "--output",
+    "/tmp/claude-0/s/638345475277/scratchpad/bc/b10_r1.json"
+  ],
+  "configs": [
+    {
+      "config_digest": "6cca760ad3c806ce8daaf32d6a8958db45fb58585a8d9239c602bb971e562030",
+      "epoch_seconds": [
+        1.6391669079999929,
+        1.6307876519999809,
+        1.9228042600000208,
+        2.1470269909999615
+      ],
+      "epoch_seconds_median": 1.7809855840000068,
+      "hidden_channels": 32,
+      "last_batch_loss_per_epoch": [
+        1.000669240951538,
+        0.9999164342880249,
+        1.0000154972076416,
+        0.9999717473983765
+      ],
+      "latent_resolution": 16,
+      "learning_rate": 0.001,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 6,
+      "n_parameters": 418532,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.08766078099995411,
+        0.08481053600002042,
+        0.06945982299998832,
+        0.06906199100001231
+      ],
+      "val_pass_seconds_median": 0.07713517950000437,
+      "warmup_steps_seconds": 0.8894612759999632,
+      "warmup_val_pass_seconds": 0.07362035900001729
+    },
+    {
+      "config_digest": "6cca760ad3c806ce8daaf32d6a8958db45fb58585a8d9239c602bb971e562030",
+      "epoch_seconds": [
+        1.5254733279999755,
+        1.4651649990000237,
+        2.0067542969999863,
+        2.0389589529999625
+      ],
+      "epoch_seconds_median": 1.766113812499981,
+      "hidden_channels": 32,
+      "last_batch_loss_per_epoch": [
+        1.0000187158584595,
+        0.9998629689216614,
+        1.0000791549682617,
+        0.9999458193778992
+      ],
+      "latent_resolution": 16,
+      "learning_rate": 0.0003,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 6,
+      "n_parameters": 418532,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.09172439500002838,
+        0.09467209499996443,
+        0.09524661700004344,
+        0.0965706669999804
+      ],
+      "val_pass_seconds_median": 0.09495935600000394,
+      "warmup_steps_seconds": 0.7532853129999921,
+      "warmup_val_pass_seconds": 0.099519856000029
+    },
+    {
+      "config_digest": "445108961c1b622b3425fa083c73bd543d788523c4b51afe75536cd3a4a02e44",
+      "epoch_seconds": [
+        3.165059539999959,
+        3.104131854000002,
+        2.8967313950000175,
+        2.7754800319999617
+      ],
+      "epoch_seconds_median": 3.0004316245000098,
+      "hidden_channels": 32,
+      "last_batch_loss_per_epoch": [
+        0.9998769760131836,
+        1.0000407695770264,
+        0.9999915361404419,
+        1.0001068115234375
+      ],
+      "latent_resolution": 24,
+      "learning_rate": 0.001,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 9,
+      "n_parameters": 504548,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.11661864099994546,
+        0.11968255400006456,
+        0.12364557299997614,
+        0.11638907200006088
+      ],
+      "val_pass_seconds_median": 0.118150597500005,
+      "warmup_steps_seconds": 1.564764346000004,
+      "warmup_val_pass_seconds": 0.11664890600002309
+    },
+    {
+      "config_digest": "445108961c1b622b3425fa083c73bd543d788523c4b51afe75536cd3a4a02e44",
+      "epoch_seconds": [
+        3.2085527990000173,
+        3.0491361790000155,
+        2.6607357190000585,
+        2.905757360999928
+      ],
+      "epoch_seconds_median": 2.977446769999972,
+      "hidden_channels": 32,
+      "last_batch_loss_per_epoch": [
+        1.0005944967269897,
+        1.0000779628753662,
+        0.9999823570251465,
+        1.0001521110534668
+      ],
+      "latent_resolution": 24,
+      "learning_rate": 0.0003,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 9,
+      "n_parameters": 504548,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.11916823700005352,
+        0.10330502199997227,
+        0.10378285299998424,
+        0.10549580299993977
+      ],
+      "val_pass_seconds_median": 0.104639327999962,
+      "warmup_steps_seconds": 1.3632590240000582,
+      "warmup_val_pass_seconds": 0.11134382000000187
+    },
+    {
+      "config_digest": "88dfcd0712946b198aff046a448f117b3f341bd5a85d37620f88f05eea8025c5",
+      "epoch_seconds": [
+        2.543460937999953,
+        2.5271094259999245,
+        2.2843919570000253,
+        2.178962704000014
+      ],
+      "epoch_seconds_median": 2.405750691499975,
+      "hidden_channels": 64,
+      "last_batch_loss_per_epoch": [
+        1.0002365112304688,
+        1.0000059604644775,
+        1.0000051259994507,
+        1.0000011920928955
+      ],
+      "latent_resolution": 16,
+      "learning_rate": 0.001,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 6,
+      "n_parameters": 765668,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.07490537200010294,
+        0.08793673699994997,
+        0.08122306600000684,
+        0.07677637400001913
+      ],
+      "val_pass_seconds_median": 0.07899972000001299,
+      "warmup_steps_seconds": 1.2635065050000094,
+      "warmup_val_pass_seconds": 0.07718478699996467
+    },
+    {
+      "config_digest": "88dfcd0712946b198aff046a448f117b3f341bd5a85d37620f88f05eea8025c5",
+      "epoch_seconds": [
+        2.3380479539999897,
+        2.3443238529999917,
+        2.341058384000007,
+        2.343474800000081
+      ],
+      "epoch_seconds_median": 2.342266592000044,
+      "hidden_channels": 64,
+      "last_batch_loss_per_epoch": [
+        1.000162959098816,
+        0.9999432563781738,
+        1.0000131130218506,
+        0.9999507665634155
+      ],
+      "latent_resolution": 16,
+      "learning_rate": 0.0003,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 6,
+      "n_parameters": 765668,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.09291590400005134,
+        0.09541979000005085,
+        0.09288708799999768,
+        0.08679229199992733
+      ],
+      "val_pass_seconds_median": 0.09290149600002451,
+      "warmup_steps_seconds": 1.0955901870000844,
+      "warmup_val_pass_seconds": 0.09089164699992125
+    },
+    {
+      "config_digest": "eb4268cd92e71fa01c437e8cdb3a34ccd7a5cf2dc678fe34815e672ad828f3b1",
+      "epoch_seconds": [
+        9.016615879000028,
+        8.435923430999992,
+        9.580986269999926,
+        10.254013944000008
+      ],
+      "epoch_seconds_median": 9.298801074499977,
+      "hidden_channels": 64,
+      "last_batch_loss_per_epoch": [
+        0.9998806118965149,
+        1.0000479221343994,
+        1.0000072717666626,
+        1.0000081062316895
+      ],
+      "latent_resolution": 24,
+      "learning_rate": 0.001,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 9,
+      "n_parameters": 1109732,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.18024257100000796,
+        0.17988295100008145,
+        0.17967923399999108,
+        0.17943593500001498
+      ],
+      "val_pass_seconds_median": 0.17978109250003627,
+      "warmup_steps_seconds": 3.6858981579999863,
+      "warmup_val_pass_seconds": 0.19628923300001588
+    },
+    {
+      "config_digest": "eb4268cd92e71fa01c437e8cdb3a34ccd7a5cf2dc678fe34815e672ad828f3b1",
+      "epoch_seconds": [
+        8.839138259000038,
+        9.725739893999958,
+        8.844184148000068,
+        8.428134174999968
+      ],
+      "epoch_seconds_median": 8.841661203500053,
+      "hidden_channels": 64,
+      "last_batch_loss_per_epoch": [
+        1.0004593133926392,
+        1.000069499015808,
+        0.999983012676239,
+        1.000087857246399
+      ],
+      "latent_resolution": 24,
+      "learning_rate": 0.0003,
+      "losses_finite": true,
+      "n_layers": 4,
+      "n_modes": 9,
+      "n_parameters": 1109732,
+      "radius_factor": 1.5,
+      "val_pass_seconds": [
+        0.14019934999998895,
+        0.15272065700003168,
+        0.13922174499998619,
+        0.1279806219999955
+      ],
+      "val_pass_seconds_median": 0.13971054749998757,
+      "warmup_steps_seconds": 4.92599100599989,
+      "warmup_val_pass_seconds": 0.13136508899992805
+    }
+  ],
+  "data": {
+    "batch_size": 10,
+    "data_seed": 20261029,
+    "geometry": "triangle_hex_lattice(32), 465 nodes",
+    "kind": "synthetic standard-normal tensors (torch.Generator), no T1 data",
+    "model_seed": 0,
+    "n_train": 100,
+    "n_val": 20,
+    "shuffle_seed": 0,
+    "steps_per_epoch": 10
+  },
+  "environment": {
+    "amp": false,
+    "cuda_available": false,
+    "dtype": "float32",
+    "neuraloperator": "2.0.0",
+    "numpy": "2.5.3",
+    "python": "3.12.3",
+    "torch": "2.6.0+cu124",
+    "torch_num_interop_threads": 4,
+    "torch_num_threads": 4
+  },
+  "hardware": {
+    "machine": "x86_64",
+    "os_cpu_count": 4,
+    "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+    "processor": "x86_64"
+  },
+  "machine_load_percent": {
+    "end": null,
+    "note": "shared machine; other processes ran during the measurement",
+    "start": null
+  },
+  "neighbourhoods": [
+    {
+      "latent_resolution": 16,
+      "min_latent_neighbours_per_node": 1,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 1.7705078125,
+          "min": 1
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 1.7970253718285214,
+          "min": 1
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 1.7714285714285714,
+          "min": 1
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 1.7849462365591398,
+          "min": 1
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 1.8003072196620584,
+          "min": 1
+        }
+      },
+      "radius_factor": 1.5
+    },
+    {
+      "latent_resolution": 16,
+      "min_latent_neighbours_per_node": 2,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 3.9697265625,
+          "min": 2
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 4.019747531558555,
+          "min": 2
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 4.038095238095238,
+          "min": 3
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 4.004301075268817,
+          "min": 2
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 4.018433179723503,
+          "min": 2
+        }
+      },
+      "radius_factor": 2.25
+    },
+    {
+      "latent_resolution": 16,
+      "min_latent_neighbours_per_node": 3,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 4.9091796875,
+          "min": 3
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 4.943632045994251,
+          "min": 4
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 5.0285714285714285,
+          "min": 4
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 4.980645161290322,
+          "min": 4
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 4.94726062467998,
+          "min": 4
+        }
+      },
+      "radius_factor": 2.5
+    },
+    {
+      "latent_resolution": 16,
+      "min_latent_neighbours_per_node": 3,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 5.8916015625,
+          "min": 3
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 5.959755030621173,
+          "min": 4
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 6.019047619047619,
+          "min": 4
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 6.025806451612903,
+          "min": 4
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 5.981566820276497,
+          "min": 4
+        }
+      },
+      "radius_factor": 2.75
+    },
+    {
+      "latent_resolution": 24,
+      "min_latent_neighbours_per_node": 2,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 4.1474609375,
+          "min": 2
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 4.20347456567929,
+          "min": 2
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 4.095238095238095,
+          "min": 3
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 4.180645161290323,
+          "min": 3
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 4.2089093701996925,
+          "min": 3
+        }
+      },
+      "radius_factor": 1.5
+    },
+    {
+      "latent_resolution": 24,
+      "min_latent_neighbours_per_node": 4,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 9.22265625,
+          "min": 4
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 9.373328333958256,
+          "min": 5
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 9.542857142857143,
+          "min": 8
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 9.479569892473119,
+          "min": 8
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 9.400921658986174,
+          "min": 7
+        }
+      },
+      "radius_factor": 2.25
+    },
+    {
+      "latent_resolution": 24,
+      "min_latent_neighbours_per_node": 5,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 11.2900390625,
+          "min": 5
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 11.526559180102486,
+          "min": 7
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 11.695238095238095,
+          "min": 10
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 11.58279569892473,
+          "min": 9
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 11.551459293394776,
+          "min": 8
+        }
+      },
+      "radius_factor": 2.5
+    },
+    {
+      "latent_resolution": 24,
+      "min_latent_neighbours_per_node": 5,
+      "per_lattice": {
+        "torus_periodic/n=32": {
+          "mean": 13.6162109375,
+          "min": 5
+        },
+        "triangle_dirichlet/n=128": {
+          "mean": 13.876015498062742,
+          "min": 8
+        },
+        "triangle_dirichlet/n=16": {
+          "mean": 14.133333333333333,
+          "min": 12
+        },
+        "triangle_dirichlet/n=32": {
+          "mean": 13.965591397849462,
+          "min": 10
+        },
+        "triangle_dirichlet/n=64": {
+          "mean": 13.911930363543267,
+          "min": 8
+        }
+      },
+      "radius_factor": 2.75
+    }
+  ],
+  "passed": true,
+  "protocol": {
+    "clock": "time.perf_counter",
+    "loss": "relative L2 (mean over batch)",
+    "measured_epochs": 4,
+    "optimizer": "Adam",
+    "schedule": "CosineAnnealingLR",
+    "statistic": "median",
+    "warmup_steps": 5,
+    "warmup_val_passes": 1
+  },
+  "source": {
+    "bound": true,
+    "git_sha": "3baedac11bb00e4dcdeaf9258ac8d621a0144fc7",
+    "github_sha": null,
+    "worktree_dirty": false
+  },
+  "summary": {
+    "epoch_seconds_median_max": 9.298801074499977,
+    "epoch_seconds_median_min": 1.766113812499981,
+    "epoch_seconds_median_sum": 32.41345735250002
+  }
+}

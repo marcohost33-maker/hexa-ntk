@@ -1420,6 +1420,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik
   nicht `val_nrmse` des Runners ist -- vor der Freigabe zu benennen (Spec Abschnitt 7).
+  Nachtrag 2026-12-29: **alle offenen Entscheidungen stehen mit Empfehlung in `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`** (elf Punkte, nichts
+  entschieden). Neu gefunden: Batch 500 passt auf `N = 128` nicht in den Speicher des D5-Rechners; `timed_samples` ist nirgends festgelegt und die
+  Dauer der Vergleichskurven fehlt im Budget; der D4-Vorschlag ergibt nur 4 500 Schritte je Lauf (Empfehlung: Batch 10). Weight Decay und
+  letzte Epoche nennt der Vorschlag vom 2026-10-29 schon.
 - [x] ~~**ADR-003 E1d, Folgepunkt aus dem Entscheid A (2026-12-05): mittlere Zeiten mitspeichern, dann B3 neu
   bewerten.** Die Messpunkte tragen bisher nur Median-Zeiten; die B3-Lesung gegen die Mischungslinie (ADR-003 E1d,
   Nachtrag 2026-12-05, Punkt 3) setzt mittlere Zeit = Median voraus. Beim naechsten Messlauf die mittleren Zeiten
