@@ -39,3 +39,7 @@ E. Owner decision, after 5bc33f2: torus reference values in the preregistration 
  Text and two tests only (test_preregistration_candidate_hex_v3.TestTorusReferences); 2347 tests. Run again: the 17 modules that read the
    preregistration, the provenance index, the README counts or the protocol: OK.  ruff: PASS.  verify_sources: 76 + 23 + 35, PASS.
  Sections 1-7 of the preregistration keep their line numbers, which the file cites.
+
+F. mutation_probe, the whole catalogue, in four parts on clones of 5bc33f2 (torch 2.6.0): every baseline green, 792/792 killed
+   (198 + 198 + 198 + 198), 54 of them by error only; no TIMEOUT, no survivor. About 40 minutes on 4 CPUs.
+   Since then only text and test_preregistration_candidate_hex_v3.py changed. This replaces "not repeated" in section C.
