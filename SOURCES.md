@@ -1413,3 +1413,22 @@
 | C58B03A841F2A1A4 | 2026-12-29 17:13 | spec | in-repo derived, 2026-12-29: torus reference values, owner decision, still DRAFT: PREREGISTRATION_PHASE1_v1.md |
 | 6579240F5E9631F2 | 2026-12-29 17:13 | spec | in-repo derived, 2026-12-29: owner decision on section 6.4: HEX_NEUMANN_v1.md |
 | B7817AE726AFACED | 2026-12-29 17:13 | src/toolkit | binds the torus reference values and the cited line numbers: test_preregistration_candidate_hex_v3.py |
+| A7E2FEA148A325DD | 2026-12-29 22:58 | spec | in-repo derived, owner decisions of 2026-12-29 (eleven), still DRAFT: PREREGISTRATION_PHASE1_v1.md |
+| E28CE05C2457062B | 2026-12-29 22:58 | spec | in-repo derived, owner decisions of 2026-12-29: clamp, 50 timed inputs: PHASE1_PROTOCOL_v1.md |
+| 7D025B1659028B6B | 2026-12-29 22:58 | spec | in-repo derived, owner decisions of 2026-12-29: questions 1-6: GINO_TRAINING_PHASE1_v1.md |
+| 03E5B66326EABD1F | 2026-12-29 22:58 | spec | in-repo derived, owner decisions of 2026-12-29: not used in Phase 1 v1: ABSTAIN_GATE_v1.md |
+| 5AAA14F6C251350A | 2026-12-29 22:58 | src/toolkit | owner decisions of 2026-12-29: clamped interpolation, 50 timed inputs: phase1_protocol_hex_v3.py |
+| F0CBB4F0B70FA687 | 2026-12-29 22:58 | src/toolkit | tests of the clamp and the timed inputs: test_phase1_protocol_hex_v3.py |
+| AFAEF621548F83BB | 2026-12-29 22:58 | src/toolkit | owner decisions of 2026-12-29: recipe docstring only: gino_training_hex_v3.py |
+| ED4C79298CB7ADD7 | 2026-12-29 22:58 | src/toolkit | binds the eleven decisions to code and evidence: test_preregistration_candidate_hex_v3.py |
+| DAE6020570CB8A8F | 2026-12-29 22:58 | scripts | 8 mutants for the owner decisions of 2026-12-29: mutation_probe.py |
+| 6277C135A72F002D | 2026-12-29 23:07 | spec | in-repo derived, owner decisions of 2026-12-29: two sentences of section 8 made exact: PREREGISTRATION_PHASE1_v1.md |
+| 4645010F70A9B101 | 2026-12-29 23:30 | spec | in-repo derived, owner addendum of 2026-12-29: GINO latency on the same 50 inputs, still DRAFT: PREREGISTRATION_PHASE1_v1.md |
+| D0B488380D6A84E9 | 2026-12-29 23:30 | spec | in-repo derived, owner addendum of 2026-12-29: latency shape (50, 10), config_digest: PHASE1_PROTOCOL_v1.md |
+| 1D9F7230BD5A4CD9 | 2026-12-29 23:30 | spec | in-repo derived, phase1_config_digest: GINO_TRAINING_PHASE1_v1.md |
+| B1FA2B2CB3ED012F | 2026-12-29 23:30 | src/toolkit | owner addendum of 2026-12-29: latency shape (50, 10): phase1_protocol_hex_v3.py |
+| 5FF82343DF2F48D0 | 2026-12-29 23:30 | src/toolkit | tests of the latency layout: test_phase1_protocol_hex_v3.py |
+| 3B8F171FB9EB4C81 | 2026-12-29 23:30 | src/toolkit | phase1_config_digest: one digest for all seeds of a run: gino_training_hex_v3.py |
+| E25D06AEEBA90D32 | 2026-12-29 23:30 | src/toolkit | tests of phase1_config_digest: test_gino_training_hex_v3.py |
+| 8439BE8F35023A6B | 2026-12-29 23:30 | src/toolkit | binds the addendum's latency layout: test_preregistration_candidate_hex_v3.py |
+| F6DBB473AF999600 | 2026-12-29 23:30 | scripts | 6 mutants for the latency layout and the config digest: mutation_probe.py |

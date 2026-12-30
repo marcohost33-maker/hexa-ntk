@@ -1,0 +1,63 @@
+Phase 1 decision memo (docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md): measurements behind it, 2026-12-29
+Source 3baedac (main), Linux container, 4 CPUs, 15 GiB, Python 3.12.3, torch 2.6.0, neuraloperator 2.0.0. Synthetic tensors only: no T1 data set,
+no fit, no evaluation. This decides nothing and is not a Phase 1 result. Toolkit, specs and scripts are unchanged.
+
+A. Epoch cost by batch size: scripts/oracles/gino_epoch_cost_synthetic.py --threads 4 --n-train 100 --n-val 20 --repeats 4 --warmup-steps 5
+   --batch-size 20|10, runs in the order 20, 10, 20, 10; light single-process reads ran beside parts of it. Median of 16 epochs (two lr, two runs, four epochs):
+   width/latent   batch 20   batch 10   ratio
+   32/16          1.31 s     2.01 s     1.53
+   32/24          4.62 s     2.95 s     0.64
+   64/16          2.39 s     2.41 s     1.01
+   64/24          7.60 s     8.87 s     1.17
+   D5 budget formula of the preregistration (E = 50, training part): batch 20 43.7 h at the medians, 45.4 h at the slowest repeats of
+   results/2026-10-29_gino_epoch_cost_synthetic.json; times the ratios above: 49.2 h and 51.5 h (transfer between machines, an estimate).
+
+B. Peak memory of one no-grad forward pass (script below, address space limited to 13 GiB; "FAIL" = allocation refused, peak so far):
+   N=32 b=500 w=64 lat=24: 1.16 GiB      N=64 b=500 w=64 lat=24: 2.97 GiB
+   N=128 b=50 / 100 / 200 w=64 lat=24: 1.58 / 2.52 / 4.70 GiB      N=128 b=200 / 500 w=32 lat=16: 2.46 / 5.54 GiB
+   N=128 b=500 w=64 lat=24: FAIL at 8.73 GiB      N=128 b=500 w=64 lat=16: FAIL at 7.60 GiB
+   The D5 machine has 7.69 GiB in total. Windows was not measured.
+
+C. Duration of the five registered baseline curves, from results/2026-12-10_e1d-pilot-v4_run-a.json: S = sum of mean_wall_time_s over the 14 points,
+   500 samples, 13 calls per timed sample, one untimed solve per sample when not all are timed (upper estimate: +500 S in every case):
+   S = 0.07 / 0.20 / 1.13 / 8.46 s (triangle 16, 32, 64, 128) and 0.40 s (torus 32). All 500 timed: 19.9 h; 50 timed: 3.3 h; 10 timed: 1.8 h.
+
+D. Frequencies: sqrt(eigenvalue)/(2 pi) of the 15 triangle modes of T1 runs from 1.15 to 3.71. SpectralConv keeps (6, 4) and (9, 5) coefficients for
+   n_modes 6 and 9, that is 0..3 and 0..4 along the last axis; divided by the grid period 16/15 and 24/23: 2.8 and 3.8. RMS share of the solution at
+   t = 0.01 in modes above 2.8: 0.0155 (above 3.2: 0.0026), from the coefficient variances of the task.
+
+E. Rounding: time_at_error with the bound one ulp above a measured error, 4000 random four-point fronts (seed 0): 131 results lie above the time of that
+   measured point, 0 below the faster neighbour.
+
+Script of B (arguments N, batch, width, latent):
+import sys,time,resource,torch
+sys.path.insert(0,"/home/user/hexa-ntk/src/toolkit")
+from gino_adapter_hex_v3 import GinoPhase1Config,build_gino,predict_gino
+from hex_fv_solver_hex_v3 import triangle_hex_lattice
+n,b,w,lat=map(int,sys.argv[1:]); torch.set_num_threads(4)
+resource.setrlimit(resource.RLIMIT_AS,(13<<30,13<<30))
+c=GinoPhase1Config(latent_resolution=lat,n_modes={16:6,24:9}[lat],hidden_channels=w,n_layers=4,radius_factor=1.5)
+torch.manual_seed(0); mod=build_gino(c,triangle_hex_lattice(32)).eval(); L=triangle_hex_lattice(n)
+rss=lambda:resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/2**20
+u=torch.randn(b,L.num_nodes); r0=rss(); t=time.perf_counter()
+try:
+    with torch.no_grad(): predict_gino(mod,L,u,c)
+    print(f"N={n} b={b} w={w} lat={lat} nodes={L.num_nodes}: {time.perf_counter()-t:.2f}s peak {rss():.2f} GiB (before {r0:.2f})",flush=True)
+except (RuntimeError,MemoryError) as e: print(f"N={n} b={b} w={w} lat={lat}: FAIL {str(e)[:110]} peak {rss():.2f}",flush=True)
+
+F. After the owner decision ("ja zu allen", 2026-12-29): the eleven decisions entered; the preregistration stays DRAFT, no approval, no T1 data
+ Code: error_at_time / time_at_error clamped to the two measured neighbours; timed_samples = 50 required (PREREGISTERED_TIMED_SAMPLES).
+   On the code before, the new tests failed: the constructed case gave "advantage" (now H0), and 49 or 500 timed inputs were accepted.
+ Tests at 29d2022: 48/48 modules OK, 2353 tests in the discovery (torch 2.6.0).  ruff: PASS.  verify_sources: 76 + 23 + 35, PASS.
+ mutation_probe on clones of 29d2022, in four parts: all 102 mutants of phase1_protocol_hex_v3 and gino_training_hex_v3 (8 new): baseline green,
+   102/102 killed. The other 698 of 800 were killed in the full probe at 5bc33f2 and were not repeated.
+ Since 29d2022: two sentences of the preregistration's section 8 made exact (memory only at width 64; the list of what changed), and this section.
+
+G. Addendum after the owner's "ja" (2026-12-29): GINO's latency on the same first 50 test inputs; still DRAFT, no approval, no T1 data
+ Code: decide_preregistered requires gino_latency_times_s of shape (50, 10); phase1_config_digest (recipes of all seeds + model configuration).
+   On the code before, the new layout tests failed: (10,), (1, 10), (49, 10), (500, 10) were accepted, and ten cheap inputs out of 50
+   got past the check (with all 50 inputs: H0).
+ Tests at 38049bf: 48/48 modules OK (the line break in scripts/mutation_probe.py and SOURCES.md came after that run; docs contract and
+   verify_sources repeated, PASS), 2357 tests in the discovery (torch 2.6.0).  ruff: PASS.
+ mutation_probe on clones of 38049bf, in four parts: all 108 mutants of phase1_protocol_hex_v3 and gino_training_hex_v3 (6 new): baseline green,
+   108/108 killed. The other 698 of 806 were killed in the full probe at 5bc33f2 and were not repeated.

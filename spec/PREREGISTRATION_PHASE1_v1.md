@@ -104,14 +104,14 @@ manifest (section 7), and `verify_dataset` must report `integrity` and
 
 **Training.**
 - Loss: relative L2, the primary metric.
-- Optimiser: Adam.
-- Schedule: cosine.
-- Epoch budget: fixed per configuration [D4].
+- Optimiser: Adam, betas (0.9, 0.999), eps 1e-8, no weight decay, no gradient clipping, no EMA. (Settings of this list named on 2026-12-29; section 8.)
+- Schedule: cosine to 0, one step per epoch, no warm-up; the samples are shuffled every epoch and none is dropped.
+- Epoch budget: fixed per configuration [D4]: 50 epochs at batch size 10 (180 steps per epoch, 9000 per run).
 
 **Model selection** [D4]. A grid of at most 8 configurations is fixed in the
 approved version, over width, latent grid resolution and learning rate.
 - Each configuration is trained with seed 0.
-- The configuration with the lowest mean **validation** `rel_l2` is selected.
+- The configuration with the lowest mean **validation** `rel_l2` (`mean_rel_l2`, model after the last epoch) is selected. A run with a non-finite loss counts as failed, is reported and is not repeated with other settings.
 - The selected configuration is then trained with seeds 0-4.
 - No other configuration, schedule or early-stopping rule may be tried after
   approval.
@@ -120,7 +120,7 @@ approved version, over width, latent grid resolution and learning rate.
 selection. Nothing is tuned after a test set has been seen.
 
 **Compute** [D5]. Hardware, framework versions, dtype/AMP and CUDA go into the
-run manifest. If the agreed budget runs out, the runs are stopped and reported
+run manifest. Budget: 72 h wall-clock for training, 24 h for the measurements after it. If the agreed budget runs out, the runs are stopped and reported
 as incomplete. They are not extended selectively.
 
 ## 4. Baseline (McGreivy & Hakim, rules 1 and 2)
@@ -134,7 +134,7 @@ weak baseline (rule 2).
 **Cost-accuracy curve.** For each evaluation lattice `N_eval` in `16, 32, 64, 128`, the baseline solves on `N_solve = k N_eval` for `k` in `1, 2`, with `steps` in
 `1, 2, 4, 8, 16, 32, 64`, on the same test inputs; for `k = 2` the initial condition is the piecewise-linear prolongation of `u0` from `N_eval`, inside the timed call, and the solution is
 injected onto the evaluation nodes (`spec/PHASE1_PROTOCOL_v1.md` section 2a). Per point it records the mean `rel_l2` on `N_eval` and the median
-wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.)
+wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.) The errors use all 500 test inputs, the wall times the first 50 (`timed_samples = 50`); GINO's latency is timed on the same 50. The curve from the exact initial condition and Richardson extrapolation are reported beside it as an upper bound of the solver; no rule reads them. (Amendment 2026-12-29; section 8.)
 
 **Timing protocol.**
 - Primary algorithmic comparison: GINO and the mechanistic baseline run on the
@@ -147,11 +147,11 @@ wall time per sample. (Amendment 2026-11-08, ADR-003 E1 = A; section 8.)
 - CUDA timing, when reported secondarily, synchronizes immediately before and
   after the timed region (or uses CUDA events) so asynchronous execution cannot
   under-report latency;
-- batch size 1 is the latency comparison. Batch 500 is reported separately as
+- batch size 1 is the latency comparison. 500 samples in batches of 100, the same on every lattice, are reported separately as
   throughput and is not substituted for latency.
 
 **GINO cost.** Recorded separately:
-- inference time per sample, at batch size 1 and at batch size 500;
+- inference time per sample, at batch size 1 on the first 50 test inputs (section 8, addendum of 2026-12-29) and for 500 samples in batches of 100;
 - training time;
 - data-generation time.
 
@@ -187,16 +187,16 @@ prominence as positive ones (AGENTS.md: first-class).
 - Reported per mode: `diag_rel_error`, `coupling_fraction`, `out_of_span`; the
   mechanistic baseline is audited at the same `(N, steps)` next to it.
 - The POD-ridge baseline (`spec/SPECTRAL_AUDIT_v1.md` section 6) is fit on the training
-  split only and reported as an additional baseline, not a decision baseline.
+  split only and reported as an additional baseline, not a decision baseline. It and the exact linear map of T1 are timed with the protocol of section 4 (first 50 inputs) and reported as points beside each curve (`spec/PHASE1_PROTOCOL_v1.md` section 2b); every statement about GINO against the baseline names GINO's standing against these two points. (Amendment 2026-12-29, ADR-003 E2 = A; section 8.)
 - No decision rule in section 6 depends on these numbers.
 
 ## 6. Decision rules (per test set)
 
 **Equal runtime.**
 - `t_NO` is GINO's median inference time per sample at batch size 1, with
-  batch 500 reported as well.
+  the throughput (section 4) reported as well.
 - `e_base(t_NO)` is the baseline error at `t_NO`, interpolated log-log on
-  the **Pareto-efficient** part of its cost-accuracy curve. No extrapolation is
+  the **Pareto-efficient** part of its cost-accuracy curve, never outside the interval of the two neighbouring measured points (the same for `t_base(e)`; 2026-12-29). No extrapolation is
   allowed; if `t_NO` lies outside the measured range, no equal-runtime claim
   is made. (Clarified 2026-10-20: "measured range" here and in the
   equal-accuracy rule is the range of the Pareto-efficient part;
@@ -223,7 +223,7 @@ Every run writes a manifest with:
 - the `dataset_sha256` of every set;
 - the split ids;
 - the backend and all versions;
-- the config digest;
+- the config digest (`phase1_config_digest`: the recipes of all seeds of the run and the model configuration);
 - the seed set;
 - hardware, dtype/AMP and CUDA;
 - the Phase 0 ReferenceSpec IDs;
@@ -383,6 +383,7 @@ refusal rule, not the D4 criterion, and is not widened after the fact
 "Ich gebe spec/PREREGISTRATION_PHASE1_v1.md in der Fassung von Commit <SHA> frei, mit D4, D5, Marge
 und Tie-Band wie im Absatz 2026-10-29 vorgeschlagen." Then the status line changes as in the
 approval rules at the top of this file.
+*(Batch size, D5 budget and approval sentence of this candidate superseded on 2026-12-29, last amendment of this section.)*
 
 2026-11-08 (owner decision E1108-01, ADR-003 E1 = A, "faire lineare Prolongation k in (1,2)"),
 entered 2026-11-30: section 4, cost-accuracy curve, now solves for `k` in `1, 2` with the timed
@@ -411,6 +412,44 @@ apply to it unchanged, and a score near them is no advantage and no excuse. By t
 pure boundary-condition axis (D6 as accepted): without the boundary condition in the input it would
 measure the two equations, not the model (same spec, section 6.4). No decision rule, threshold, test set,
 timing rule or open item (D4, D5, E1b, E1c, E2) changes, and the line numbers of sections 1-7 stay the same.
+
+2026-12-29 (owner decision, given in the working session on PR #153: "ja zu allen", to the eleven recommendations of
+`docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`, where the reasons and the evidence are). No model was fit, tuned or evaluated on
+T1 data before it. Entered in the lines of sections 3-6 they belong to; the line numbers of sections 1-7 stay the same.
+1. *D4.* The candidate of 2026-10-29 (G1-G8, `radius_factor = 1.5`, `E = 50`) with batch size `10` instead of `20`. Reason: 4500
+   optimizer steps per run are few beside the configurations the learning rates come from; an undertrained model would read as "no
+   advantage". Whether 9000 are enough is not known; every result is stated for this training budget.
+2. *D5.* The machine of the candidate; 72 h for training and 24 h for the measurements after it, instead of 48 h. Estimated training
+   cost at batch size 10: 49.2 h, with the slowest measured epochs 51.5 h (the D5 epochs at batch size 20 times the cost ratios
+   measured on another machine, `results/2026-12-29_gino_epoch_cost_batch{20,10}_r{1,2}.json`).
+3. *Margin and tie band.* As in the candidate; the survey rerun on the D5 machine with 0 flips comes before the first fit.
+4. *Throughput.* 500 samples in batches of 100 on every lattice, instead of one batch of 500: at `N = 128` and
+   width 64 that reached 7.6 GiB (latent 16) and 8.7 GiB (latent 24) without finishing (measured on Linux); the D5 machine has 7.69 GiB in
+   total. No decision rule reads the throughput.
+5. *Timed inputs.* The baseline's wall times are those of the first 50 of the 500 test inputs. The text fixed no number before;
+   `decide_preregistered` now refuses any other (`PREREGISTERED_TIMED_SAMPLES`).
+6. *ADR-003 E1b.* Richardson and the curve from the exact initial condition are reported, not registered.
+7. *ADR-003 E1c.* No prolongation of higher order in v1.
+8. *ADR-003 E2 = A.* The learned and the exact linear map stand beside every curve and in every statement; no new decision rule.
+9. *Training settings.* Those of section 3, equal to the defaults of `Phase1TrainingRecipe`. The one `config_digest` of the
+   run manifest has to bind `Phase1TrainingRecipe.digest()` and `GinoPhase1Config.digest()`; `phase1_config_digest` does (addendum below). A failed configuration cannot be selected; with a failed
+   final seed there is no decision, because the rules need all five.
+10. *Rounding.* An interpolated baseline value is clamped to the interval of its two neighbouring measured points
+   (`error_at_time`, `time_at_error`): rounding could put it one ulp outside and give a claim against a measured point.
+11. *ABSTAIN gate.* Not used in Phase 1 v1.
+
+Changed by this: batch size (1), budget (2), throughput batch (4), timed inputs (5) and an interpolated value by at most its
+rounding (10); named for the first time: the training settings (9); added to the report: the linear maps (8) and the upper bound (6). The decision rules, thresholds, test sets, seeds and sample counts are the same. **This is not the approval.** Before it, on the D5 machine and on
+synthetic tensors: `scripts/oracles/gino_epoch_cost_synthetic.py` with `--threads 4 --batch-size 10`, and
+`scripts/oracles/gino_radius_tie_survey.py`. The approval sentence is then: "Ich gebe spec/PREREGISTRATION_PHASE1_v1.md in der Fassung
+von Commit <SHA> frei, mit D4, D5, Marge und Tie-Band wie in den Absaetzen 2026-10-29 und 2026-12-29 (elf Entscheidungen)."
+
+Addendum, 2026-12-29 (owner decision, same session: "ja", to the question whether the 50 inputs are fixed for GINO as well). GINO's
+latency is timed at batch size 1 on the same first 50 test inputs as the baseline's, 10 repeats each; `decide_preregistered` refuses any
+other layout than `(50, 10)`. The text fixed no number before, and calls of a cheap subset of the inputs were accepted. Not fixed: which of the
+five final models is timed. They have the same architecture; the report names the one used. The run manifest's `config_digest` is
+`phase1_config_digest` over the recipes of all its seeds, which may differ in the seed only, and the model configuration. The approval
+sentence above covers this addendum.
 
 The status line therefore stays DRAFT; nothing here allows a fit on T1 data.
 

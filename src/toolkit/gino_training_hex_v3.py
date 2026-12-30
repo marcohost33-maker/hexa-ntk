@@ -32,6 +32,8 @@ Parts:
 - ``RunnerPairDataset``: ``{"u0", "uT"}`` samples as runner batches;
 - ``Phase1TrainingRecipe`` / ``build_phase1_runner``: every training setting
   explicit and in one digest;
+- ``phase1_config_digest``: the one ``config_digest`` of a run manifest, over
+  the recipes of all its seeds and the model configuration;
 - ``mean_rel_l2``: the selection statistic of the preregistration (mean of
   the per-sample ``rel_l2``), which the runner's ``val_nrmse`` is not.
 """
@@ -45,14 +47,15 @@ __all__ = [
     "RunnerPairDataset",
     "build_phase1_runner",
     "mean_rel_l2",
+    "phase1_config_digest",
 ]
 
 import hashlib
 import json
 import math
 import numbers
-from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from dataclasses import dataclass, replace
+from typing import Any, Dict, List, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -286,11 +289,10 @@ class Phase1TrainingRecipe:
 
     The first four fields have no default: the preregistration fixes them
     (epoch budget and learning rate per grid configuration, batch size, seed).
-    The others are settings the preregistration text does not name. Their
-    defaults are the plain reading of "Adam, cosine schedule, relative L2, no
-    early stopping" and they enter the digest, so a run that changes one is a
-    different recipe. The approved preregistration has to name them
-    (spec section 6).
+    The others have the values the preregistration names since 2026-12-29
+    (sections 3 and 8, owner decision) as defaults; they enter the digest, so a
+    run that changes one is a different recipe. ``ema_decay`` has no effect
+    without ``use_ema``.
     """
 
     epochs: int
@@ -366,6 +368,30 @@ class Phase1TrainingRecipe:
     def digest(self) -> str:
         payload = json.dumps(self.canonical(), sort_keys=True, separators=(",", ":"), allow_nan=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def phase1_config_digest(recipes: Sequence[Phase1TrainingRecipe], gino_config: GinoPhase1Config) -> str:
+    """The ``config_digest`` of a run manifest (preregistration section 8, 2026-12-29).
+
+    A manifest names several training seeds and has one ``config_digest``, while a
+    recipe names one seed. ``recipes`` are the runs of one configuration: they may
+    differ in ``seed`` only, each seed once, in any order. The digest is the SHA-256
+    over ``gino_config.digest()`` and every ``[seed, recipe.digest()]``, by seed.
+    """
+    if not isinstance(gino_config, GinoPhase1Config):
+        raise TypeError("gino_config must be a GinoPhase1Config")
+    if not isinstance(recipes, (list, tuple)) or not all(isinstance(r, Phase1TrainingRecipe) for r in recipes):
+        raise TypeError("recipes must be a sequence of Phase1TrainingRecipe")
+    if not recipes:
+        raise ValueError("a run needs at least one recipe")
+    if len({replace(r, seed=0).digest() for r in recipes}) != 1:
+        raise ValueError("the recipes of one configuration may differ only in the seed")
+    ordered = sorted(recipes, key=lambda r: r.seed)
+    if len({r.seed for r in ordered}) != len(ordered):
+        raise ValueError("recipes repeats a seed")
+    body = {"schema": "hexantk_phase1_config_digest_v1", "gino_config": gino_config.digest(),
+            "recipes": [[int(r.seed), r.digest()] for r in ordered]}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 def build_phase1_runner(

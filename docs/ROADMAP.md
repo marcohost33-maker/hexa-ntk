@@ -22,6 +22,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
+  `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,
+  Durchsatz in Bloecken zu 100, 50 getimte Proben, E1b nur berichten, E1c nicht in v1, E2 = A, Trainingseinstellungen benannt, Klemmen der Interpolation,
+  ABSTAIN nicht in v1. Nachtrag vom selben Tag (Owner: "ja"): GINOs Latenz auf denselben ersten 50 Testproben. _Code:_ `error_at_time` / `time_at_error` geklemmt (vorher gab ein Rundungsfall `advantage` gegen einen gleich schnellen, genaueren
+  Messpunkt); `decide_preregistered` verlangt `timed_samples = 50` (vorher 1 bis 500) und GINO-Zeiten der Form `(50, 10)`
+  (vorher ging auch eine einzelne oder eine billige Auswahl); `phase1_config_digest` bindet Rezepte aller Seeds und Modellkonfiguration. **Keine Freigabe**, Status bleibt DRAFT.
+  _Evidenz:_ `results/2026-12-29_phase1-decision-memo_local-gate.log` Abschnitte F und G, `TestDecisions20261229`.
+
 - [x] **Torus-Referenzwerte in der Vorregistrierung; keine reine Randbedingungs-Achse in v1 (Owner-Entscheid 2026-12-29).** Der Owner ist
   beiden Empfehlungen gefolgt ("deinen Empfehlungen nach ja"). (1) `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 2 nennt neben dem Torus-Ergebnis den Fehler
   exakter Waermeleitung mit Nullrand (0.543) und ohne Randfluss (0.341), weil das Modell die Periodizitaet nicht als Eingabe bekommt und
@@ -1371,7 +1379,7 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 - [x] **Engine nach coworker-dde spiegeln (Folge von 2026-12-28).** `src/hexantk_v3.py` hatte hier Blob 5d1ebda, in coworker-dde c0a2ed6.
   Dieselben Bytes dorthin uebernehmen (Issue #74), danach die Zeile „Engine-Spiegel“ in `AGENTS.md` nachziehen.
   **Erledigt 2026-12-28:** coworker-dde #66 ist gemergt (ef3a0a4), beide `main` tragen Blob 5d1ebda.
-- [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
+- [ ] **ABSTAIN-Gate: Owner-Entscheid ueber den Einsatz (2026-12-21; fuer Phase 1 v1 am 2026-12-29 entschieden: nicht eingesetzt, offen fuer spaeter).** `spec/ABSTAIN_GATE_v1.md` Abschnitt 12:
   (1) fuer T1 oder eine spaetere Phase uebernehmen (Vorregistrierungs-Nachtrag VOR jeder T1-Zahl) und mit welchem
   alpha; (2) Gruppen- und Strata-Definition (Geometrie-, Randbedingungsfamilie); (3) Merkmalsquelle (Eingabeparameter
   jetzt, Operator-Latents erst mit trainiertem Operator); (4) ob neben dem torch-2.6.0-Pin je eine
@@ -1420,6 +1428,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
   Weight-Decay, Adam-Betas/eps, `eta_min`, letzte Epoche vs. `best.pt`) und dass die Auswahlstatistik
   nicht `val_nrmse` des Runners ist -- vor der Freigabe zu benennen (Spec Abschnitt 7).
+  Nachtrag 2026-12-29: **alle offenen Entscheidungen stehen mit Empfehlung in `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`** (elf Punkte, am
+  selben Tag alle wie empfohlen entschieden, oben unter Erledigt). **Offen vor der Freigabe:** Kostenmessung mit Batch 10 und Radius-Survey auf dem D5-Rechner, dann der
+  Freigabesatz des Owners. Neu gefunden: Batch 500 passt auf `N = 128` nicht in den Speicher des D5-Rechners; `timed_samples` ist nirgends festgelegt und die
+  Dauer der Vergleichskurven fehlt im Budget; der D4-Vorschlag ergibt nur 4 500 Schritte je Lauf (Empfehlung: Batch 10). Weight Decay und
+  letzte Epoche nennt der Vorschlag vom 2026-10-29 schon.
 - [x] ~~**ADR-003 E1d, Folgepunkt aus dem Entscheid A (2026-12-05): mittlere Zeiten mitspeichern, dann B3 neu
   bewerten.** Die Messpunkte tragen bisher nur Median-Zeiten; die B3-Lesung gegen die Mischungslinie (ADR-003 E1d,
   Nachtrag 2026-12-05, Punkt 3) setzt mittlere Zeit = Median voraus. Beim naechsten Messlauf die mittleren Zeiten

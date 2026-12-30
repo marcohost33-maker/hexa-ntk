@@ -407,6 +407,30 @@ class TestFrontierAndInterpolation(unittest.TestCase):
         self.assertEqual(pp.time_at_error([2.0], [3.0], 3.0), 2.0)
         self.assertIsNone(pp.time_at_error([2.0], [3.0], 2.0))
 
+    def test_an_interpolated_value_stays_between_its_two_measured_neighbours(self):
+        # Owner decision 2026-12-29 (10). exp(interp(log)) can land one ulp beyond a neighbour; the first
+        # front is such a case for the time, found by the sweep below on the unclamped code.
+        times = [0.0015429314455864117, 0.004167121653368383, 0.031486652234396124, 0.27487820965722937]
+        errors = [0.09438129121514793, 0.02487902934740484, 0.002882500561028489, 0.0013665613237491246]
+        self.assertEqual(pp.time_at_error(times, errors, math.nextafter(errors[1], 1.0)), times[1])
+        rng = np.random.default_rng(0)
+        for _ in range(1500):
+            t = np.sort(np.exp(rng.uniform(-7.0, 0.0, 4)))
+            e = np.sort(np.exp(rng.uniform(-7.0, -1.0, 4)))[::-1]
+            for i in range(3):
+                for x in (math.nextafter(t[i], 1.0), math.nextafter(t[i + 1], 0.0), math.sqrt(t[i] * t[i + 1])):
+                    self.assertTrue(e[i + 1] <= pp.error_at_time(t, e, x) <= e[i], (t, e, x))
+                for x in (math.nextafter(e[i], 0.0), math.nextafter(e[i + 1], 1.0), math.sqrt(e[i] * e[i + 1])):
+                    self.assertTrue(t[i] <= pp.time_at_error(t, e, x) <= t[i + 1], (t, e, x))
+
+    def test_rounding_gives_no_advantage_over_a_measured_point(self):
+        # A baseline point exactly as fast as GINO and one ulp more accurate than its bound: no claim.
+        times = [0.0015429314455864117, 0.004167121653368383, 0.031486652234396124, 0.27487820965722937]
+        errors = [0.09438129121514793, 0.02487902934740484, 0.002882500561028489, 0.0013665613237491246]
+        runtime, accuracy, verdict = pp._rules(math.nextafter(errors[1], 1.0), times[1], times, errors)
+        self.assertEqual((runtime.evaluable, accuracy.evaluable), (True, True))
+        self.assertEqual((runtime.claim, accuracy.claim, verdict), (False, False, "H0"))
+
     def test_dominated_points_do_not_influence_the_interpolation(self):
         times, errors = [1.0, 2.0, 4.0], [4.0, 2.0, 1.0]
         more_t, more_e = times + [3.0, 2.0], errors + [3.0, 2.5]     # both dominated
@@ -644,7 +668,7 @@ _REGISTERED_STEPS = (1, 2, 4, 8, 16, 32, 64)
 
 
 def _curve_points(times, errors, *, steps=_REGISTERED_STEPS, n=32, domain="triangle_dirichlet", sample_count=500,
-                  timed_samples=5, config=None, protocol=None, rtol=1e-12, clock="time.perf_counter", n_solve=None,
+                  timed_samples=50, config=None, protocol=None, rtol=1e-12, clock="time.perf_counter", n_solve=None,
                   prolongation=None, scheme="cn"):
     """Baseline points with explicit measurement coordinates, as ``baseline_cost_accuracy_curve`` writes them.
 
@@ -708,6 +732,11 @@ _R4_N64_REGISTERED = (  # steps 1, 2, 4, 8, 16, 32, 64 on n = 64
      0.0008577921540806324, 0.001195746789200225, 0.0012868805465495873])
 
 
+def _calls(repeats) -> np.ndarray:
+    """GINO's timed calls in the registered layout: these ``repeats`` for each of the 50 timed test inputs."""
+    return np.tile(np.asarray(repeats), (pp.PREREGISTERED_TIMED_SAMPLES, 1))
+
+
 def _raw_errors(seed: int = 7) -> np.ndarray:
     rng = np.random.default_rng(seed)
     return 0.12 + 0.03 * rng.standard_normal((pp.PREREGISTERED_SEEDS, pp.PREREGISTERED_TEST_SAMPLES)) ** 2
@@ -733,7 +762,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         full = {"test_set": "id", "n": 32, "errors": self.errors, "sample_ids": _IDS,
                 "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS),
                 "run_manifest": pp.build_run_manifest(_manifest_fields()),
-                "gino_latency_times_s": [4.0] * 10}
+                "gino_latency_times_s": _calls([4.0] * 10)}
         full.update(change)
         if "baseline_curve" not in change:
             domain = pp._LATTICE_DOMAIN[pp.PREREGISTERED_TEST_SETS.get(full["test_set"], ("triangle",))[0]]
@@ -842,7 +871,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         bumped = self.errors.copy()
         bumped[2, 17] = np.nextafter(bumped[2, 17], 1.0)
         other_manifest = pp.build_run_manifest({**_manifest_fields(), "git_sha": "c" * 40})
-        for change in ({"errors": bumped}, {"gino_latency_times_s": [4.0] * 9 + [4.5]},
+        for change in ({"errors": bumped}, {"gino_latency_times_s": _calls([4.0] * 9 + [4.5])},
                        {"run_manifest": other_manifest}, {"curve": [*self.curve[:6], self.curve[6] * 0.99]}):
             with self.subTest(change=sorted(change)), self.assertRaises(pp.DecisionProvenanceError):
                 pp.verify_preregistered_decision(base, **self.kwargs(**change))
@@ -880,10 +909,11 @@ class TestPreregisteredDecision(unittest.TestCase):
                 pp.decide_preregistered(**self.kwargs(**change))
         for change in ({"errors": {"id": self.errors}}, {"errors": np.full((5, 500), np.nan)},
                        {"sample_ids": [100000] * 500}, {"sample_ids": "x"}, {"seeds": [0, 0, 1, 2, 3]},
-                       # 10 calls each, so the repeats rule (HEXA-TIM-01) cannot mask the check under test
-                       {"gino_latency_times_s": []}, {"gino_latency_times_s": [4.0] * 9 + [0.0]},
-                       {"gino_latency_times_s": [4.0] * 9 + [float("nan")]}, {"gino_latency_times_s": [[[1.0]]]},
-                       {"gino_latency_times_s": [True] * 10}, {"curve": [8, 4, 2]}, {"n": 0}):
+                       # the registered shape, so the shape rule cannot mask the check under test
+                       {"gino_latency_times_s": []}, {"gino_latency_times_s": _calls([4.0] * 9 + [0.0])},
+                       {"gino_latency_times_s": _calls([4.0] * 9 + [float("nan")])},
+                       {"gino_latency_times_s": [[[1.0]]]},
+                       {"gino_latency_times_s": _calls([True] * 10)}, {"curve": [8, 4, 2]}, {"n": 0}):
             with self.subTest(bad=sorted(change)), self.assertRaises((TypeError, ValueError)):
                 pp.decide_preregistered(**self.kwargs(**change))
         for bad in (None, {}, {"record_sha256": 1}, {"record_sha256": "x", "v": float("nan")}):
@@ -923,17 +953,16 @@ class TestPreregisteredDecision(unittest.TestCase):
             ("seeds must not repeat a value", ValueError, {"seeds": [0, 0, 1, 2, 3]}),
             ("run_manifest is not a valid run manifest", pp.DecisionProvenanceError, {"run_manifest": incomplete}),
             ("run_manifest must be the mapping", pp.DecisionProvenanceError, {"run_manifest": [1]}),
-            (r"non-empty 1-D or 2-D array, got shape \(0,\)", ValueError, {"gino_latency_times_s": []}),
-            (r"non-empty 1-D or 2-D array, got shape \(0, 10\)", ValueError,
-             {"gino_latency_times_s": np.empty((0, 10))}),
-            (r"non-empty 1-D or 2-D array, got shape \(1, 1, 10\)", ValueError,
-             {"gino_latency_times_s": np.full((1, 1, 10), 4.0)}),
-            (r"non-empty 1-D or 2-D array, got shape \(\)", ValueError, {"gino_latency_times_s": 4.0}),
-            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": [True] * 10}),
-            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": [4.0 + 0j] * 10}),
-            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": ["4.0"] * 10}),
-            ("must be finite and > 0", ValueError, {"gino_latency_times_s": [4.0] * 9 + [0.0]}),
-            ("must be finite and > 0", ValueError, {"gino_latency_times_s": [4.0] * 9 + [float("inf")]}),
+            (r"shape \(50, 10\).*got shape \(0,\)", pp.DecisionInputError, {"gino_latency_times_s": []}),
+            (r"shape \(50, 10\).*got shape \(1, 50, 10\)", pp.DecisionInputError,
+             {"gino_latency_times_s": np.full((1, 50, 10), 4.0)}),
+            (r"shape \(50, 10\).*got shape \(\)", pp.DecisionInputError, {"gino_latency_times_s": 4.0}),
+            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": _calls([True] * 10)}),
+            ("must be a real numeric array of timed calls", TypeError,
+             {"gino_latency_times_s": _calls([4.0 + 0j] * 10)}),
+            ("must be a real numeric array of timed calls", TypeError, {"gino_latency_times_s": _calls(["4.0"] * 10)}),
+            ("must be finite and > 0", ValueError, {"gino_latency_times_s": _calls([4.0] * 9 + [0.0])}),
+            ("must be finite and > 0", ValueError, {"gino_latency_times_s": _calls([4.0] * 9 + [float("inf")])}),
         ):
             with self.subTest(message=message, change=list(change)), self.assertRaisesRegex(error, message):
                 pp.decide_preregistered(**self.kwargs(**change))
@@ -970,7 +999,7 @@ class TestPreregisteredDecision(unittest.TestCase):
             return hashlib.sha256(header + b"\n" + array.astype("<f8").tobytes()).hexdigest()
 
         order = np.random.default_rng(3).permutation(500)
-        calls = [[4.0] * 10, [3.0] * 5 + [5.0] * 5]
+        calls = [[4.0] * 10, [3.0] * 5 + [5.0] * 5] * 25
         given = self.kwargs(errors=self.errors[::-1][:, order], sample_ids=[_IDS[i] for i in order],
                             seeds=[4, 3, 2, 1, 0], gino_latency_times_s=calls)
         decision = pp.decide_preregistered(**given)
@@ -981,7 +1010,7 @@ class TestPreregisteredDecision(unittest.TestCase):
             "raw_errors_layout": "rel_l2 [seed, sample], rows by ascending seed, columns by ascending sample_id",
             "seeds": [0, 1, 2, 3, 4], "sample_id_range": [100000, 100499],
             "sample_ids_sha256": hashlib.sha256(json.dumps(_IDS, separators=(",", ":")).encode()).hexdigest(),
-            "gino_latency_times_sha256": digest(np.array(calls)), "gino_latency_times_shape": [2, 10],
+            "gino_latency_times_sha256": digest(np.array(calls)), "gino_latency_times_shape": [50, 10],
             "baseline_points": points, "baseline_times_s": [p.median_wall_time_s for p in curve],
             "baseline_errors": [p.mean_rel_l2 for p in curve], "baseline_steps": list(_REGISTERED_STEPS) * 2,
             "baseline_n": [32], "baseline_n_solve": [32] * 7 + [64] * 7,
@@ -1001,49 +1030,35 @@ class TestPreregisteredDecision(unittest.TestCase):
                 pp._canonical_json({"v": bad})
         self.assertEqual(pp._canonical_json({"b": 1, "a": [2.5]}), b'{"a":[2.5],"b":1}')
 
-    def test_latency_without_the_registered_repeats_is_refused(self):
-        # GPT-6 HEXA-TIM-01 (2026-10-21): gino_latency_times_s=[0.001], a single timed call,
-        # reached a decision-grade verdict although the preregistration measures 10 repeats
-        # (TimingProtocol.repeats). 1-D is one sample of `repeats` calls, 2-D is samples x repeats;
-        # a flat 1-D of 2 x 10 calls is refused too (its per-sample repeat count is not visible).
-        repeats = pp.TimingProtocol().repeats
-        self.assertEqual(repeats, 10)
-        honest = pp.decide_preregistered(**self.kwargs()).to_dict()
-        for bad in ([0.001], [4.0] * (repeats - 1), [4.0] * (repeats + 1), [4.0] * (2 * repeats),
-                    np.full((5, repeats - 1), 4.0), np.full((5, repeats + 1), 4.0),
-                    np.full((repeats, 1), 4.0)):                               # transposed: 10 samples x 1 call
-            with self.subTest(shape=np.shape(bad)):
+    def test_only_the_registered_latency_layout_is_accepted(self):
+        # HEXA-TIM-01 (2026-10-21): a single timed call reached a decision-grade verdict although the
+        # preregistration measures 10 repeats. Owner decision 2026-12-29: GINO's latency is timed on the same
+        # first 50 test inputs as the baseline's; one input, or all 500, was accepted before.
+        self.assertEqual((pp.PREREGISTERED_TIMED_SAMPLES, pp.TimingProtocol().repeats), (50, 10))
+        honest = pp.decide_preregistered(**self.kwargs())
+        self.assertEqual((honest.verdict, honest.gino_latency_s), ("H0", 4.0))
+        self.assertEqual(honest.provenance["gino_latency_times_shape"], [50, 10])
+        for shape in ((1,), (10,), (500,), (1, 10), (49, 10), (51, 10), (500, 10), (50, 9), (50, 11),
+                      (10, 50), (0, 10)):
+            bad = self.kwargs(gino_latency_times_s=np.full(shape, 4.0))
+            with self.subTest(shape=shape):
                 with self.assertRaises(pp.DecisionInputError) as caught:
-                    pp.decide_preregistered(**self.kwargs(gino_latency_times_s=bad))
+                    pp.decide_preregistered(**bad)
                 self.assertIs(type(caught.exception), pp.DecisionInputError)
-                message = str(caught.exception)
-                self.assertIn(f"({repeats},)", message)                       # expected form
-                self.assertIn(f"got shape {np.shape(bad)}", message)            # received form
+                self.assertIn("shape (50, 10)", str(caught.exception))
+                self.assertIn(f"got shape {shape}", str(caught.exception))
                 with self.assertRaises(pp.DecisionInputError):
-                    pp.verify_preregistered_decision(honest, **self.kwargs(gino_latency_times_s=bad))
+                    pp.verify_preregistered_decision(honest.to_dict(), **bad)
 
-    def test_the_registered_repeats_stay_valid(self):
-        # Positive control for HEXA-TIM-01: exactly `repeats` calls, 1-D or samples x repeats,
-        # give the same verdict, rules, summary and latency as before the repeats rule.
-        repeats = pp.TimingProtocol().repeats
-        self.assertEqual(repeats, 10)
-        # The class default is the registered 1-D form; the 2-D forms must reproduce its record.
-        self.assertEqual(self.kwargs()["gino_latency_times_s"], [4.0] * repeats)
-
-        def decide(latency):
-            try:
-                return pp.decide_preregistered(**self.kwargs(gino_latency_times_s=latency)).to_dict()
-            except pp.DecisionInputError as exc:                              # refusal = test verdict
-                self.fail(f"registered latency shape {np.shape(latency)} refused: {exc}")
-
-        honest = decide([4.0] * repeats)
-        self.assertEqual(honest["verdict"], "H0")
-        for good in (np.full((1, repeats), 4.0), np.full((5, repeats), 4.0), np.full((repeats, repeats), 4.0)):
-            with self.subTest(shape=np.shape(good)):
-                d = decide(good)
-                for key in ("verdict", "rules", "gino", "gino_latency_s"):
-                    self.assertEqual(d[key], honest[key], key)
-                self.assertEqual(d["provenance"]["gino_latency_times_shape"], list(np.shape(good)))
+    def test_a_cheaper_subset_of_inputs_gives_no_verdict(self):
+        # What the rule is for: 50 inputs at 4 s with ten cheap ones among them. Submitting only the cheap ones
+        # turned H0 into a claim.
+        calls = np.vstack([np.full((10, 10), 0.5), np.full((40, 10), 4.0)])
+        self.assertEqual(pp.decide_preregistered(**self.kwargs(gino_latency_times_s=calls)).verdict, "H0")
+        with self.assertRaises(pp.DecisionInputError):
+            pp.decide_preregistered(**self.kwargs(gino_latency_times_s=calls[:10]))
+        self.assertEqual(pp.decide_preregistered(**self.kwargs(gino_latency_times_s=_calls([0.5] * 10))).verdict,
+                         "advantage")
 
     def test_a_self_consistent_fabrication_is_out_of_reach(self):
         # Claim boundary: a forger who fabricates the raw table gets a record that is
@@ -1066,7 +1081,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         times, curve = list(0.01 * steps), list(0.2 / steps + 0.003)
         raw = 1.0 + 0.3 * np.random.default_rng(7).random((5, 500))
         errors = 0.0475 * raw / pp.paired_bootstrap_iqm(raw, sample_ids=_IDS)[""].high
-        latency = [0.05] * 10
+        latency = _calls([0.05] * 10)
         return times, curve, errors, latency
 
     def test_a_baseline_curve_off_the_registered_steps_grid_is_refused(self):
@@ -1122,7 +1137,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         raw = 1.0 + 0.3 * np.random.default_rng(7).random((5, 500))
         high = 1.25 * curve[2]
         errors = high * raw / pp.paired_bootstrap_iqm(raw, sample_ids=_IDS)[""].high
-        return errors, [times[2]] * 10
+        return errors, _calls([times[2]] * 10)
 
     def test_a_genuine_curve_from_another_grid_or_lattice_is_refused(self):
         # Equalita R4-F1 (2026-10-21, 646254d): R3 bound only the number of points. The GENUINE
@@ -1138,7 +1153,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         for points, verdict in ((registered, "H0"), (foreign_grid, "advantage"), (foreign_lattice, "advantage")):
             with self.subTest(diagnostic=points[0].n, steps=[p.steps for p in points]):
                 self.assertEqual(pp.decide_test_set(
-                    test_set="id", n=32, gino=summary, gino_latency_s=latency[0],
+                    test_set="id", n=32, gino=summary, gino_latency_s=latency[0, 0],
                     baseline_times_s=[p.median_wall_time_s for p in points],
                     baseline_errors=[p.mean_rel_l2 for p in points]).verdict, verdict)
         # Positive control of the guard: the registered genuine curve is accepted with H0.
@@ -1176,8 +1191,8 @@ class TestPreregisteredDecision(unittest.TestCase):
             ({"domain": "triangle"}, "measured on domain 'triangle'"),      # registry name, not the lattice's
             ({"sample_count": 50}, "sample_count 50"),
             ({"sample_count": 501}, "sample_count 501"),
-            ({"timed_samples": 0}, "timed_samples 0"),
-            ({"timed_samples": 501}, "timed_samples 501"),
+            ({"timed_samples": 49}, "timed_samples 49"),
+            ({"timed_samples": 500}, "timed_samples 500"),
             ({"n": 16}, "lattice n = 16"),
             # Equalita R5-F1: the settings, each alone (the fixture writes them as the producer does).
             ({"config": HeatOperatorTaskConfig(kappa=2.0)}, r"solved with kappa = 2\.0;.*:51-55 \[D1\]"),
@@ -1264,8 +1279,11 @@ class TestPreregisteredDecision(unittest.TestCase):
                 expected = list(value) if field == "wall_time_ci_s" else value
                 self.assertEqual(record["provenance"]["baseline_points"][3][field], expected)
 
-    def test_the_timed_samples_lie_between_one_and_the_sample_count(self):
-        for timed, accepted in ((0, False), (1, True), (500, True), (501, False)):
+    def test_only_the_registered_number_of_timed_samples_is_accepted(self):
+        # Owner decision 2026-12-29 (5): the wall times are those of the first 50 inputs. Before, any
+        # number from 1 to 500 passed, so a caller chose which inputs set the median.
+        self.assertEqual(pp.PREREGISTERED_TIMED_SAMPLES, 50)
+        for timed, accepted in ((0, False), (1, False), (49, False), (50, True), (51, False), (500, False)):
             points = list(_registered_curve(self.times, self.curve))
             points[3] = dataclasses.replace(points[3], timed_samples=timed)
             with self.subTest(timed=timed):
@@ -1273,7 +1291,7 @@ class TestPreregisteredDecision(unittest.TestCase):
                     record = pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
                     self.assertEqual(record.provenance["baseline_points"][3]["timed_samples"], timed)
                 else:
-                    with self.assertRaisesRegex(pp.DecisionInputError, rf"timed_samples {timed}, outside 1\.\.500"):
+                    with self.assertRaisesRegex(pp.DecisionInputError, rf"timed_samples {timed}; .* first 50 "):
                         pp.decide_preregistered(**self.kwargs(baseline_curve=tuple(points)))
 
     def test_a_point_field_that_nobody_checks_is_noticed(self):
@@ -1576,8 +1594,9 @@ class TestPreregisteredDecision(unittest.TestCase):
         # Equalita R3 F8: every latency test used ten equal calls, so median -> mean survived.
         # Spec section 5a: "The latency is their median". One slow call moves the mean, not the median.
         honest = pp.decide_preregistered(**self.kwargs()).to_dict()
-        for calls in ([4.0] * 9 + [40.0], [[4.0] * 9 + [40.0], [4.0] * 10, [1.0] * 4 + [4.0] * 6]):
-            with self.subTest(calls=calls):
+        for calls in (_calls([4.0] * 9 + [40.0]), _calls([1.0] * 4 + [4.0] * 6),
+                      np.vstack([_calls([4.0] * 10)[:26], np.full((24, 10), 40.0)])):
+            with self.subTest(mean=float(np.mean(calls))):
                 d = pp.decide_preregistered(**self.kwargs(gino_latency_times_s=calls)).to_dict()
                 self.assertEqual(d["gino_latency_s"], 4.0)
                 self.assertNotEqual(float(np.mean(calls)), 4.0)               # the mutant would differ
@@ -2307,7 +2326,7 @@ class TestRefinedCurveInTheDecision(unittest.TestCase):
         return {"test_set": "id", "n": 32, "errors": self.errors, "sample_ids": _IDS,
                 "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS),
                 "run_manifest": pp.build_run_manifest(_manifest_fields()),
-                "gino_latency_times_s": [latency] * 10, "baseline_curve": curve}
+                "gino_latency_times_s": _calls([latency] * 10), "baseline_curve": curve}
 
     def test_the_registered_refinements_are_one_and_two(self):
         # The owner's E1 = A, word for word "k in (1,2)"; k = 4 was measured (pilot) and not registered.
@@ -2446,6 +2465,9 @@ class TestRegisteredBaselineCurve(unittest.TestCase):
             "config", "u0", "truth", "lattice", steps_grid=_REGISTERED_STEPS, protocol=pp.TimingProtocol(),
             timed_samples=3, rtol=1e-12, clock=pp.time.perf_counter, refinements=(1, 2), prolongation="linear",
             richardson=False)
+        with mock.patch.object(pp, "baseline_cost_accuracy_curve", return_value=("sentinel",)) as producer:
+            pp.registered_baseline_curve("config", "u0", "truth", "lattice")
+        self.assertEqual(producer.call_args.kwargs["timed_samples"], 50)   # the registered number, not all
 
     def test_the_output_passes_every_coordinate_check_and_the_default_producer_does_not(self):
         # N = 16 is a registered lattice (test set resolution_ood); with one input the first refusal a
@@ -2459,7 +2481,7 @@ class TestRegisteredBaselineCurve(unittest.TestCase):
                           for k in (1, 2) for s in _REGISTERED_STEPS])
         kwargs = {"test_set": "resolution_ood", "n": 16, "errors": _raw_errors(), "sample_ids": _IDS,
                   "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS),
-                  "run_manifest": pp.build_run_manifest(_manifest_fields()), "gino_latency_times_s": [4.0] * 10}
+                  "run_manifest": pp.build_run_manifest(_manifest_fields()), "gino_latency_times_s": _calls([4.0] * 10)}
         with self.assertRaisesRegex(pp.DecisionInputError, r"steps=1 has sample_count 1;"):
             pp.decide_preregistered(baseline_curve=points, **kwargs)
         default = pp.baseline_cost_accuracy_curve(config, data["u0"], data["uT"], data["lattice"], timed_samples=1)
@@ -2487,7 +2509,7 @@ class TestRefinementSensitivity(unittest.TestCase):
     def kwargs(self, curve, latency=3.92):
         return {"test_set": "id", "n": 32, "errors": self.errors, "sample_ids": _IDS,
                 "seeds": list(pp.PREREGISTERED_TRAINING_SEEDS), "run_manifest": self.manifest,
-                "gino_latency_times_s": [latency] * 10, "baseline_curve": curve}
+                "gino_latency_times_s": _calls([latency] * 10), "baseline_curve": curve}
 
     def planted(self, point=None, k2_times=None, k2_errors=None):
         """The registered curve; ``point`` replaces the steps=2 point of an otherwise dominated k = 2 block."""

@@ -387,7 +387,12 @@ Times and errors must be finite and > 0 (they are logged).
 interpolate **linearly in log-log** between neighbouring frontier points.
 Both return `None` outside the frontier's measured range: **no
 extrapolation** (preregistration section 6). A frontier of one point answers
-only its own time or error.
+only its own time or error. Since 2026-12-29 (owner decision, preregistration
+section 8) an interpolated value is clamped to the interval of its two
+neighbouring points: `exp(interp(log))` could land one ulp outside, and a
+baseline point as fast as GINO and one ulp more accurate than its bound then
+read as `advantage` (test:
+`test_rounding_gives_no_advantage_over_a_measured_point`).
 
 ## 4. Aggregation (preregistration section 5)
 
@@ -592,8 +597,8 @@ recomputed (claim boundary).
   digest of `TimingProtocol()` and `clock = "time.perf_counter"` (the wall
   clock of section 1; a slow fake clock would make the baseline look slow);
   its `sample_count` is 500
-  (:62-68 [D3], :136 "on the same test inputs"); `1 <= timed_samples <=
-  sample_count`. No time and no error may repeat: the same two points
+  (:62-68 [D3], :136 "on the same test inputs") and its `timed_samples` 50
+  (since 2026-12-29; before, any number from 1 to 500). No time and no error may repeat: the same two points
   copied to seven would keep the chord. This catches only the literal
   repetition; copies shifted by one ulp or `1e-12` and chord points pass
   (Equalita R4-F2, see the claim boundary). `provenance` is written from the
@@ -603,10 +608,11 @@ recomputed (claim boundary).
   (the sorted list of the points' lattices), `baseline_n_solve`,
   `baseline_prolongation` and `baseline_scheme` (per point, in order;
   amendment 2026-11-05).
-- `gino_latency_times_s` are the timed calls, exactly the preregistered 10
-  measured repeats per sample (`TimingProtocol().repeats`, section 1): shape
-  `(10,)` for one sample or `(samples, 10)`; any other count, including a flat
-  1-D vector of several samples, raises `DecisionInputError` (HEXA-TIM-01). The
+- `gino_latency_times_s` are the timed calls, shape `(50, 10)`: the first 50
+  test inputs, the ones the baseline is timed on (owner decision 2026-12-29;
+  before, `(10,)` and any number of samples passed), with the preregistered 10
+  measured repeats each (`TimingProtocol().repeats`, section 1, HEXA-TIM-01).
+  Any other shape raises `DecisionInputError`. The
   latency is their median, as for `median_wall_time_s` of the baseline.
   Limit: the 3 warm-up runs are untimed and leave no trace in these numbers, so
   they are not checked here; binding them needs a pipeline attestation of the
@@ -673,10 +679,13 @@ R4-F1 fix):
   `authenticity` class. Equalita R5 saw the baseline times of two curves in
   one process differ by a factor 2 to 4 under load, enough to flip a verdict:
   the time axis holds only for the recorded run conditions (owner question).
-- `timed_samples` is checked only for `1 <= timed_samples <= sample_count`.
-  It decides which inputs are timed (the first k, :69) and so
-  `median_wall_time_s`; the preregistration fixes no value, so a caller may
-  time a cheaper subset (Equalita R6-F2, owner question).
+- `timed_samples` decides which inputs are timed (the first k, :69) and so
+  `median_wall_time_s`. Equalita R6-F2 (a caller may time a cheaper subset)
+  is closed for the baseline since 2026-12-29: the preregistration fixes 50 and any other
+  number is refused. That the first 50 were timed is the producer's
+  statement. The same number and the same limit hold for GINO's latency since
+  the addendum of 2026-12-29: 50 rows are required, which inputs they are is
+  the caller's statement.
 - Copies shifted by one ulp or `1e-12` and chord points pass the repeat check
   (R4-F2); only a recomputation of the errors or an attestation of the times
   closes that.
@@ -723,7 +732,8 @@ for the defaults the values of every former field are unchanged (test: `k = 1`
 is the unrefined curve bitwise).
 
 **Registered producer (2026-12-03, follow-up of ADR-003 E1):**
-`registered_baseline_curve(config, u0, truth, lattice, timed_samples=None)`
+`registered_baseline_curve(config, u0, truth, lattice, timed_samples=50)`
+(default 50 since 2026-12-29, before `None` = all)
 calls `baseline_cost_accuracy_curve` with every setting the preregistration
 fixes (steps grid, refinements `(1, 2)`, `"linear"` prolongation, plain
 Crank-Nicolson, `rtol = 1e-12`, `TimingProtocol()`, `time.perf_counter`) and
@@ -791,12 +801,10 @@ the decision by `decision_record_sha256`) holds:
      assumption about unmeasured runs.
    Per rule: `every_front <= block_envelope <= attained_points` and
    `every_front <= registered <= attained_points`, **up to the rounding of
-   `exp(interp(log))`**: an interpolated value can land 1-2 ulp beyond an
-   adjacent knot, measured points and held floors are exact (review round 2,
-   F1; largest relative excess found 4.4e-16). At a GINO operating point that
-   coincides with a measured point to the last bit the readings, and the
-   registered rule itself, can therefore differ by one ulp; ADR-003 E1d lists
-   the registered-rule side as an owner note. `block_envelope` lies on
+   `exp(interp(log))`**: two chords through the same point can differ by an ulp
+   or two there (review round 2, F1; largest relative excess found 4.4e-16).
+   Beyond an adjacent knot no interpolated value lands since the clamp of
+   2026-12-29 (section 3), which closes the owner note of ADR-003 E1d. `block_envelope` lies on
    either side of the registered value: below it where a block lifts the front
    (F3 and its mirror), above it where the front of all blocks is a chord
    between two blocks.
@@ -1031,7 +1039,7 @@ Required, each non-empty and typed:
 | `datasets` | set name -> `dataset_sha256` (64-hex) from `dataset_manifest` |
 | `split_ids` | `{"train": [...], "val": [...]}`, disjoint non-negative ints |
 | `backend` | name -> version string (torch, numpy, neuraloperator, python) |
-| `config_digest` | `GinoPhase1Config.digest()` (64-hex) |
+| `config_digest` | 64-hex; for a Phase 1 run `phase1_config_digest(recipes, gino_config)` (`gino_training_hex_v3`, since 2026-12-29; before: `GinoPhase1Config.digest()`, which leaves the training settings out). Only the form is checked here |
 | `seeds` | distinct non-negative training seeds |
 | `hardware` | at least `machine`, `threads`, `dtype`, `cuda` |
 | `reference_spec_ids` | the Phase 0 ReferenceSpec ids |

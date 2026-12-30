@@ -402,7 +402,7 @@ groups costs about 1 ms more for the copies.
 
 ## 12. Open owner decisions
 
-1. Adopt the gate for T1 / a later phase (would need a preregistration
+1. *(Decided for Phase 1 v1 on 2026-12-29: not used; open for a later phase.)* Adopt the gate for T1 / a later phase (would need a preregistration
    amendment before any T1 number exists), and with which alpha.
 2. Group definition for the hexa-ntk cases (geometry family, boundary-condition
    family) and the strata for Mondrian calibration.
