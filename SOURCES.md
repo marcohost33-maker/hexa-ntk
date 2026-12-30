@@ -1459,3 +1459,14 @@
 | D5C0A5C3C86A0C4C | 2026-12-30 17:48 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
 | 8833978710F520AA | 2026-12-30 17:48 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
 | BEE53832BB85F866 | 2026-12-30 17:48 | scripts | 30 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |
+| 54AF0E4CE5551237 | 2026-12-30 18:52 | src/toolkit | in-repo derived, checks a Phase 1 run directory from its files: phase1_verify_hex_v3.py |
+| 81841C0BF0E5DD4B | 2026-12-30 18:49 | src/toolkit | a second try when Windows reports a file held by another program: checkpoint_integration_hex_v3.py |
+| 2500C715A205FF0A | 2026-12-30 18:51 | scripts/oracles | in-repo derived, the error GINO has to beat and the coverage of the registered bound: phase1_design_oracle.py |
+| D6E1FAFE2350DCAF | 2026-12-30 18:51 | src/toolkit | in-repo derived, runs Phase 1 end to end (spec/PHASE1_RUN_v1.md): phase1_run_hex_v3.py |
+| 73E319E09E380B7A | 2026-12-30 18:56 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
+| CC8F316306D32055 | 2026-12-30 18:47 | src/toolkit | ood_loss, seed_t_upper; the grade of a decision follows the status line of the preregistration: phase1_protocol_hex_v3.py |
+| 484CE3D257AAE882 | 2026-12-30 18:51 | src/toolkit | tests of the grade and of the status line: test_phase1_protocol_hex_v3.py |
+| FC15334FBAB64C43 | 2026-12-30 19:05 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| 4A434508F1A084C4 | 2026-12-30 19:01 | spec | in-repo derived, 2026-12-30: grade and preregistration_status: PHASE1_PROTOCOL_v1.md |
+| 3A6AC6D1ED0B1153 | 2026-12-30 18:53 | scripts | in-repo derived, command line of the Phase 1 program: run_phase1.py |
+| 388EF491D03C08A2 | 2026-12-30 19:05 | scripts | 48 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |

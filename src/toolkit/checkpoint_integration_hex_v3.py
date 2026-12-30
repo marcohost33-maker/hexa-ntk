@@ -35,6 +35,7 @@ __all__ = [
     "CheckpointDurabilityError",
     "CheckpointIntegrationManager",
     "GENERATION_MANIFEST_NAME",
+    "retry_sharing_violation",
 ]
 
 import hashlib
@@ -48,6 +49,7 @@ import pickle
 import re
 import stat
 import tempfile
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -253,6 +255,27 @@ class BestCheckpointPolicy:
 # ------------------------------------------------------------------
 
 
+# Windows: access denied, sharing violation, lock violation.
+_SHARING_WINERRORS = (5, 32, 33)
+
+
+def retry_sharing_violation(action: Callable[[], Any], *, attempts: int = 10,
+                            sleep: Callable[[float], None] = time.sleep) -> Any:
+    """``action()``, repeated while Windows reports that another program holds the file (about 5 s in total).
+
+    A virus scanner or an indexer opens a new file for a moment; ``os.replace`` onto or of an open file then
+    fails with WinError 5 or 32. Without a second try that ends a training of days. Every other error, and every
+    ``PermissionError`` on another system, is raised at once. ``action`` must be safe to repeat.
+    """
+    for attempt in range(attempts):
+        try:
+            return action()
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in _SHARING_WINERRORS or attempt == attempts - 1:
+                raise
+            sleep(0.01 * 2 ** attempt)
+
+
 class CheckpointDurabilityError(OSError):
     """The target file was replaced, but making the rename durable failed.
 
@@ -370,7 +393,7 @@ class AtomicCheckpointWriter:
                         size += len(chunk)
                     pin.clear()
                     pin.update(sha256=digest.hexdigest(), size=size)
-            os.replace(tmp_path, path)
+            retry_sharing_violation(lambda: os.replace(tmp_path, path))
             replaced = True
             # fsync the parent directory so the rename (the filename entry)
             # itself is durable. POSIX-only: os.fsync() on a directory descriptor

@@ -4049,6 +4049,26 @@ class TestIssue82Residuals(unittest.TestCase):
 
 
 
+class TestSeedTUpper(unittest.TestCase):
+    """Section 4b: a second opinion on the registered bound."""
+
+    def test_it_is_the_t_interval_of_the_log_seed_means(self):
+        means = np.array([1.0, 1.1, 0.9, 1.2, 0.8])
+        logs = np.log(means)
+        expected = math.exp(logs.mean() + 2.7764451051977987 * logs.std(ddof=1) / math.sqrt(5))
+        self.assertAlmostEqual(pp.seed_t_upper(np.repeat(means[:, None], 40, axis=1)), expected, places=12)
+
+    def test_unequal_samples_widen_it_and_agreeing_seeds_leave_only_them(self):
+        row = np.array([0.5, 1.5] * 20)
+        se = row.std(ddof=1) / math.sqrt(40)
+        self.assertAlmostEqual(pp.seed_t_upper(np.tile(row, (5, 1))), math.exp(2.7764451051977987 * se), places=12)
+
+    def test_the_quantile_holds_for_five_seeds_only_and_a_zero_seed_has_no_logarithm(self):
+        for table in (np.ones((4, 10)), np.ones((5, 1)), np.zeros((5, 10))):
+            with self.assertRaises(ValueError):
+                pp.seed_t_upper(table)
+
+
 class TestOodLoss(unittest.TestCase):
     """spec/PHASE1_PROTOCOL_v1.md section 4a."""
 

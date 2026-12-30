@@ -45,6 +45,13 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Nachbarsuche parallel in zufaelliger Reihenfolge; das Training laeuft jetzt mit deterministischen Algorithmen (Kosten nicht messbar).
   _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-run_r2_local-gate.log`,
   `results/2026-12-30_phase1-rehearsal_full-n32.json`; 30 neue Mutanten.
+  _Dritte Runde am selben Tag, Frage "was kann der Lauf ueberhaupt finden":_ GINO muss auf ID N = 32 unter 0,23 bis 0,24 % Fehler bleiben, auf N = 64 unter
+  0,06 bis 0,07 %, auf N = 128 unter 0,02 %, auf dem Torus unter 0,2 %; auf N = 16 unter 0,9 %, wenn es ueberhaupt im
+  Zeitbereich des Loesers liegt (Grenzfall). Das war vorher
+  nirgends ausgerechnet. Die registrierte Schranke ist bei 30 % Seed-Streuung in 5,7 statt 2,5 % der Faelle zu niedrig; eine zweite steht jetzt daneben.
+  Dazu: Neustart nach Absturz, zweiter Versuch bei gesperrten Dateien unter Windows, `--status`, `--verify`, Test des registrierten Zweigs
+  als Ganzes. Entscheidung und Ablauf fuer den Owner: `docs/PHASE1_D5_ANLEITUNG.md`. _Evidenz:_ `results/2026-12-30_phase1-run_r3_local-gate.log`,
+  `results/2026-12-30_phase1-design_reach.json`, `results/2026-12-30_phase1-design_interval.json`; 18 neue Mutanten.
 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,
@@ -1448,7 +1455,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   gegen gespeicherten Median); eine Wahl nach Ansicht der Daten waere eine nachtraegliche Anpassung. Registrierte
   Regel, Schwellen und Vorregistrierung unveraendert; die Mischungslinie bleibt eine Lesart, keine Option.
   Nachtrag 2026-12-30: die Ausfuehrung ist fertig (`scripts/run_phase1.py`, oben unter Erledigt). Es fehlen nur Schritte des Owners auf der
-  D5-Maschine: `--check`, die Generalprobe (`spec/PHASE1_RUN_v1.md` Abschnitt 8), die Epochenkosten mit Batch 10, dann der Freigabesatz.
+  D5-Maschine (`docs/PHASE1_D5_ANLEITUNG.md`): zuerst die Wahl zwischen Lauf, Lauf mit Abbruchregel und anderer Frage, dann `--check`, die
+  Generalprobe, die Epochenkosten mit Batch 10, dann der Freigabesatz.
   Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und der Folgepunkt Mittelwert-Zeiten (eigener Punkt unten).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,

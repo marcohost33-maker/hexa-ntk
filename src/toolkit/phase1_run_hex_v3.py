@@ -43,6 +43,8 @@ __all__ = [
     "preflight",
     "registered_plan",
     "rehearsal_plan",
+    "run_status",
+    "stored_step_names",
 ]
 
 import contextlib
@@ -55,6 +57,7 @@ import math
 import os
 import platform
 import re
+import shutil
 import sys
 import time
 from dataclasses import dataclass
@@ -66,6 +69,7 @@ import torch
 import torch.nn as nn
 
 import phase1_protocol_hex_v3 as pp
+from checkpoint_integration_hex_v3 import retry_sharing_violation
 from dataset_split_hex_v3 import split_dataset_by_trajectory
 from gino_adapter_hex_v3 import GinoPhase1Config
 from gino_training_hex_v3 import (
@@ -99,6 +103,8 @@ _VAL_FRACTION = 0.1
 # Test predictions use small batches: a batch of 100 at N = 128 needs about 3 GiB.
 _EVAL_BATCH = 10
 _DRIFT_SAMPLES = 10
+# A registered run writes well under 1 GB (weights of 7 MB, a few checkpoints for each of 13 trainings).
+_MIN_FREE_BYTES = 5 * 10 ** 9
 _THREAD_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 # Ids outside every registered range: solver-only input of a rehearsal's exact-start curve.
 _PILOT_FIRST_ID = 900_000
@@ -208,6 +214,19 @@ class Phase1Plan:
     def recipe(self, entry: GridEntry, seed: int) -> Phase1TrainingRecipe:
         return Phase1TrainingRecipe(epochs=self.epochs, learning_rate=entry.learning_rate,
                                     batch_size=self.batch_size, seed=seed)
+
+    def step_names(self) -> List[str]:
+        """Every step of a complete run, in the order of ``Phase1Run._stages``."""
+        keys = [f"{t}_n{n}" for t, n in self.pairs]
+        seeds = [f"seed{s}" for s in self.final_seeds]
+        return (["data", *(f"train/{g.name}" for g in self.grid), "selection", *(f"train/final_{s}" for s in seeds),
+                 *(f"test/{k}_{s}" for k in keys for s in seeds),
+                 *(f"{kind}/{k}" for k in keys for kind in ("latency", "baseline", "comparator", "latency_after")),
+                 "manifest", *(f"decision/{k}" for k in keys),
+                 *(["ood_loss"] if ("id", _TRAIN_N) in self.pairs and len(self.pairs) > 1 else []),
+                 *(name for k in keys for name in (f"throughput/{k}", f"audit_baseline/{k}",
+                                                   *(f"audit/{k}_{s}" for s in seeds))),
+                 *(f"upper_bound/{k}" for k in keys), "finished"])
 
     def test_ids(self, test_set: str) -> List[int]:
         return list(pp.PREREGISTERED_TEST_SETS[test_set][2])[:self.test_samples]
@@ -415,6 +434,9 @@ def preflight(
             problems.append(f"D5 {key}: registered {expected!r}, here {environment.get(key)!r}")
     if environment.get("power") == "battery":
         problems.append("the machine runs on battery: its clock rate, and with it every latency, differs")
+    if environment.get("disk_free_bytes", _MIN_FREE_BYTES) < _MIN_FREE_BYTES:
+        problems.append(f"only {environment['disk_free_bytes'] / 1e9:.1f} GB are free on the disk of the run "
+                        f"directory, {_MIN_FREE_BYTES / 1e9:.0f} GB are required")
     for name, value in environment["thread_env"].items():
         if value != str(plan.threads):
             problems.append(f"{name} must be {plan.threads} before NumPy is imported, is {value!r}")
@@ -445,7 +467,7 @@ def _publish(path: Path, data: bytes) -> None:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    retry_sharing_violation(lambda: os.replace(tmp, path))
 
 
 def _json_bytes(body: Any) -> bytes:
@@ -554,7 +576,7 @@ class Phase1Run:
         line = json.dumps({"time": self.clock(), "event": event, **details}, sort_keys=True, allow_nan=False)
         path = self.dir / "ledger.jsonl"
         torn = path.exists() and not path.read_bytes().endswith(b"\n") and path.stat().st_size > 0
-        with open(path, "a", encoding="utf-8") as handle:
+        with retry_sharing_violation(lambda: open(path, "a", encoding="utf-8")) as handle:
             handle.write(("\n" if torn else "") + line + "\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -632,7 +654,8 @@ class Phase1Run:
         environment, revision = environment_record(), pp.source_revision(_ROOT)
         # The power source may change between two starts, so it is checked and logged, not frozen.
         self.power = power_source()
-        problems = preflight(self.plan, {**environment, "power": self.power}, revision, self.radius_flips)
+        now = {"power": self.power, "disk_free_bytes": shutil.disk_usage(self.dir).free}
+        problems = preflight(self.plan, {**environment, **now}, revision, self.radius_flips)
         if problems:
             raise Phase1RunError("the run is refused:\n- " + "\n- ".join(problems))
         record = {
@@ -957,7 +980,15 @@ class Phase1Run:
         drift = self.load(f"latency_after/{key}")["after_over_before"]
         # The same rules with GINO's latency as the machine gave it after the baseline.
         again = pp._rules(upper, latency * drift, np.array(curve_xy[0]), np.array(curve_xy[1]))
+        # The registered bound resamples five seeds and is too low when they spread (protocol section 4b).
+        by_seed = None
+        if len(errors) == pp.PREREGISTERED_SEEDS and np.all(errors.mean(axis=1) > 0.0):
+            t_upper = pp.seed_t_upper(errors)
+            strict = pp._rules(t_upper, latency, np.array(curve_xy[0]), np.array(curve_xy[1]))
+            by_seed = {"seed_mean_rel_l2": errors.mean(axis=1).tolist(), "seed_t_upper": t_upper,
+                       "claims_with_seed_t_upper": {r.rule: r.claim for r in strict[:2]}}
         body = {"record": record, "refinement_sensitivity": sensitivity, "break_even_queries": break_even,
+                "seed_sensitivity": by_seed,
                 "standing_against_linear_maps": standing,
                 "latency_drift": {"after_over_before": drift,
                                   "claims_with_latency_after": {r.rule: r.claim for r in again[:2]}}}
@@ -1112,3 +1143,45 @@ class Phase1Run:
 
 class _NoDecision(RuntimeError):
     """The rules cannot be applied (failed runs); the report says why."""
+
+
+def stored_step_names(raw: Mapping[str, Any]) -> List[str]:
+    """``Phase1Plan.step_names`` of the plan stored in a ``plan.json``."""
+    grid = tuple(GridEntry(**{f.name: g[f.name] for f in dataclasses.fields(GridEntry)}) for g in raw["grid"])
+    return Phase1Plan(mode="rehearsal", grid=grid, final_seeds=tuple(raw["final_seeds"]),
+                      pairs=tuple((t, n) for t, n in raw["pairs"])).step_names()
+
+
+def run_status(directory: Any, *, now: Optional[float] = None) -> Dict[str, Any]:
+    """How far a run is, from ``plan.json``, the ledger and file dates. Takes no lock and changes nothing."""
+    root = Path(directory).resolve()
+    if not (root / "plan.json").exists():
+        raise Phase1RunError(f"{root} holds no plan.json")
+    plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
+    raw = plan["plan"]
+    names = stored_step_names(raw)
+    reader = Phase1Run(root, rehearsal_plan())  # for ``events`` alone
+    now = time.time() if now is None else now
+    done = [name for name in names if reader.has(name)]
+    begun = [row for row in reader.events("step_started") if not reader.has(row["step"])]
+    current = begun[-1] if begun else None
+    signs = [root / "ledger.jsonl"]
+    if current:
+        signs += (root / "work" / current["step"].removeprefix("train/")).rglob("*.pt")
+    phases = {}
+    for phase in ("training", "measurement"):
+        rows = reader.events(f"{phase}_started")
+        if rows:
+            budget = float(raw[f"{phase}_budget_s"])
+            phases[phase] = {"budget_h": budget / 3600.0, "left_h": (budget - (now - rows[0]["time"])) / 3600.0,
+                             "exhausted": bool(reader.events(f"{phase}_budget_exhausted"))}
+    starts = {row["step"]: row["time"] for row in reader.events("step_started")}
+    stops = reader.events("stop")
+    return {"mode": raw["mode"], "steps_done": len(done), "steps_total": len(names),
+            "current_step": current["step"] if current else None,
+            "current_step_h": (now - current["time"]) / 3600.0 if current else None,
+            "last_sign_of_life_min": (now - max(p.stat().st_mtime for p in signs if p.exists())) / 60.0,
+            "starts": len(reader.events("start")), "last_stop": stops[-1]["status"] if stops else None,
+            "phases": phases,
+            "training_h": {row["step"]: (row["time"] - starts[row["step"]]) / 3600.0
+                           for row in reader.events("step_finished") if row["step"].startswith("train/")}}

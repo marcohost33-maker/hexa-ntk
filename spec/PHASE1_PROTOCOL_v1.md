@@ -444,6 +444,20 @@ serves both sets, because they were evaluated with the same models. Equal sample
 (torus) are drawn independently; anything between raises `PairingError`. Two separate intervals would overstate the uncertainty of a paired
 difference. No decision rule reads the loss, and the preregistration names no formula: this one is for the owner to approve.
 
+**Section 4b. A second upper bound (`seed_t_upper`, added 2026-12-30).** Both rules read the upper bound alone, and only a bound that is too low can
+give a false "advantage". Simulated with a known truth (`scripts/oracles/phase1_design_oracle.py --part interval`, 2000 tables per row, 1000 resamples;
+nominal 2.5 %):
+
+| spread between seeds | registered bound too low | `seed_t_upper` too low |
+|---|---|---|
+| 2 % / 5 % / 10 % | 2.1 % / 2.8 % / 3.6 % | 0.2 % / 0.5 % / 1.2 % |
+| 30 % | 5.7 % | 2.5 % |
+| 5 %, every tenth seed twice as bad | 12.7 % | 5.5 % |
+
+`seed_t_upper` is `exp(mean + t(0.975, 4) * se)` of the logarithms of the five seed means; the variance of the sample draw is added to the one between
+seeds. Hesterberg (2015, arXiv 1411.5279) names the reason: percentile intervals are less accurate than t intervals for small samples. It is a second
+opinion: no rule reads it, and with rare bad seeds no bound from five seeds is right.
+
 *Design and citation (corrected 2026-10-30, issue #82).* Seeds and sample ids
 are **crossed**, not nested: every sample id is evaluated under every seed, and
 one sample-id draw is applied to all drawn seeds. Resampling the rows (seeds)

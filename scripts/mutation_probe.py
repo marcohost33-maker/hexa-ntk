@@ -131,6 +131,7 @@ NMS = "test_hex_neumann_hex_v3.TestBoundaryShiftBound"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
 PRN = "phase1_run_hex_v3.py"
+PRV = "phase1_verify_hex_v3.py"
 PRT = "test_gino_phase1_run_hex_v3."
 LB = "linear_baseline_hex_v3.py"
 NT = "ntk_trajectory_hex_v3.py"
@@ -2413,6 +2414,46 @@ MUTANTS = (
     Mutant(PRN, "                with _repeatable_training():\n", "                with contextlib.nullcontext():\n",
            PRT + "TestRehearsal",
            expect=("test_gradients_repeat_in_training_and_the_setting_does_not_reach_the_latency",)),
+    # a virus scanner that holds a file for a moment ends a training of days
+    Mutant(CK, 'getattr(exc, "winerror", None) not in _SHARING_WINERRORS or attempt', "attempt",
+           PRT + "TestSharingViolations", expect=("test_only_a_sharing_violation_is_tried_again_and_not_for_ever",)),
+    Mutant(CK, "            retry_sharing_violation(lambda: os.replace(tmp_path, path))\n",
+           "            os.replace(tmp_path, path)\n", PRT + "TestSharingViolations",
+           expect=("test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open",)),
+    Mutant(PRN, "    retry_sharing_violation(lambda: os.replace(tmp, path))\n", "    os.replace(tmp, path)\n",
+           PRT + "TestSharingViolations",
+           expect=("test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open",)),
+    Mutant(PRN, 'with retry_sharing_violation(lambda: open(path, "a", encoding="utf-8")) as',
+           'with open(path, "a", encoding="utf-8") as', PRT + "TestSharingViolations",
+           expect=("test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open",)),
+    # a full disk is found after days
+    Mutant(PRN, '    if environment.get("disk_free_bytes", _MIN_FREE_BYTES) < _MIN_FREE_BYTES:\n', "    if False:\n",
+           PRT + "TestPreflight", expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    # the second bound: normal instead of t quantile, no sample part, the claims of the registered bound
+    Mutant("phase1_protocol_hex_v3.py", "_T_975_DF4 = 2.7764451051977987", "_T_975_DF4 = 1.96",
+           "test_phase1_protocol_hex_v3.TestSeedTUpper", expect=("test_it_is_the_t_interval_of_the_log_seed_means",)),
+    Mutant("phase1_protocol_hex_v3.py", "/ logs.size + float(of_samples))", "/ logs.size)",
+           "test_phase1_protocol_hex_v3.TestSeedTUpper",
+           expect=("test_unequal_samples_widen_it_and_agreeing_seeds_leave_only_them",)),
+    Mutant(PRN, "strict = pp._rules(t_upper, latency", "strict = pp._rules(upper, latency", PRT + "TestDecisionShaped",
+           expect=("test_the_decision_is_made_and_verified_and_a_rehearsal_hides_it",)),
+    # the check of a finished directory: each line of it, blind
+    *(Mutant(PRV, original, changed, PRT + "TestVerifyAndStatus",
+             expect=("test_a_finished_run_passes_and_every_edit_is_found",))
+      for original, changed in (
+          ('        if digest != body.get("result_sha256"):\n', "        if False:\n"),
+          ('        if body.get("git_sha") not in revisions:\n', "        if False:\n"),
+          ('    if "finished" in steps:\n', "    if False:\n"),
+          ("    if tests and before and min(tests) < max(before):\n", "    if False:\n"),
+          ("    if any(b < a - _CLOCK_TOLERANCE_S for a, b in zip(times, times[1:])):\n", "    if False:\n"),
+          ('    if best != steps["selection"]["selected"]:\n', "    if False:\n"),
+          ("        if not same:\n", "        if False:\n"),
+          ("hexdigest() != digest:\n", "hexdigest() == digest and False:\n"))),
+    Mutant(PRV, "    if registered and frozen[\"data\"] != pr.T1Data.kind:\n", "    if False:\n",
+           PRT + "TestDecisionShaped", expect=("test_the_registered_branch_runs_as_a_whole_and_is_verified",)),
+    Mutant(PRV, "        if json.loads(json.dumps(again)) != ",
+           "        if False and json.loads(json.dumps(again)) != ",
+           PRT + "TestDecisionShaped", expect=("test_the_registered_branch_runs_as_a_whole_and_is_verified",)),
     # a registered run measures latencies on battery
     Mutant(PRN, '    if environment.get("power") == "battery":\n', "    if False:\n", PRT + "TestPreflight",
            expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),

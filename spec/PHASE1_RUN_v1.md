@@ -1,11 +1,11 @@
 # PHASE1_RUN_v1 — the program that runs Phase 1
 
-**Version:** 1.1 (2026-12-30: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
+**Version:** 1.2 (2026-12-30: restarts, status, verification, second bound, free disk; 1.1: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
 **Status:** PROPOSED. Execution code only. It changes no rule, threshold, set or number of
 `spec/PREREGISTRATION_PHASE1_v1.md`, and it refuses the registered run while that text is a DRAFT.
-**Implementation:** `src/toolkit/phase1_run_hex_v3.py`, command line `scripts/run_phase1.py`.
-**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 26 mutants in `scripts/mutation_probe.py`
-(another for the grade of section 7, three for `ood_loss`); CI runs them on Linux and, in `phase1-windows.yml`, on Windows with the
+**Implementation:** `src/toolkit/phase1_run_hex_v3.py`, `src/toolkit/phase1_verify_hex_v3.py`, command line `scripts/run_phase1.py`.
+**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 42 mutants in `scripts/mutation_probe.py`
+(another for the grade of section 7, three for `ood_loss`, two for the second bound); CI runs them on Linux and, in `phase1-windows.yml`, on Windows with the
 versions of the D5 table.
 **Depends on:** `spec/PHASE1_PROTOCOL_v1.md` (timing, curves, rules, manifest),
 `spec/GINO_TRAINING_PHASE1_v1.md` (training), `spec/HEAT_OPERATOR_TASK_v1.md` (data, metrics),
@@ -24,11 +24,14 @@ python scripts/run_phase1.py --check                                       # wha
 python scripts/run_phase1.py --mode rehearsal                              # every stage, small, minutes (temporary directory)
 python scripts/run_phase1.py --mode rehearsal --max-n 128 --output DIR     # the same on every test lattice
 python scripts/run_phase1.py --mode rehearsal --scale full --output DIR    # registered shapes of the measurement stage
-python scripts/run_phase1.py --mode registered --output DIR                # after the approval only
+python scripts/run_phase1.py --mode registered --output DIR --restarts 20  # after the approval only
+python scripts/run_phase1.py --status DIR                                  # progress; no lock, changes nothing
+python scripts/run_phase1.py --verify DIR                                  # section 7a
 ```
 
 The same command with the same directory continues. Exit codes: 0 complete, 1 refused, 3 incomplete
-(budget), 4 no decision (failed runs).
+(budget), 4 no decision (failed runs), 5 died of an unexpected error, 6 ended but section 7a found problems. The steps for the
+owner are in `docs/PHASE1_D5_ANLEITUNG.md`.
 
 **Registered** admits one plan, `registered_plan()`; a changed field raises. The tests read its numbers
 from the preregistration text. The run is refused, before any file is written, unless
@@ -37,6 +40,7 @@ from the preregistration text. The run is refused, before any file is written, u
 - CPU, logical cores, Windows build, Python, torch, numpy, neuraloperator, thread count and CUDA are those of the D5
   table;
 - the machine does not run on battery (a machine that does not say is accepted; the source is logged at every start);
+- 5 GB are free on the disk of the run directory (a run writes well under 1 GB);
 - `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` are 4 (section 6);
 - the backend's float32 and float64 neighbour graphs agree, without ties, for latent 16 and 24 on all
   five test sets. This is the survey the preregistration requires before the first fit, computed at every start.
@@ -85,6 +89,17 @@ One process at a time holds the directory.
 - **Digest of the resolution axis.** `decide_preregistered` asks for one digest under the name of a test set;
   `resolution_ood` has three lattices. Its digest is the SHA-256 of the canonical JSON of its members
   (`resolution_ood/n=16`, ...), which stand in the manifest too. The same rule holds for the other sets.
+
+## 4a. Crashes while nobody watches
+
+The budget is calendar time, so a crash at night costs the hours until somebody looks.
+- `--restarts N` runs the program as a child process and starts it again after 30 s, up to N times, when it ends without a result
+  (also when the interpreter itself dies). A refusal, an exhausted budget or failed runs are results and are not started again.
+  Checked on 2026-12-30 with `kill -9` in a training and in a measurement: three starts, complete, no problem found.
+- Windows refuses to replace a file that another program holds open, for instance a virus scanner for a moment (WinError 5, 32, 33). Checkpoints, steps
+  and the ledger try again for about 5 s (`retry_sharing_violation`). The engine's own `os.replace` (failure signatures) does not; there the
+  restart helps.
+- A reboot is not covered: start the same command by hand.
 
 ## 5. Failure and budget
 
@@ -137,15 +152,41 @@ torch's defaults, and a forward pass has no such addition. The report's `selecti
 `"grade": "preregistered"` under a DRAFT. Since 2026-12-30 the record carries `preregistration_status`, and the
 grade is `"preregistered"` only for `APPROVED <date>`, else `"draft"` (`spec/PHASE1_PROTOCOL_v1.md` section 5a).
 
+## 7a. Checking a directory afterwards
+
+`verify_run` reads the files of a run and trains, predicts and writes nothing. It reports every step file that is missing, edited or from another plan, mode or
+revision; a manifest that names other files; weights that training did not write; a test set evaluated before the selection and all training
+had ended, or finished twice; a step started after its budget; a clock that was set back; a selection, a decision or an `ood_loss` that does
+not follow from the raw numbers. A registered directory also needs the registered plan, T1 data, committed code and the approval. Every run ends
+with it. It cannot detect a directory that was fabricated as a whole.
+
+The registered branch itself had only been tested in parts. A test now runs mode `registered` from the data to the report on synthetic fields
+and recomputes its decisions.
+
+## 7b. Second bound
+
+Beside every record the decision file has `seed_sensitivity`: the five seed means, `seed_t_upper` (protocol section 4b) and what both rules would
+claim with it. No rule reads it.
+
+## 7c. What the design can find
+
+Both rules reduce to one comparison: GINO's upper bound against the baseline error at GINO's latency. That bar is known before any
+training (`scripts/oracles/phase1_design_oracle.py --part reach`, four runs on 2026-12-30, Linux container): 0.23 to 0.24 % for `id`, 0.06 to
+0.07 % for N = 64, 0.02 % for N = 128, 0.19 to 0.20 % for the torus. N = 16 is an edge case: GINO (17 to 50 ms) is about as slow as the slowest
+point of the baseline's front (16 to 17 ms) or slower. Inside the front the bar is 0.9 %; beyond it no rule makes a claim, so H0 is certain and
+says nothing about GINO's error. A few per cent of latency decide which. On the D5 machine the latencies differ; the other fronts are flat
+near these points, so their bars should move little. Measure it there (section 8).
+
 ## 8. Before the approval, on the D5 machine
 
 ```
 python scripts/run_phase1.py --check
+python scripts/oracles/phase1_design_oracle.py --part reach
 python scripts/run_phase1.py --mode rehearsal --output <DIR1>
 python scripts/run_phase1.py --mode rehearsal --scale full --output <DIR2>
 ```
 
-The third one measures what the 24 h budget has to hold; `step_seconds` of the report has it per step. It is
+The last one measures what the 24 h budget has to hold; `step_seconds` of the report has it per step. It is
 needed: the baseline has never been timed on the D5 machine. Estimate for the Linux container of 2026-12-30: 3.1 h
 for the five registered curves (pilot times of 2026-12-10), about 6.2 h for the upper bound (its two exact-start
 curves and the Richardson pairs cost about twice a registered curve), about 1 h for everything of GINO, together
@@ -163,6 +204,10 @@ training cost is measured by `scripts/oracles/gino_epoch_cost_synthetic.py --thr
 3. `ood_loss` is a difference of IQMs. The preregistration asks for the loss but names no formula; approve this one or name another.
 4. POD-ridge exists on the training lattice only. For N = 16, 64, 128 and the torus the report says so and
    names the exact map alone.
+
+5. Whether to run at all, and with which stop: section 7c, options A to C in `docs/PHASE1_D5_ANLEITUNG.md` section 1. Not implemented: a stop
+   for futility after the grid (recommended there).
+6. Whether a report may call an advantage robust when only the registered bound supports it (section 7b).
 
 ## 10. Claim boundary
 

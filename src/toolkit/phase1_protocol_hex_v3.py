@@ -64,6 +64,7 @@ __all__ = [
     "BootstrapSummary",
     "PairingError",
     "ood_loss",
+    "seed_t_upper",
     "paired_bootstrap_iqm",
     "PREREGISTERED_SEEDS",
     "PREREGISTERED_TEST_SAMPLES",
@@ -176,6 +177,8 @@ PREREGISTERED_IQM_PROPORTION = 0.25
 # Section 3 [D2] seeds 0-4 and [D3] 500 samples per test set: a summary over a
 # subset of seeds or samples is another statistic (Equalita R2-P2-1).
 PREREGISTERED_SEEDS = 5
+# 97.5 % quantile of Student's t with PREREGISTERED_SEEDS - 1 degrees of freedom.
+_T_975_DF4 = 2.7764451051977987
 PREREGISTERED_TEST_SAMPLES = 500
 # The wall times of a baseline point are those of the first 50 of the 500 test inputs
 # (owner decision 2026-12-29, preregistration section 8); the errors use all of them.
@@ -1551,6 +1554,24 @@ def paired_bootstrap_iqm(
             seed=int(seed), confidence=float(confidence), proportion=float(proportion),
         )
     return out
+
+
+def seed_t_upper(errors: Any) -> float:
+    """Upper 95 % bound of the mean error from a Student-t interval on the logarithms of the seed means (section 4b).
+
+    Second opinion on the registered bootstrap bound, which resamples five seeds and is too narrow when they
+    spread. The variance of the sample draw is added to the one between the seeds. No decision rule reads it.
+    """
+    table = _error_table(errors)[""]
+    if table.shape[0] != PREREGISTERED_SEEDS or table.shape[1] < 2:
+        raise ValueError(f"the t quantile is the one of {PREREGISTERED_SEEDS} seeds, and at least 2 samples are needed")
+    seeds = _finite_stat(np.mean, table, axis=1)
+    if np.any(seeds <= 0.0):
+        raise ValueError("every seed needs a positive mean error")
+    logs, samples = np.log(seeds), _finite_stat(np.mean, table, axis=0)
+    of_samples = np.var(samples, ddof=1) / samples.size / float(np.mean(samples)) ** 2
+    spread = math.sqrt(float(np.var(logs, ddof=1)) / logs.size + float(of_samples))
+    return math.exp(float(np.mean(logs)) + _T_975_DF4 * spread)
 
 
 def ood_loss(

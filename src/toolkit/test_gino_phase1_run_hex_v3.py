@@ -10,15 +10,19 @@ from __future__ import annotations
 import copy
 import dataclasses
 import importlib.util
+import hashlib
 import json
 import logging
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
@@ -27,6 +31,8 @@ import torch.nn as nn
 import gino_training_hex_v3 as gt
 import phase1_protocol_hex_v3 as pp
 import phase1_run_hex_v3 as pr
+import phase1_verify_hex_v3 as pv
+from checkpoint_integration_hex_v3 import AtomicCheckpointWriter, retry_sharing_violation
 from gino_adapter_hex_v3 import CONFIG_DIGEST_ATTR
 from heat_operator_task_hex_v3 import HeatOperatorTaskConfig
 from heat_operator_task_hex_v3 import generate_dataset as real_generate
@@ -181,6 +187,8 @@ class TestPreflight(_Base):
         for power in ("ac", "unknown"):
             self.assertEqual(self.check(path, {**env, "power": power}, rev), [])
         self.assertIn(pr.power_source(), ("ac", "battery", "unknown"))
+        self.assertRegex(self.check(path, {**env, "disk_free_bytes": 4.9e9}, rev)[0], "4.9 GB are free")
+        self.assertEqual(self.check(path, {**env, "disk_free_bytes": 5e9}, rev), [])
         self.assertRegex(self.check(path, env, rev, pin="0" * 16)[0], "SOURCES")
         self.assertRegex(self.check(path, env, rev, flips=None)[0], "no radius survey")
 
@@ -650,6 +658,10 @@ class TestDecisionShaped(_Base):
         object.__setattr__(run.plan, "mode", "registered")
         out = run._decision("resolution_ood", 16, run.load("manifest"), 1.0)
         self.assertEqual(out["record"]["grade"], "draft")
+        by_seed = out["seed_sensitivity"]
+        self.assertGreater(by_seed["seed_t_upper"], float(np.exp(np.mean(np.log(by_seed["seed_mean_rel_l2"])))))
+        self.assertEqual(set(by_seed["claims_with_seed_t_upper"]), {"equal_runtime", "equal_accuracy"})
+        self.check_verification_recomputes_the_decision(run, out)
         self.assertEqual(out["record"]["provenance"]["preregistration_status"], "DRAFT")
         self.assertEqual(set(out["break_even_queries"]), {"one_training_run", "selection_and_all_seeds"})
         self.assertIsNone(out["standing_against_linear_maps"]["pod_ridge"])
@@ -671,9 +683,68 @@ class TestDecisionShaped(_Base):
         with patch.object(run, "load", winning):
             won = json.loads(pr._json_bytes(run._decision("resolution_ood", 16, real("manifest"), 1.0)))
         self.assertEqual(won["record"]["verdict"], "advantage")
+        # The second bound has its own claims: seeds that spread can take the advantage away.
+        with patch.object(run, "load", winning), patch.object(pp, "seed_t_upper", return_value=1e9):
+            spread = run._decision("resolution_ood", 16, real("manifest"), 1.0)
+        self.assertEqual(spread["record"]["verdict"], "advantage")
+        self.assertEqual(set(spread["seed_sensitivity"]["claims_with_seed_t_upper"].values()), {False})
         self.assertIsInstance(won["break_even_queries"]["one_training_run"], int)
         self.assertGreaterEqual(won["break_even_queries"]["selection_and_all_seeds"],
                                 won["break_even_queries"]["one_training_run"])
+
+
+    def test_the_registered_branch_runs_as_a_whole_and_is_verified(self):
+        """Mode "registered" from the first step to the report, on synthetic fields: no model sees T1 data."""
+        plan = dataclasses.replace(_PLAN, final_seeds=(0, 1, 2, 3, 4), pairs=(("id", 32), ("resolution_ood", 16)),
+                                   test_samples=500, timed_samples=50, steps_grid=pp._DEFAULT_STEPS_GRID, epochs=1,
+                                   audit_samples=0, throughput_batch=100)
+        object.__setattr__(plan, "mode", "registered")
+        run = self.run_at(plan=plan)
+        run.data = pr.SyntheticData()
+
+        def curve(config, u0, truth, lattice):
+            points = pp.baseline_cost_accuracy_curve(config, u0[:1], truth[:1], lattice, refinements=(1, 2),
+                                                     protocol=pp.TimingProtocol(warmup=0, repeats=1))
+            registered = pp.TimingProtocol()
+            return tuple(dataclasses.replace(
+                p, sample_count=500, timed_samples=50, warmup=registered.warmup, repeats=registered.repeats,
+                timing_protocol_sha256=registered.digest()) for p in points)
+
+        with patch.object(pp, "registered_baseline_curve", curve), patch.object(pr, "preflight", lambda *a: []), \
+                patch.object(pr.Phase1Run, "_upper_bound", lambda *a: []):
+            report = run.execute()
+        self.assertEqual((report["status"], report["mode"]), ("complete", "registered"))
+        for key in ("id_n32", "resolution_ood_n16"):
+            self.assertIn(report["decisions"][f"decision/{key}"]["record"]["verdict"], ("H0", "advantage"))
+        self.assertEqual(set(report["ood_loss"]), {"resolution_ood_n16"})
+        checked = pv.verify_run(run.dir)
+        # Nothing is wrong but what makes this no registered result.
+        expected = ["plan.json is not the preregistered plan", "the run started under status DRAFT",
+                    "the run used synthetic-standard-normal data"]
+        self.assertEqual([p for p in checked["problems"] if "uncommitted" not in p], expected)
+        self.assertEqual(checked["decisions_recomputed"], 2)
+        path = run.dir / "steps/ood_loss.json"
+        body = json.loads(path.read_text(encoding="utf-8"))
+        body["result"]["resolution_ood_n16"]["loss"] += 1e-9
+        body["result_sha256"] = hashlib.sha256(pr._json_bytes(body["result"])).hexdigest()
+        path.write_bytes(pr._json_bytes(body))
+        self.assertIn("ood_loss: resolution_ood N=16 does not follow from the test errors",
+                      pv.verify_run(run.dir)["problems"])
+
+    def check_verification_recomputes_the_decision(self, run, out):
+        steps = {name: run.load(name) for name in run._steps_done()}
+        steps["decision/resolution_ood_n16"] = json.loads(pr._json_bytes(out))
+        seeds = list(range(5))
+        self.assertEqual(pv._decision(steps, "resolution_ood", 16, seeds), [])
+        for name, change in (("test/resolution_ood_n16_seed3", lambda r: r["rel_l2"].__setitem__(7, 0.5)),
+                             ("latency/resolution_ood_n16", lambda r: r["times_s"][0].__setitem__(0, 9.0)),
+                             ("test/resolution_ood_n16_seed3", lambda r: r["sample_ids"].reverse())):
+            forged = copy.deepcopy(steps)
+            change(forged[name])
+            with self.subTest(name=name):
+                self.assertEqual(len(pv._decision(forged, "resolution_ood", 16, seeds)), 1)
+        del steps["test/resolution_ood_n16_seed3"]
+        self.assertRegex(pv._decision(steps, "resolution_ood", 16, seeds)[0], "missing")
 
 
 @unittest.skipUnless(_HAS_BACKEND, "optional neuraloperator backend not installed")
@@ -700,6 +771,226 @@ class TestRealBackend(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(inside.returncode, 2)
         self.assertFalse((_ROOT / "x").exists())
+
+
+class TestVerifyAndStatus(_Base):
+    """A finished directory passes; every single edit of it is found."""
+
+    def finished(self) -> Path:
+        self.assertEqual(self.run_at().execute()["status"], "complete")
+        return self.tmp / "run"
+
+    def rewrite(self, path: Path, change, *, seal: bool = False) -> None:
+        body = json.loads(path.read_text(encoding="utf-8"))
+        change(body)
+        if seal:  # a forger who also renews the digest of the step
+            body["result_sha256"] = hashlib.sha256(pr._json_bytes(body["result"])).hexdigest()
+        path.write_bytes(pr._json_bytes(body))
+
+    def test_a_finished_run_passes_and_every_edit_is_found(self):
+        good = self.finished()
+        report = pv.verify_run(good)
+        self.assertEqual((report["problems"], report["complete"]), ([], True))
+        self.assertEqual(report["steps"], len(_PLAN.step_names()))
+
+        def edit_ledger(root, change):
+            rows = [json.loads(line) for line in (root / "ledger.jsonl").read_text().splitlines()]
+            (root / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in change(rows)))
+
+        def shifted_clock(rows):
+            for row in rows[10:]:
+                row["time"] -= 3600.0
+            return rows
+
+        def early_test(rows):
+            i = next(i for i, r in enumerate(rows) if r.get("step", "").startswith("test/"))
+            return [rows[0], rows[i], *rows[1:i], *rows[i + 1:]]
+
+        def late(rows):
+            row = next(r for r in rows if r["event"] == "training_started")
+            row["time"] -= 80 * 3600.0
+            return rows
+
+        test = "steps/test/id_n32_seed1.json"
+        cases = {
+            "edited after": lambda r: self.rewrite(r / test, lambda b: b["result"]["rel_l2"].__setitem__(0, 0.0)),
+            "not the file the manifest names": lambda r: self.rewrite(
+                r / test, lambda b: b["result"]["rel_l2"].__setitem__(0, 0.0), seal=True),
+            "another plan": lambda r: self.rewrite(r / test, lambda b: b.update(plan_sha256="0" * 64)),
+            "which the run does not record": lambda r: self.rewrite(r / test, lambda b: b.update(git_sha="0" * 40)),
+            "unreadable": lambda r: (r / test).write_text("{"),
+            "id_n32_seed1: missing": lambda r: (r / test).unlink(),
+            "the validation errors select": lambda r: self.rewrite(
+                r / "steps/selection.json",
+                lambda b: b["result"].update(selected=({"G1", "G2"} - {b["result"]["selected"]}).pop()), seal=True),
+            "weights of seed 1 are not": lambda r: (r / "weights/final_seed1.pt").write_bytes(
+                (r / "weights/final_seed0.pt").read_bytes()),
+            "weights of seed 0 are missing": lambda r: (r / "weights/final_seed0.pt").unlink(),
+            "weights of seed 0 are not": lambda r: (r / "weights/final_seed0.pt").write_bytes(b"x"),
+            "clock was set back": lambda r: edit_ledger(r, shifted_clock),
+            "before the training": lambda r: edit_ledger(r, early_test),
+            "started after the training budget": lambda r: edit_ledger(r, late),
+            "finished more than once": lambda r: edit_ledger(r, lambda rows: rows + [
+                next(x for x in rows if x["event"] == "step_finished")]),
+            "no start in the ledger": lambda r: edit_ledger(r, lambda rows: [
+                x for x in rows if x.get("step") != "data"]),
+            "ledger.jsonl is missing": lambda r: (r / "ledger.jsonl").unlink(),
+        }
+        for i, (message, forge) in enumerate(cases.items()):
+            with self.subTest(message=message):
+                copy_ = self.tmp / f"forged{i}"
+                shutil.copytree(good, copy_)
+                forge(copy_)
+                self.assertRegex("\n".join(pv.verify_run(copy_)["problems"]), message)
+        self.assertEqual(pv.verify_run(good)["problems"], [])
+
+    def test_a_registered_directory_needs_the_registered_plan_and_the_approval(self):
+        root = self.finished()
+        plan = json.loads((root / "plan.json").read_text())
+        plan["plan"]["mode"] = "registered"
+        (root / "plan.json").write_bytes(pr._json_bytes(plan))
+        problems = "\n".join(pv.verify_run(root)["problems"])
+        self.assertRegex(problems, "not the preregistered plan")
+        self.assertRegex(problems, "started under status DRAFT")
+
+    def test_the_status_of_a_running_a_crashed_and_a_finished_run(self):
+        with self.assertRaisesRegex(pr.Phase1RunError, "no plan.json"):
+            pr.run_status(self.tmp)
+        seen = []
+        curve = pr.Phase1Run._curve
+
+        def crash(run, *args):
+            seen.append(pr.run_status(run.dir))
+            raise _Crash
+
+        with patch.object(pr.Phase1Run, "_curve", crash), self.assertRaises(_Crash):
+            self.run_at().execute()
+        self.assertEqual(curve, pr.Phase1Run._curve)
+        self.assertEqual((seen[0]["current_step"], seen[0]["last_stop"]), ("baseline/id_n32", None))
+        self.assertLess(seen[0]["last_sign_of_life_min"], 1.0)
+        self.assertEqual(seen[0]["steps_total"], len(_PLAN.step_names()))
+        later = pr.run_status(self.tmp / "run", now=self.ledger()[0]["time"] + 30 * 3600.0)
+        self.assertAlmostEqual(later["phases"]["training"]["left_h"], 42.0, delta=0.1)
+        self.assertLess(later["phases"]["measurement"]["left_h"], 0.0)
+        report = self.run_at().execute()
+        after = pr.run_status(self.tmp / "run")
+        self.assertEqual((after["steps_done"], after["current_step"], after["last_stop"], after["starts"]),
+                         (after["steps_total"], None, "complete", 2))
+        self.assertEqual(sorted(report["steps_done"]), sorted(_PLAN.step_names()))
+        self.assertEqual(self.started()[:3], _PLAN.step_names()[:3])
+
+
+class TestSharingViolations(unittest.TestCase):
+    """Another program holds a file for a moment (virus scanner, indexer)."""
+
+    @staticmethod
+    def error(winerror=None):
+        exc = PermissionError(13, "denied")
+        if winerror is not None:
+            exc.winerror = winerror
+        return exc
+
+    def test_only_a_sharing_violation_is_tried_again_and_not_for_ever(self):
+        waits = []
+        action = Mock(side_effect=[self.error(5), self.error(32), "done"])
+        self.assertEqual(retry_sharing_violation(action, sleep=waits.append), "done")
+        self.assertEqual(waits, [0.01, 0.02])
+        action = Mock(side_effect=self.error(5))
+        with self.assertRaises(PermissionError):
+            retry_sharing_violation(action, sleep=waits.append)
+        self.assertEqual(action.call_count, 10)
+        for exc in (self.error(), self.error(1224), FileNotFoundError()):
+            action = Mock(side_effect=exc)
+            with self.assertRaises(type(exc)):
+                retry_sharing_violation(action, sleep=waits.append)
+            self.assertEqual(action.call_count, 1)
+
+    def test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # On Windows a file that Python holds open cannot be replaced (WinError 5); elsewhere it can.
+            target = Path(tmp) / "resume_last.pt"
+            AtomicCheckpointWriter.save_torch_payload_atomic(target, {"step": 1})
+            held = open(target, "rb")
+            timer = threading.Timer(0.2, held.close)
+            timer.start()
+            AtomicCheckpointWriter.save_torch_payload_atomic(target, {"step": 2})
+            timer.join()
+            self.assertEqual(torch.load(target, weights_only=True)["step"], 2)
+
+            replace, failures = os.replace, [self.error(32), self.error(5)]
+
+            def flaky(source, destination):
+                if failures:
+                    raise failures.pop()
+                replace(source, destination)
+
+            with patch.object(os, "replace", flaky):
+                pr._publish(Path(tmp) / "step.json", b"{}")
+                failures += [self.error(33)]
+                AtomicCheckpointWriter.save_torch_payload_atomic(target, {"step": 3})
+            self.assertEqual(((Path(tmp) / "step.json").read_bytes(), failures), (b"{}", []))
+            self.assertEqual(torch.load(target, weights_only=True)["step"], 3)
+
+            opened = [self.error(32)]
+
+            def busy(*args, **kwargs):
+                if opened:
+                    raise opened.pop()
+                return open(*args, **kwargs)
+
+            run = pr.Phase1Run(tmp, _PLAN)
+            with patch.object(pr, "open", busy, create=True):
+                run.log("start")
+            self.assertEqual((len(run.events("start")), opened), (1, []))
+
+
+class TestSupervisor(unittest.TestCase):
+    def setUp(self) -> None:
+        spec = importlib.util.spec_from_file_location("run_phase1_cli", _ROOT / "scripts" / "run_phase1.py")
+        self.cli = importlib.util.module_from_spec(spec)
+        path = list(sys.path)
+        self.addCleanup(lambda: sys.path.__setitem__(slice(None), path))
+        spec.loader.exec_module(self.cli)
+
+    def codes(self, *codes, argv=("--mode", "rehearsal", "--restarts", "2", "--output", "/x")):
+        calls = []
+
+        def run(command):
+            calls.append(command[2:])
+            return subprocess.CompletedProcess(command, codes[len(calls) - 1])
+
+        with patch.object(self.cli.subprocess, "run", run), patch.object(self.cli.time, "sleep", lambda s: None):
+            return self.cli.main(list(argv)), calls
+
+    def test_a_death_is_restarted_and_a_result_or_refusal_is_not(self):
+        code, calls = self.codes(5, -11, 0)
+        self.assertEqual((code, len(calls)), (0, 3))
+        self.assertEqual(calls[0], ["--mode", "rehearsal", "--output", "/x"])
+        self.assertEqual(self.codes(0, argv=("--restarts=2", "--mode", "rehearsal", "--output", "/x"))[1], calls[:1])
+        self.assertEqual(self.codes(5, 5, 5)[0], 5)
+        for final in (0, 1, 2, 3, 4, 6):
+            self.assertEqual(self.codes(final), (final, calls[:1]))
+
+    def test_a_real_child_process_gets_the_arguments_and_its_refusal_comes_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            command = [sys.executable, str(_ROOT / "scripts" / "run_phase1.py"), "--restarts", "3",
+                       "--mode", "registered", "--output", str(Path(tmp) / "run")]
+            done = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stderr.count("[REFUSED]"), 1)
+
+    def test_a_run_whose_files_do_not_verify_is_not_reported_as_complete(self):
+        report = dict.fromkeys(("mode", "data", "reason", "failed_runs", "starts", "selection_seed_repeats_bitwise"))
+        report |= {"status": "complete", "step_seconds": {}}
+        for problems, code in (([], 0), (["edited"], 6)):
+            with patch.object(pr.Phase1Run, "execute", lambda run: report), \
+                    patch.object(pv, "verify_run", lambda path: {"problems": problems}):
+                self.assertEqual(self.cli.main(["--mode", "rehearsal"]), code)
+
+    def test_an_unexpected_error_is_told_apart_from_a_refusal(self):
+        for error, code in ((OSError("disk"), 5), (pr.Phase1RunError("no"), 1)):
+            with patch.object(pr.Phase1Run, "execute", side_effect=error):
+                self.assertEqual(self.cli.main(["--mode", "rehearsal"]), code)
 
 
 class TestStoredPointsRoundTrip(unittest.TestCase):
