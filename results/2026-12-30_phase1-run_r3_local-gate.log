@@ -1,0 +1,20 @@
+Phase 1 program, third round (spec/PHASE1_RUN_v1.md 1.2): what can the run find, and does it survive three days alone. Gate, 2026-12-30
+Code under test: commit 321dd0a (the later commit adds this log). The preregistration is a DRAFT; no model was fit, tuned or evaluated on T1
+data. T1 functions were used for the solver only, on pilot ids from 900000. Linux container, 4 CPUs, Python 3.12.3, torch 2.6.0, numpy 2.5.3.
+
+A. Local: 49 of 49 test modules exit 0 (one process each, four at a time), 2412 tests run; discovery counts 2419. Engine gate exit 0, ruff 0 findings,
+   verify_sources 79 + 24 + 38 PASS, ci_local --check-parity 67 commands, 0 findings.
+B. Mutants: 48 of this program, the grade, ood_loss, the second bound and the file retry: 48 killed by the named tests (18 of them new), before two
+   line breaks in scripts/mutation_probe.py and the --part front of the design oracle. The other 806 were not repeated.
+C. GitHub on 7cece8b: 7 of 7 checks success, Windows included. 321dd0a changes one oracle and documents.
+D. Crash test by hand: rehearsal with --restarts 3, `kill -9` in train/G1 and in the measurement of id: three starts, complete, 45 of 45 steps, --verify no problem.
+E. Error to beat (phase1_design_oracle.py --part reach; the fourth run is the stored JSON). GINO ms, end of the baseline front ms, configurations inside:
+   id N=32     32.1-49.5 / 49.7 / 8    33.5-65.1 / 51.2 / 7    32.5-53.5 / 70.2 / 8    34.0-51.7 / 48.6 / 3    bar 0.23-0.24 %
+   N=16        17.6-31.1 / 16.7 / 0    16.8-49.7 / 16.2 / 0    16.9-32.0 / 17.2 / 2    17.1-47.9 / 17.4 / 1    bar 0.90 %
+   N=64        all inside, bar 0.060-0.068 %;  N=128 all inside, bar 0.018-0.020 %
+   torus N=32  8, 7 (125.8 ms against 92.1), 8, 8 inside, bar 0.19-0.20 %
+   Runs 1 and 2 timed the baseline on two inputs (N=128: one), runs 3 and 4 on one. A registered run takes 50 inputs and 10 repeats.
+F. Refuted on the way: (1) "N = 16 cannot be won": true in runs 1 and 2, not in 3 and 4; it is an edge case. (2) k = 4 extends the front: no, not on
+   any of the three lattices. Steps 128 and 256 do (results/2026-12-30_phase1-design_front.json); proposed to the owner, not implemented.
+G. Registered bound too low (nominal 2.5 %): 2.1 to 12.7 % depending on the seeds, results/2026-12-30_phase1-design_interval.json.
+Not run: anything on the D5 machine; the full-shape rehearsal for N = 64 and 128; the restart after a crash on Windows (its parts are tested there).
