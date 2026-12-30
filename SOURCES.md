@@ -1440,3 +1440,5 @@
 | CA32FA41B1E3B656 | 2026-12-30 14:03 | spec | in-repo derived, 2026-12-30: grade and preregistration_status: PHASE1_PROTOCOL_v1.md |
 | 42B97F2828FB8562 | 2026-12-30 13:55 | scripts | in-repo derived, command line of the Phase 1 program: run_phase1.py |
 | A5B0B066CFD5CB03 | 2026-12-30 14:03 | scripts | 19 mutants for the Phase 1 program and the grade: mutation_probe.py |
+| 709716F2291961EA | 2026-12-30 15:11 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| 4C33D5BED52E2CF0 | 2026-12-30 15:17 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |

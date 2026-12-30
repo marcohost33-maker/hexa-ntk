@@ -33,7 +33,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   verschiedene Thread-Zahlen gehabt. (3) Der Runner ueberspringt einen Schritt mit nicht endlichem Verlust und laeuft weiter; die
   Vorregistrierung zaehlt so einen Lauf als gescheitert, das Programm bricht ihn jetzt ab. (4) Fuer die Aufloesungsachse war offen,
   welcher Digest unter ihrem Namen im Manifest steht (drei Gitter); jetzt festgelegt.
-  _Offen fuer den Owner:_ `spec/PHASE1_RUN_v1.md` Abschnitt 9 (Kalenderzeit oder aktive Zeit im Budget; Nachbarsuche in der Latenz).
+  _Offen fuer den Owner:_ `spec/PHASE1_RUN_v1.md` Abschnitt 9 (Kalenderzeit oder aktive Zeit im Budget; ob 24 h fuer die
+  Messungen auf der D5-Maschine reichen: der Vergleichsloeser wurde dort nie gemessen, hier hochgerechnet 10 bis 11 h).
+  _Widerlegt:_ die Vermutung, GINOs Latenz bestehe vor allem aus der Nachbarsuche; gemessen sind 3 bis 8 %.
   _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-rehearsal_full-n32.json`; 19 neue Mutanten.
 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:

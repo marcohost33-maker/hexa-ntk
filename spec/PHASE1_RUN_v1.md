@@ -91,7 +91,8 @@ One process at a time holds the directory.
 
 - GINO's timed call takes one `u0` as a float64 NumPy row and returns a NumPy row: conversion to float32,
   neighbour search and forward pass. The node and latent coordinates are built before, as the baseline's lattice is.
-  The model is the first final seed. `predict_gino_median_s` gives the same weights through the checking
+  The search runs in every call (the backend's default); it is 3 to 8 % of the call (N = 16 to 128, both ends of
+  the grid, measured 2026-12-30), so a precomputed graph would change little. The model is the first final seed. `predict_gino_median_s` gives the same weights through the checking
   adapter call, for context.
 - `torch.set_num_threads` does not reach NumPy's OpenBLAS (measured 2026-12-30: torch 3, OpenBLAS stays at 4).
   The baseline is NumPy. Without the variables above it would run with OpenBLAS's own default on the D5 machine
@@ -111,14 +112,21 @@ python scripts/run_phase1.py --mode rehearsal --output <DIR1>
 python scripts/run_phase1.py --mode rehearsal --scale full --output <DIR2>
 ```
 
-The third one measures what the 24 h budget has to hold; `step_seconds` of the report has it per step. The
+The third one measures what the 24 h budget has to hold; `step_seconds` of the report has it per step. It is
+needed: the baseline has never been timed on the D5 machine. Estimate for the Linux container of 2026-12-30: 3.1 h
+for the five registered curves (pilot times of 2026-12-10), about 6.2 h for the upper bound (its two exact-start
+curves and the Richardson pairs cost about twice a registered curve), about 1 h for everything of GINO, together
+10 to 11 h. The budget holds up to a machine about 2.3 times slower; in training the D5 machine was 2.3 to 5 times
+slower than such a container (18 s against 7.6 s and 6.5 s against 1.3 s per 100 samples, batch 20, G7 and G1). What a
+decision needs takes about 3.5 h of it. The rehearsal overstates the registered curves by about 1.5: white noise needs
+more CG iterations than the smooth fields of T1. `--max-n 32` leaves the two expensive lattices out (67 minutes here). The
 training cost is measured by `scripts/oracles/gino_epoch_cost_synthetic.py --threads 4 --batch-size 10`, not here.
 
 ## 9. Open for the owner
 
 1. Budget: calendar time (implemented) or active time only.
-2. Latency: the neighbour graph is searched again in every call (implemented; the backend's default). Whether a
-   precomputed graph would be the fairer cost of a fixed mesh is not decided by the text.
+2. The 24 h of the measurement budget on the D5 machine: measure first (section 8). If they do not hold, the
+   upper bound of the solver is what is lost; the owner can raise the budget before the approval, not after.
 3. POD-ridge exists on the training lattice only. For N = 16, 64, 128 and the torus the report says so and
    names the exact map alone.
 
