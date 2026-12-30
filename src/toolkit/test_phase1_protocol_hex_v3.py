@@ -4048,5 +4048,52 @@ class TestIssue82Residuals(unittest.TestCase):
         self.assertIn("10.1214/07-AOAS122", spec)
 
 
+
+class TestOodLoss(unittest.TestCase):
+    """spec/PHASE1_PROTOCOL_v1.md section 4a."""
+
+    def setUp(self):
+        rng = np.random.default_rng(3)
+        self.ref, self.new = rng.uniform(0.1, 0.2, (5, 12)), rng.uniform(0.1, 0.4, (5, 12))
+        self.ids = list(range(100, 112))
+
+    def test_a_constant_shift_has_no_uncertainty_when_paired(self):
+        out = pp.ood_loss(self.ref, self.ref + 0.25, reference_ids=self.ids, shifted_ids=self.ids, n_resamples=200)
+        self.assertTrue(out["paired_by_sample_id"])
+        for key in ("loss", "low", "high"):
+            self.assertAlmostEqual(out[key], 0.25, places=13)
+        alone = pp.ood_loss(self.ref, self.ref + 0.25, reference_ids=self.ids, shifted_ids=range(500, 512),
+                            n_resamples=200)
+        self.assertFalse(alone["paired_by_sample_id"])
+        self.assertGreater(alone["high"] - alone["low"], 1e-3)
+
+    def test_the_interval_is_the_one_of_a_plain_loop(self):
+        for shifted_ids in (self.ids, list(range(500, 512))):
+            with self.subTest(paired=shifted_ids == self.ids):
+                out = pp.ood_loss(self.ref, self.new, reference_ids=self.ids, shifted_ids=shifted_ids,
+                                  n_resamples=50, seed=4)
+                rng = pp._rng(4)
+                rows, cols = rng.integers(0, 5, (50, 5)), rng.integers(0, 12, (50, 12))
+                other = cols if shifted_ids == self.ids else rng.integers(0, 12, (50, 12))
+                stats = [pp.interquartile_mean([self.new[s][c2].mean() for s in r])
+                         - pp.interquartile_mean([self.ref[s][c1].mean() for s in r])
+                         for r, c1, c2 in zip(rows, cols, other)]
+                np.testing.assert_allclose([out["low"], out["high"]], np.percentile(stats, [2.5, 97.5]), rtol=1e-12)
+
+    def test_the_points_are_the_ones_of_the_decision_statistic_and_a_gain_keeps_its_sign(self):
+        out = pp.ood_loss(self.new, self.ref, reference_ids=self.ids, shifted_ids=self.ids, n_resamples=10)
+        both = pp.paired_bootstrap_iqm({"a": self.new, "b": self.ref}, sample_ids={"a": self.ids, "b": self.ids},
+                                       n_resamples=10)
+        self.assertEqual((out["reference_iqm"], out["shifted_iqm"]), (both["a"].point, both["b"].point))
+        self.assertLess(out["loss"], 0.0)
+
+    def test_half_paired_ids_and_other_seeds_are_refused(self):
+        for ids in (self.ids[::-1], list(range(105, 117))):
+            with self.subTest(ids=ids), self.assertRaises(pp.PairingError):
+                pp.ood_loss(self.ref, self.new, reference_ids=self.ids, shifted_ids=ids)
+        with self.assertRaisesRegex(ValueError, "seeds"):
+            pp.ood_loss(self.ref, self.new[:4], reference_ids=self.ids, shifted_ids=self.ids)
+
+
 if __name__ == "__main__":
     unittest.main()

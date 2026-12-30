@@ -1442,3 +1442,13 @@
 | A5B0B066CFD5CB03 | 2026-12-30 14:03 | scripts | 19 mutants for the Phase 1 program and the grade: mutation_probe.py |
 | 709716F2291961EA | 2026-12-30 15:11 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
 | 4C33D5BED52E2CF0 | 2026-12-30 15:17 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| 6EEB2D8C2573FDAE | 2026-12-30 17:03 | src/toolkit | in-repo derived, runs Phase 1 end to end (spec/PHASE1_RUN_v1.md): phase1_run_hex_v3.py |
+| 01E8737BCC4FF087 | 2026-12-30 17:04 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
+| 47508A7DBA2BDE77 | 2026-12-30 17:03 | src/toolkit | ood_loss; the grade of a decision follows the status line of the preregistration: phase1_protocol_hex_v3.py |
+| 3253D3A4EFA5F6BD | 2026-12-30 17:03 | src/toolkit | tests of the grade and of the status line: test_phase1_protocol_hex_v3.py |
+| 8CF2E526080FF684 | 2026-12-30 17:11 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| D2995547ECEF3EDA | 2026-12-30 17:11 | spec | in-repo derived, 2026-12-30: grade and preregistration_status: PHASE1_PROTOCOL_v1.md |
+| BDC1F840291F319C | 2026-12-30 17:03 | scripts | in-repo derived, command line of the Phase 1 program: run_phase1.py |
+| 0DE6586B65F99CAF | 2026-12-30 17:10 | scripts | 29 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |
+| A9718588A7A8EF7C | 2026-12-30 17:11 | src/toolkit | the negative control names its step exactly: test_ci_parity.py |
+| 924F648F9C00E0A0 | 2026-12-30 17:08 | scripts | commands of phase1-windows.yml: ci_local.py |

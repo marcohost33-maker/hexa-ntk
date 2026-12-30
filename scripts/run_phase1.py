@@ -2,7 +2,7 @@
 """Run, continue or check Phase 1 (contract: ``spec/PHASE1_RUN_v1.md``).
 
     python scripts/run_phase1.py --check                         # what still blocks the registered run
-    python scripts/run_phase1.py --mode rehearsal --output DIR   # every stage on synthetic tensors, minutes
+    python scripts/run_phase1.py --mode rehearsal                # every stage on synthetic tensors, minutes
     python scripts/run_phase1.py --mode rehearsal --scale full --output DIR   # registered measurement shapes
     python scripts/run_phase1.py --mode registered --output DIR  # refused until the text is APPROVED
 
@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 _THREADS = 4  # preregistration section 8, D5
@@ -54,28 +55,41 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--mode", choices=("rehearsal", "registered"))
     parser.add_argument("--scale", choices=("tiny", "full"), help="rehearsal only (default: tiny)")
-    parser.add_argument("--max-n", type=int, choices=(32, 64, 128), help="rehearsal only: largest test lattice")
-    parser.add_argument("--output", type=Path, help="run directory (new, or one to continue)")
+    parser.add_argument("--max-n", type=int, choices=(32, 64, 128),
+                        help="rehearsal only: largest test lattice (default: 32 for tiny, 128 for full)")
+    parser.add_argument("--output", type=Path,
+                        help="run directory (new, or one to continue); a rehearsal without it uses a temporary one")
+    parser.add_argument("--deviation", metavar="REASON",
+                        help="continue a run with changed code; the reason is recorded in the run and its manifest")
     parser.add_argument("--check", action="store_true", help="list what blocks the registered run and stop")
     args = parser.parse_args(argv)
     if args.check:
         plan = run.registered_plan()
         torch.set_num_threads(plan.threads)
-        problems = run.preflight(plan, run.environment_record(), pp.source_revision(_REPO), radius_flips)
+        environment = {**run.environment_record(), "power": run.power_source()}
+        problems = run.preflight(plan, environment, pp.source_revision(_REPO), radius_flips)
         print("\n".join(f"[BLOCKED] {p}" for p in problems) or "[READY] nothing blocks the registered run")
         return 1 if problems else 0
-    if args.mode is None or args.output is None:
-        parser.error("--mode and --output are required (or --check)")
+    if args.mode is None or (args.output is None and args.mode == "registered"):
+        parser.error("--mode is required (or --check), and --output for a registered run")
     if args.mode == "registered":
         if args.scale or args.max_n:
             parser.error("--scale and --max-n are for rehearsals; the registered plan is fixed")
         plan = run.registered_plan()
     else:
-        plan = run.rehearsal_plan(args.scale or "tiny", max_n=args.max_n or 128)
+        scale = args.scale or "tiny"
+        plan = run.rehearsal_plan(scale, max_n=args.max_n or {"tiny": 32, "full": 128}[scale])
+    if args.output is None:
+        with tempfile.TemporaryDirectory() as tmp:
+            return _run(plan, Path(tmp) / "run", args.deviation)
     if args.output.resolve().is_relative_to(_REPO):
         parser.error("--output must lie outside the repository (it would make the work tree dirty)")
+    return _run(plan, args.output, args.deviation)
+
+
+def _run(plan: run.Phase1Plan, output: Path, deviation: str | None) -> int:
     try:
-        report = run.Phase1Run(args.output, plan, radius_flips=radius_flips,
+        report = run.Phase1Run(output, plan, radius_flips=radius_flips, deviation=deviation,
                                progress=lambda line: print(line, file=sys.stderr, flush=True)).execute()
     except run.Phase1RunError as exc:
         print(f"[REFUSED] {exc}", file=sys.stderr)

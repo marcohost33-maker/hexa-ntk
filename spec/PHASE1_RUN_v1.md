@@ -1,11 +1,12 @@
 # PHASE1_RUN_v1 — the program that runs Phase 1
 
-**Version:** 1.0 (2026-12-30)
+**Version:** 1.1 (2026-12-30: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
 **Status:** PROPOSED. Execution code only. It changes no rule, threshold, set or number of
 `spec/PREREGISTRATION_PHASE1_v1.md`, and it refuses the registered run while that text is a DRAFT.
 **Implementation:** `src/toolkit/phase1_run_hex_v3.py`, command line `scripts/run_phase1.py`.
-**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 18 mutants in `scripts/mutation_probe.py`
-(a 19th for the grade of section 7).
+**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 25 mutants in `scripts/mutation_probe.py`
+(another for the grade of section 7, three for `ood_loss`); CI runs them on Linux and, in `phase1-windows.yml`, on Windows with the
+versions of the D5 table.
 **Depends on:** `spec/PHASE1_PROTOCOL_v1.md` (timing, curves, rules, manifest),
 `spec/GINO_TRAINING_PHASE1_v1.md` (training), `spec/HEAT_OPERATOR_TASK_v1.md` (data, metrics),
 `spec/SPECTRAL_AUDIT_v1.md` (audit).
@@ -20,7 +21,8 @@ run and the continuation after a crash were left to whoever starts about 50 hour
 
 ```
 python scripts/run_phase1.py --check                                       # what blocks the registered run
-python scripts/run_phase1.py --mode rehearsal --output DIR                 # every stage, small, minutes
+python scripts/run_phase1.py --mode rehearsal                              # every stage, small, minutes (temporary directory)
+python scripts/run_phase1.py --mode rehearsal --max-n 128 --output DIR     # the same on every test lattice
 python scripts/run_phase1.py --mode rehearsal --scale full --output DIR    # registered shapes of the measurement stage
 python scripts/run_phase1.py --mode registered --output DIR                # after the approval only
 ```
@@ -32,18 +34,22 @@ The same command with the same directory continues. Exit codes: 0 complete, 1 re
 from the preregistration text. The run is refused, before any file is written, unless
 - the status line reads `APPROVED <date>` and the last SOURCES.md row pins these bytes;
 - the work tree is clean;
-- CPU, Python, torch, numpy, neuraloperator, thread count and CUDA are those of the D5 table;
+- CPU, logical cores, Windows build, Python, torch, numpy, neuraloperator, thread count and CUDA are those of the D5
+  table;
+- the machine does not run on battery (a machine that does not say is accepted; the source is logged at every start);
 - `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` are 4 (section 6);
 - the backend's float32 and float64 neighbour graphs agree, without ties, for latent 16 and 24 on all
   five test sets. This is the survey the preregistration requires before the first fit, computed at every start.
 
-Not read: RAM and the Windows build of the D5 table.
+Not read: the RAM of the D5 table. While it works, the program keeps Windows from idle sleep, because the budget is calendar
+time. A closed lid, the power button and an update restart are not covered; switch those off before a run of three days.
 
 **Rehearsal** runs the same code on synthetic tensors (preregistration lines 14-15): inputs and targets are
 independent standard-normal fields, so there is nothing of T1 to learn. One step uses T1 functions: the
 solver curve from the exact initial condition needs mode coefficients. It takes pilot ids from 900000 on,
 outside every registered range, and no model sees them. Every step file carries `"mode": "rehearsal"`, and
-no verdict is written, because a rehearsal that looks like a result is a known way to a false one.
+no verdict is written, because a rehearsal that looks like a result is a known way to a false one. The bytes a
+registered run would store are still built, so a value that cannot be stored fails in the rehearsal.
 
 ## 3. Order
 
@@ -54,7 +60,12 @@ no verdict is written, because a rehearsal that looks like a result is a known w
 3. `train/final_seed0` ... `4`. Seed 0 is trained again, as the text says; the report states whether its weights
    equal those of the selection run bit for bit.
 4. `test/<set>_n<N>_seed<s>`: only now is a model applied to a test set.
-5. `latency`, `baseline`, `comparator` per set, then `manifest`, then `decision` per set.
+5. `latency`, `baseline`, `comparator`, `latency_after` per set, then `manifest`, then `decision` per set, then `ood_loss`.
+   - `latency_after` times GINO's first 10 inputs again after the baseline. The baseline takes minutes to hours, and
+     execution order alone can shift results (Duplyakin et al., USENIX ATC 2023: thermal throttling is one cause). The decision
+     file reports the ratio and what both rules would claim with it. No rule reads it; the registered latency is the first one.
+   - The torus decision stands next to 0.543 and 0.341, as section 2 of the preregistration asks.
+   - `ood_loss` answers the secondary question of its section 1 (`spec/PHASE1_PROTOCOL_v1.md` section 4a).
 6. Secondary: `throughput`, spectral audit of the baseline (every registered step count, base point 0; the
    solver is linear) and of every seed, and last the upper bound of the solver (`upper_bound`).
 
@@ -86,6 +97,15 @@ One process at a time holds the directory.
   included. This is the strict reading of "wall-clock"; the owner may choose active time before the approval
   (section 9). The training budget is checked before every batch, the measurement budget before every step, so
   a measurement step can overrun by its own length. An exhausted budget stays exhausted.
+
+## 5a. Changed code
+
+A defect found after days of training must not cost the training, and must not be repaired silently either. Another git
+revision is refused, unless the start gives `--deviation "reason"`. Then plan, data, machine and preregistration must still be
+the same, finished steps stay as they are, and the ledger, the report and the manifest name the reason, both revisions and the
+steps that existed. Every step file names the revision that computed it. Whether the change could have altered an earlier step
+is not something the program can judge: section 7 of the preregistration asks for the entry in `results/` with a reason
+before the numbers are reported.
 
 ## 6. Latency and threads
 
@@ -127,7 +147,8 @@ training cost is measured by `scripts/oracles/gino_epoch_cost_synthetic.py --thr
 1. Budget: calendar time (implemented) or active time only.
 2. The 24 h of the measurement budget on the D5 machine: measure first (section 8). If they do not hold, the
    upper bound of the solver is what is lost; the owner can raise the budget before the approval, not after.
-3. POD-ridge exists on the training lattice only. For N = 16, 64, 128 and the torus the report says so and
+3. `ood_loss` is a difference of IQMs. The preregistration asks for the loss but names no formula; approve this one or name another.
+4. POD-ridge exists on the training lattice only. For N = 16, 64, 128 and the torus the report says so and
    names the exact map alone.
 
 ## 10. Claim boundary
@@ -135,4 +156,5 @@ training cost is measured by `scripts/oracles/gino_epoch_cost_synthetic.py --thr
 - The program guards one directory. A second registered run in another directory is possible and would be a
   deviation; nothing here detects it.
 - Files can be fabricated together with their digests (`authenticity: unattested`, protocol section 5a).
+- `latency_after` compares two moments. It does not show what happened between them, and it does not time the baseline twice.
 - A rehearsal shows that the path runs and what it costs, nothing about GINO's accuracy.

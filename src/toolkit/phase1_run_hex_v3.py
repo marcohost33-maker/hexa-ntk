@@ -37,13 +37,16 @@ __all__ = [
     "REGISTERED_MACHINE",
     "SyntheticData",
     "T1Data",
+    "TORUS_REFERENCES",
     "environment_record",
+    "power_source",
     "preflight",
     "registered_plan",
     "rehearsal_plan",
 ]
 
 import contextlib
+import ctypes
 import dataclasses
 import hashlib
 import importlib.metadata
@@ -95,6 +98,7 @@ _SPLIT_SEED = 0
 _VAL_FRACTION = 0.1
 # Test predictions use small batches: a batch of 100 at N = 128 needs about 3 GiB.
 _EVAL_BATCH = 10
+_DRIFT_SAMPLES = 10
 _THREAD_VARIABLES = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 # Ids outside every registered range: solver-only input of a rehearsal's exact-start curve.
 _PILOT_FIRST_ID = 900_000
@@ -142,6 +146,8 @@ REGISTERED_GRID: Tuple[GridEntry, ...] = tuple(
 #: Preregistration section 8, D5 machine table: what this process can read about itself.
 REGISTERED_MACHINE: Mapping[str, Any] = {
     "cpu": "Intel(R) Core(TM) i5-1035G1 CPU @ 1.00GHz",
+    "cpu_count": 8,
+    "os": "Windows 10.0.26200",
     "python": "3.12.10",
     "torch": "2.6.0+cpu",
     "neuraloperator": "2.0.0",
@@ -149,6 +155,10 @@ REGISTERED_MACHINE: Mapping[str, Any] = {
     "threads": 4,
     "cuda": False,
 }
+
+#: Preregistration section 2: mean rel_l2 of exact heat flow with another boundary on the torus test
+#: distribution. Reported next to the torus result; references, no thresholds.
+TORUS_REFERENCES: Mapping[str, float] = {"zero_boundary_values": 0.543, "no_flux": 0.341}
 
 _REGISTERED_PAIRS: Tuple[Tuple[str, int], ...] = tuple(
     (name, n) for name, (_, lattices, _) in pp.PREREGISTERED_TEST_SETS.items() for n in lattices)
@@ -222,13 +232,14 @@ def registered_plan() -> Phase1Plan:
 
 
 def rehearsal_plan(scale: str = "tiny", *, max_n: int = 128) -> Phase1Plan:
-    """A plan for synthetic data. ``tiny``: minutes, every stage. ``full``: the registered shapes of
-    the measurement stage (its cost on this machine), training cut to one epoch on 100 samples."""
+    """A plan for synthetic data. ``tiny``: every stage on few samples, minutes at ``max_n = 32``.
+    ``full``: the registered shapes of the measurement stage (its cost on this machine), training cut
+    to one epoch on 100 samples."""
     pairs = tuple(p for p in _REGISTERED_PAIRS if p[1] <= max_n)
     if scale == "tiny":
         small = tuple(dataclasses.replace(g, width=8, n_layers=1) for g in REGISTERED_GRID[:4:3])
         return Phase1Plan(mode="rehearsal", grid=small, epochs=2, train_pool=40, final_seeds=(0, 1),
-                          pairs=tuple(p for p in pairs if p[1] <= 32), test_samples=6, timed_samples=2,
+                          pairs=pairs, test_samples=6, timed_samples=2,
                           steps_grid=(1, 2, 4), throughput_batch=3, audit_samples=1)
     if scale == "full":
         return Phase1Plan(mode="rehearsal", grid=REGISTERED_GRID, epochs=1, train_pool=100, pairs=pairs)
@@ -318,12 +329,49 @@ def environment_record() -> Dict[str, Any]:
         backend = "absent"
     return {
         "cpu": _cpu_name(), "platform": platform.platform(), "cpu_count": os.cpu_count(),
+        "os": f"{platform.system()} {platform.version()}",
         "python": platform.python_version(), "torch": str(torch.__version__), "numpy": str(np.__version__),
         "neuraloperator": backend, "cuda": bool(torch.cuda.is_available()), "threads": torch.get_num_threads(),
         # torch.set_num_threads does not reach NumPy's OpenBLAS (measured 2026-12-30), and the
         # baseline is NumPy: the two follow one thread policy only through these variables.
         "thread_env": {name: os.environ.get(name) for name in _THREAD_VARIABLES},
     }
+
+
+def power_source() -> str:
+    """``"ac"``, ``"battery"`` or ``"unknown"`` (a desktop, a container, a machine that does not say)."""
+    if sys.platform == "win32":
+        status = (ctypes.c_ubyte * 12)()  # SYSTEM_POWER_STATUS; the first byte is ACLineStatus
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+            return "unknown"
+        return {0: "battery", 1: "ac"}.get(status[0], "unknown")
+    online = []
+    for supply in Path("/sys/class/power_supply").glob("*"):
+        try:
+            if (supply / "type").read_text().strip() == "Mains":
+                online.append((supply / "online").read_text().strip())
+        except OSError:
+            continue
+    return "unknown" if not online else "ac" if "1" in online else "battery"
+
+
+@contextlib.contextmanager
+def _keep_awake() -> Iterator[bool]:
+    """Windows: no idle sleep while the run works. Yields whether that is in force.
+
+    The budget is calendar time, so a laptop that falls asleep loses it. A closed lid, the power
+    button and an update restart are the user's settings and are not covered.
+    """
+    if sys.platform != "win32":
+        yield False
+        return
+    call = ctypes.windll.kernel32.SetThreadExecutionState
+    call.argtypes, call.restype = [ctypes.c_uint], ctypes.c_uint
+    active = call(0x80000001) != 0  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    try:
+        yield active
+    finally:
+        call(0x80000000)  # ES_CONTINUOUS alone clears the request
 
 
 def _sources_pin(path: Path) -> Optional[str]:
@@ -365,6 +413,8 @@ def preflight(
     for key, expected in REGISTERED_MACHINE.items():
         if environment.get(key) != expected:
             problems.append(f"D5 {key}: registered {expected!r}, here {environment.get(key)!r}")
+    if environment.get("power") == "battery":
+        problems.append("the machine runs on battery: its clock rate, and with it every latency, differs")
     for name, value in environment["thread_env"].items():
         if value != str(plan.threads):
             problems.append(f"{name} must be {plan.threads} before NumPy is imported, is {value!r}")
@@ -465,6 +515,7 @@ class Phase1Run:
         radius_flips: Optional[Callable[[GinoPhase1Config, str, int], int]] = None,
         clock: Callable[[], float] = time.time,
         progress: Callable[[str], None] = lambda line: None,
+        deviation: Optional[str] = None,
     ) -> None:
         self.dir = Path(directory).resolve()
         self.plan = plan
@@ -472,6 +523,8 @@ class Phase1Run:
         self.radius_flips = radius_flips
         self.clock = clock
         self.progress = progress
+        self.deviation = deviation
+        self.git_sha = ""
         self.plan_sha256 = ""
         self._sets: Dict[Any, Dict[str, Any]] = {}
 
@@ -526,7 +579,7 @@ class Phase1Run:
         result = json.loads(_json_bytes(compute()))
         _publish(self._step_path(name), _json_bytes({
             "schema": _STEP_SCHEMA, "mode": self.plan.mode, "data": self.data.kind, "step": name,
-            "plan_sha256": self.plan_sha256, "result": result,
+            "plan_sha256": self.plan_sha256, "git_sha": self.git_sha, "result": result,
             "result_sha256": hashlib.sha256(_json_bytes(result)).hexdigest()}))
         self.log("step_finished", step=name)
         return result
@@ -557,7 +610,9 @@ class Phase1Run:
         self._phase_start: Dict[str, float] = {}
         torch.set_num_threads(self.plan.threads)
         environment, revision = environment_record(), pp.source_revision(_ROOT)
-        problems = preflight(self.plan, environment, revision, self.radius_flips)
+        # The power source may change between two starts, so it is checked and logged, not frozen.
+        self.power = power_source()
+        problems = preflight(self.plan, {**environment, "power": self.power}, revision, self.radius_flips)
         if problems:
             raise Phase1RunError("the run is refused:\n- " + "\n- ".join(problems))
         record = {
@@ -573,12 +628,19 @@ class Phase1Run:
                 raise Phase1RunError(f"{self.dir} holds files but no plan.json; start in an empty directory")
             _publish(path, _json_bytes(record))
         frozen = json.loads(path.read_text(encoding="utf-8"))
-        differing = sorted(k for k in set(frozen) | set(record) if frozen.get(k) != json.loads(
-            _json_bytes(record)).get(k))
-        if differing:
+        # The code may change under a run only as a recorded deviation (spec section 5a).
+        earlier = [row["git_sha"] for row in self.events("deviation")]
+        expected = {**frozen, "git_sha": ([frozen["git_sha"]] + earlier)[-1]}
+        now = json.loads(_json_bytes(record))
+        differing = sorted(k for k in set(expected) | set(now) if expected.get(k) != now.get(k))
+        if differing == ["git_sha"] and self.deviation and self.deviation.strip():
+            self.log("deviation", reason=self.deviation.strip(), previous_git_sha=expected["git_sha"],
+                     git_sha=now["git_sha"], steps_done=self._steps_done())
+        elif differing:
             raise Phase1RunError(f"this start differs from the frozen plan.json in {differing}; a run is continued "
-                                 "with the same code, plan and machine or not at all")
-        self.record = frozen
+                                 "with the same plan and machine, and with other code only as a deviation with a "
+                                 "stated reason")
+        self.record, self.git_sha = frozen, now["git_sha"]
         self.plan_sha256 = hashlib.sha256(_json_bytes(frozen)).hexdigest()
 
     # -- data --------------------------------------------------------------
@@ -705,6 +767,23 @@ class Phase1Run:
             return {**base, "status": "failed", "reason": f"{bad} predictions are not finite"}
         return {**base, "status": "finished", **evaluate_predictions(pred, data["uT"], data["lattice"])}
 
+    def _steps_done(self) -> List[str]:
+        return sorted(p.relative_to(self.dir / "steps").with_suffix("").as_posix()
+                      for p in (self.dir / "steps").rglob("*.json"))
+
+    def _latency_after(self, test_set: str, n: int, seed: int) -> Dict[str, Any]:
+        """GINO's first timed inputs once more, after the baseline: did the machine change in between?
+
+        The baseline curve takes minutes to hours after GINO's latency; a laptop that throttles or
+        gets busy meanwhile favours one side. Read by no rule.
+        """
+        data, before = self._set(test_set, n), self.load(f"latency/{test_set}_n{n}")["times_s"]
+        module = self._model(seed, data["lattice"])
+        times = [list(pp.measure_latency(lambda u=data["u0"][i]: self._call(module, u)).times_s)
+                 for i in range(min(_DRIFT_SAMPLES, len(before)))]
+        ratios = [float(np.median(b) / np.median(a)) for a, b in zip(before, times)]
+        return {"times_s": times, "ratio_per_sample": ratios, "after_over_before": float(np.median(ratios))}
+
     def _latency(self, test_set: str, n: int, seed: int) -> Dict[str, Any]:
         data = self._set(test_set, n)
         module = self._model(seed, data["lattice"])
@@ -803,7 +882,7 @@ class Phase1Run:
         env, data = self.record["environment"], self.load("data")
         recipes = [self.plan.recipe(self._selected, s) for s in self.plan.final_seeds]
         return pp.build_run_manifest({
-            "git_sha": self.record["git_sha"], "worktree_dirty": self.record["worktree_dirty"],
+            "git_sha": self.git_sha, "worktree_dirty": self.record["worktree_dirty"],
             "preregistration": {k: self.record["preregistration"][k] for k in ("version", "sha256")},
             "datasets": data["datasets"], "split_ids": data["split_ids"],
             "backend": {k: env[k] for k in ("python", "torch", "numpy", "neuraloperator")},
@@ -817,7 +896,7 @@ class Phase1Run:
             "result_digests": {name: hashlib.sha256(self._step_path(name).read_bytes()).hexdigest()
                                for name in primary},
             "extra": {"mode": self.plan.mode, "data": self.data.kind, "plan_sha256": self.plan_sha256,
-                      "selected": self._selected.name},
+                      "selected": self._selected.name, "deviations": self.events("deviation")},
         })
 
     def _decision(self, test_set: str, n: int, manifest: Dict[str, Any], generation_s: float) -> Dict[str, Any]:
@@ -853,21 +932,51 @@ class Phase1Run:
         standing = {kind: None if points[kind] is None else {
             "gino_more_accurate": upper < points[kind]["mean_rel_l2"],
             "gino_faster": latency < points[kind]["median_wall_time_s"]} for kind in ("exact_linear_map", "pod_ridge")}
-        if self.plan.mode == "rehearsal":
-            # The whole path ran; what it says about random numbers is not written down.
-            return {"grade": "rehearsal", "test_set": test_set, "n": n,
-                    "exercised": "decide_preregistered" if self.plan.decision_shaped else "rules_only",
-                    "note": "synthetic data: no verdict is reported"}
-        return {"record": record, "refinement_sensitivity": sensitivity, "break_even_queries": break_even,
-                "standing_against_linear_maps": standing}
+        drift = self.load(f"latency_after/{key}")["after_over_before"]
+        # The same rules with GINO's latency as the machine gave it after the baseline.
+        again = pp._rules(upper, latency * drift, np.array(curve_xy[0]), np.array(curve_xy[1]))
+        body = {"record": record, "refinement_sensitivity": sensitivity, "break_even_queries": break_even,
+                "standing_against_linear_maps": standing,
+                "latency_drift": {"after_over_before": drift,
+                                  "claims_with_latency_after": {r.rule: r.claim for r in again[:2]}}}
+        if test_set == "composite_ood":
+            body["reference_errors"] = dict(TORUS_REFERENCES)
+        return self._hidden_in_rehearsal(body, {
+            "grade": "rehearsal", "test_set": test_set, "n": n,
+            "exercised": "decide_preregistered" if self.plan.decision_shaped else "rules_only"})
+
+    def _hidden_in_rehearsal(self, body: Dict[str, Any], label: Dict[str, Any]) -> Dict[str, Any]:
+        """``body``, or in a rehearsal only ``label``: what the path says about random numbers is not kept.
+
+        A rehearsal still builds the bytes a registered run would write, so a value that cannot
+        be stored shows up here and not after three days of training.
+        """
+        stored = _json_bytes(body)
+        if self.plan.mode == "registered":
+            return body
+        return {**label, "note": "synthetic data: no verdict is reported", "bytes_not_kept": len(stored)}
+
+    def _ood_loss(self) -> Dict[str, Any]:
+        """Secondary question of section 1: accuracy lost against the ID test, per shifted lattice."""
+        def table(test_set: str, n: int) -> Tuple[np.ndarray, List[int]]:
+            rows = [self.load(f"test/{test_set}_n{n}_seed{s}") for s in self.plan.final_seeds]
+            return np.array([r["rel_l2"] for r in rows]), rows[0]["sample_ids"]
+
+        reference, ids = table("id", _TRAIN_N)
+        body = {}
+        for test_set, n in self.plan.pairs:
+            if test_set != "id":
+                shifted, shifted_ids = table(test_set, n)
+                body[f"{test_set}_n{n}"] = pp.ood_loss(reference, shifted, reference_ids=ids, shifted_ids=shifted_ids)
+        return self._hidden_in_rehearsal(body, {"grade": "rehearsal", "exercised": sorted(body)})
 
     # -- the run -------------------------------------------------------------------
 
     def execute(self) -> Dict[str, Any]:
         """Run or continue; returns the report, also written as ``report_<k>.json``."""
-        with _exclusive(self.dir / "run.lock"):
+        with _exclusive(self.dir / "run.lock"), _keep_awake() as awake:
             self._open()
-            self.log("start", git_sha=self.record["git_sha"])
+            self.log("start", git_sha=self.git_sha, power=self.power, idle_sleep_blocked=awake)
             status, reason = "complete", None
             try:
                 self._stages()
@@ -912,14 +1021,19 @@ class Phase1Run:
             self.step(f"latency/{key}", lambda: self._latency(test_set, n, alive[0]), "measurement")
             self.step(f"baseline/{key}", lambda: self._curve(test_set, n), "measurement")
             self.step(f"comparator/{key}", lambda: self._comparators(test_set, n, info), "measurement")
+            self.step(f"latency_after/{key}", lambda: self._latency_after(test_set, n, alive[0]), "measurement")
 
         primary = ["data", "selection", *(f"train/{g.name}" for g in plan.grid),
                    *(f"train/final_seed{s}" for s in alive),
                    *(f"test/{key}_seed{s}" for key in names for s in alive),
-                   *(f"{kind}/{key}" for kind in ("latency", "baseline", "comparator") for key in names)]
+                   *(f"{kind}/{key}" for kind in ("latency", "baseline", "comparator", "latency_after")
+                     for key in names)]
         manifest = self.step("manifest", lambda: self._manifest(primary))
         for (test_set, n), key in zip(plan.pairs, names):
             self.step(f"decision/{key}", lambda: self._decision(test_set, n, manifest, data["generation_s"]))
+
+        if ("id", _TRAIN_N) in plan.pairs and len(plan.pairs) > 1:
+            self.step("ood_loss", self._ood_loss)
 
         for (test_set, n), key in zip(plan.pairs, names):
             self.step(f"throughput/{key}", lambda: self._throughput(test_set, n, alive[0]), "measurement")
@@ -933,8 +1047,7 @@ class Phase1Run:
 
     def _report(self, status: str, reason: Optional[str]) -> Dict[str, Any]:
         """What is there, good or bad, from the step files alone."""
-        done = sorted(p.relative_to(self.dir / "steps").with_suffix("").as_posix()
-                      for p in (self.dir / "steps").rglob("*.json"))
+        done = self._steps_done()
         steps = {name: self.load(name) for name in done}
         runs = {name: r for name, r in steps.items() if name.startswith("train/")}
         seed = self.plan.selection_seed
@@ -959,7 +1072,8 @@ class Phase1Run:
             "schema": "hexantk_phase1_report_v1", "mode": self.plan.mode, "data": self.data.kind,
             "status": status, "reason": reason, "plan_sha256": self.plan_sha256,
             "preregistration": self.record["preregistration"], "environment": self.record["environment"],
-            "starts": len(self.events("start")),
+            "starts": len(self.events("start")), "deviations": self.events("deviation"),
+            "power_at_starts": [row["power"] for row in self.events("start")],
             "selection": steps.get("selection"), "training": runs,
             "failed_runs": sorted(name for name, r in runs.items() if r["status"] != "finished"),
             # The selected configuration is trained twice with the selection seed (section 3 of the
@@ -967,6 +1081,7 @@ class Phase1Run:
             "selection_seed_repeats_bitwise": None if twin is None or "weights_sha256" not in first
             else twin == first["weights_sha256"],
             "test_errors": tests,
+            "ood_loss": steps.get("ood_loss"),
             "decisions": {n: r for n, r in steps.items() if n.startswith("decision/")},
             "comparators": {n: r for n, r in steps.items() if n.startswith("comparator/")},
             "step_seconds": seconds, "steps_done": done,

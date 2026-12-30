@@ -36,7 +36,13 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   _Offen fuer den Owner:_ `spec/PHASE1_RUN_v1.md` Abschnitt 9 (Kalenderzeit oder aktive Zeit im Budget; ob 24 h fuer die
   Messungen auf der D5-Maschine reichen: der Vergleichsloeser wurde dort nie gemessen, hier hochgerechnet 10 bis 11 h).
   _Widerlegt:_ die Vermutung, GINOs Latenz bestehe vor allem aus der Nachbarsuche; gemessen sind 3 bis 8 %.
-  _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-rehearsal_full-n32.json`; 19 neue Mutanten.
+  _Nachgebessert am selben Tag, nach Abgleich mit dem Text der Vorregistrierung:_ es fehlten der Genauigkeitsverlust je OOD-Achse (Abschnitt 1
+  und 5; jetzt `ood_loss`) und die Torus-Referenzwerte neben dem Ergebnis (Abschnitt 2). Dazu: GINOs Latenz wird nach dem Vergleichsloeser
+  noch einmal gemessen (Drift der Maschine); die Generalprobe prueft, dass sich eine Entscheidung speichern laesst; ein Codefehler
+  mitten im Lauf kostet nicht mehr das Training, sondern wird als Abweichung mit Grund eingetragen; Akkubetrieb sperrt, Leerlauf-Schlaf ist
+  unter Windows verhindert; die CI prueft das Programm unter Windows (`phase1-windows.yml`), vorher lief es nur unter Linux.
+  _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-run_r2_local-gate.log`,
+  `results/2026-12-30_phase1-rehearsal_full-n32.json`; 29 neue Mutanten.
 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,

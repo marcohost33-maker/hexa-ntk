@@ -110,6 +110,8 @@ class TestRegisteredPlan(unittest.TestCase):
         machine = dict(pr.REGISTERED_MACHINE)
         for key in ("cpu", "python", "torch", "neuraloperator", "numpy"):
             self.assertEqual(machine[key], table[key])
+        self.assertEqual(machine["cpu_count"], int(re.search(r"(\d+) logical", table["cores"]).group(1)))
+        self.assertIn(machine["os"].removeprefix("Windows "), table["os"])
         self.assertEqual(machine["threads"], int(table["threads"].split()[0]))
         self.assertEqual((machine["cuda"], table["gpu"]), (False, "none (CUDA available: False)"))
 
@@ -128,6 +130,14 @@ class TestRegisteredPlan(unittest.TestCase):
         self.assertEqual(plan.pairs, (("id", 32), ("resolution_ood", 16), ("resolution_ood", 64),
                                       ("resolution_ood", 128), ("composite_ood", 32)))
         self.assertTrue(plan.decision_shaped)
+
+    def test_the_torus_references_are_the_ones_of_section_2(self):
+        zero, no_flux = re.search(r"zero boundary values \((0\.\d+)\) and with no flux \((0\.\d+)\)", _PREREG).groups()
+        self.assertEqual(dict(pr.TORUS_REFERENCES), {"zero_boundary_values": float(zero), "no_flux": float(no_flux)})
+
+    def test_a_tiny_rehearsal_reaches_every_lattice_when_asked(self):
+        self.assertEqual(pr.rehearsal_plan("tiny").pairs, pr.registered_plan().pairs)
+        self.assertEqual({n for _, n in pr.rehearsal_plan("tiny", max_n=32).pairs}, {16, 32})
 
     def test_no_field_of_a_registered_plan_can_be_changed(self):
         for change in ({"epochs": 51}, {"threads": 8}, {"training_budget_s": 1e9}, {"final_seeds": (0, 1)},
@@ -167,6 +177,10 @@ class TestPreflight(_Base):
                 thread_env = {**env["thread_env"], name: None}
                 self.assertRegex(self.check(path, {**env, "thread_env": thread_env}, rev)[0], name)
         self.assertRegex(self.check(path, env, {**rev, "worktree_dirty": True})[0], "dirty")
+        self.assertRegex(self.check(path, {**env, "power": "battery"}, rev)[0], "battery")
+        for power in ("ac", "unknown"):
+            self.assertEqual(self.check(path, {**env, "power": power}, rev), [])
+        self.assertIn(pr.power_source(), ("ac", "battery", "unknown"))
         self.assertRegex(self.check(path, env, rev, pin="0" * 16)[0], "SOURCES")
         self.assertRegex(self.check(path, env, rev, flips=None)[0], "no radius survey")
 
@@ -219,11 +233,13 @@ class TestRehearsal(_Base):
         order = self.started()
         self.assertEqual(len(order), len(set(order)))
         kinds = [name.split("/")[0] for name in order]
-        blocks = ["data", "train", "selection", "train", "test", "latency", "manifest", "decision", "throughput",
+        blocks = ["data", "train", "selection", "train", "test", "latency", "baseline", "latency_after", "manifest",
+                  "decision", "ood_loss", "throughput",
                   "upper_bound", "finished"]
         positions = [kinds.index("data"), kinds.index("train"), kinds.index("selection"),
                      len(kinds) - 1 - kinds[::-1].index("train"), kinds.index("test"), kinds.index("latency"),
-                     kinds.index("manifest"), kinds.index("decision"), kinds.index("throughput"),
+                     kinds.index("baseline"), kinds.index("latency_after"), kinds.index("manifest"),
+                     kinds.index("decision"), kinds.index("ood_loss"), kinds.index("throughput"),
                      kinds.index("upper_bound"), kinds.index("finished")]
         self.assertEqual(positions, sorted(positions), blocks)
         for path in (self.tmp / "run" / "steps").rglob("*.json"):
@@ -252,6 +268,55 @@ class TestRehearsal(_Base):
         self.assertEqual(manifest["extra"]["mode"], "rehearsal")
         self.assertEqual(manifest, pp._verified_run_manifest(manifest))
         self.assertIn("test/id_n32_seed1", manifest["result_digests"])
+        self.assertIn("latency_after/id_n32", manifest["result_digests"])
+
+    def test_a_value_that_cannot_be_stored_shows_up_in_the_rehearsal(self):
+        with patch.object(pp, "break_even_at_equal_accuracy", return_value=float("nan")), \
+                self.assertRaisesRegex(ValueError, "JSON"):
+            self.run_at().execute()
+
+    def test_the_accuracy_lost_on_each_axis_is_reported_against_the_id_test(self):
+        report = self.run_at().execute()
+        self.assertEqual(report["ood_loss"]["exercised"], ["composite_ood_n32", "resolution_ood_n16"])
+        self.assertNotIn("resolution_ood_n16", report["ood_loss"])  # no number about random fields
+        run = self.run_at()
+        run._open()
+        run.plan = copy.copy(_PLAN)
+        object.__setattr__(run.plan, "mode", "registered")
+        loss = run._ood_loss()
+        errors = {k: np.array([run.load(f"test/{k}_seed{s}")["rel_l2"] for s in (0, 1)])
+                  for k in ("id_n32", "resolution_ood_n16", "composite_ood_n32")}
+        for key, paired in (("resolution_ood_n16", True), ("composite_ood_n32", False)):
+            self.assertIs(loss[key]["paired_by_sample_id"], paired)
+            self.assertAlmostEqual(loss[key]["loss"], errors[key].mean() - errors["id_n32"].mean(), places=14)
+
+    def test_the_latency_after_the_baseline_is_compared_with_the_one_before(self):
+        real, slow = pp.measure_latency, []
+
+        def measure(fn, protocol=pp.TimingProtocol(), **kwargs):
+            out = real(fn, protocol, **kwargs)
+            factor = 3.0 if slow else 1.0
+            return dataclasses.replace(out, times_s=tuple(factor * (1 + i) for i in range(len(out.times_s))))
+
+        curve = pr.Phase1Run._curve
+
+        def then_throttled(run, *args):
+            points = curve(run, *args)
+            slow.append(1)
+            return points
+
+        plan = dataclasses.replace(_PLAN, pairs=(("composite_ood", 32),))
+        with patch.object(pp, "measure_latency", measure), patch.object(pr.Phase1Run, "_curve", then_throttled):
+            self.run_at(plan=plan).execute()
+        run = self.run_at(plan=plan)
+        run._open()
+        self.assertAlmostEqual(run.load("latency_after/composite_ood_n32")["after_over_before"], 3.0)
+        run._selected, run.plan = plan.grid[0], copy.copy(plan)
+        object.__setattr__(run.plan, "mode", "registered")
+        body = run._decision("composite_ood", 32, run.load("manifest"), 1.0)
+        self.assertAlmostEqual(body["latency_drift"]["after_over_before"], 3.0)
+        self.assertEqual(set(body["latency_drift"]["claims_with_latency_after"]), {"equal_runtime", "equal_accuracy"})
+        self.assertEqual(body["reference_errors"], dict(pr.TORUS_REFERENCES))
 
     def test_a_finished_run_is_not_computed_again(self):
         first = self.run_at().execute()
@@ -450,6 +515,37 @@ class TestTampering(_Base):
         with self.assertRaisesRegex(pr.Phase1RunError, "empty directory"):
             self.run_at("other").execute()
 
+    def test_other_code_continues_a_run_only_with_a_recorded_reason(self):
+        def revision(letter):
+            clean = {"git_sha": letter * 40, "worktree_dirty": False}
+            return patch.object(pp, "source_revision", lambda root=None: dict(clean))
+
+        with revision("a"), patch.object(pr.Phase1Run, "_manifest", side_effect=_Crash), self.assertRaises(_Crash):
+            self.run_at().execute()
+        done = self.started()
+        for reason in (None, "", "  "):
+            with self.subTest(reason=reason), revision("b"), self.assertRaisesRegex(pr.Phase1RunError, "git_sha"):
+                self.run_at(deviation=reason).execute()
+        with revision("b"):
+            report = self.run_at(deviation="manifest step crashed").execute()
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual([s for s in self.started()[len(done):] if s.startswith(("train/", "test/"))], [])
+        (row,) = report["deviations"]
+        self.assertEqual((row["reason"], row["previous_git_sha"], row["git_sha"]),
+                         ("manifest step crashed", "a" * 40, "b" * 40))
+        self.assertIn("latency_after/id_n32", row["steps_done"])
+        self.assertNotIn("manifest", row["steps_done"])
+        body = json.loads((self.tmp / "run/steps/manifest.json").read_text())
+        self.assertEqual((body["git_sha"], body["result"]["git_sha"]), ("b" * 40, "b" * 40))
+        self.assertEqual(body["result"]["extra"]["deviations"], [row])
+        self.assertEqual(json.loads((self.tmp / "run/steps/selection.json").read_text())["git_sha"], "a" * 40)
+        with revision("b"):  # the recorded code goes on without a new reason, the old one does not
+            self.assertEqual(len(self.run_at().execute()["deviations"]), 1)
+        with revision("a"), self.assertRaisesRegex(pr.Phase1RunError, "git_sha"):
+            self.run_at().execute()
+        with revision("c"), self.assertRaisesRegex(pr.Phase1RunError, "plan"):  # a reason buys no other plan
+            self.run_at(plan=dataclasses.replace(_PLAN, epochs=3), deviation="x").execute()
+
     def test_a_step_is_never_replaced(self):
         run = self.run_at()
         pr._publish(run.dir / "a.json", b"1")
@@ -532,6 +628,25 @@ class TestDecisionShaped(_Base):
         self.assertIsNone(out["standing_against_linear_maps"]["pod_ridge"])
         self.assertEqual(set(out["standing_against_linear_maps"]["exact_linear_map"]),
                          {"gino_more_accurate", "gino_faster"})
+        pr._json_bytes(out)
+        # A model that wins takes the other branches (claims, break-even): they must be storable, too.
+        curve_error = sorted(p["mean_rel_l2"] for p in run.load("baseline/resolution_ood_n16"))[1]
+        real = run.load
+
+        def winning(name):
+            body = copy.deepcopy(real(name))
+            if name.startswith("test/"):
+                body["rel_l2"] = [curve_error] * 500
+            if name.startswith("latency/"):
+                body["times_s"] = [[1e-9] * 10] * 50
+            return body
+
+        with patch.object(run, "load", winning):
+            won = json.loads(pr._json_bytes(run._decision("resolution_ood", 16, real("manifest"), 1.0)))
+        self.assertEqual(won["record"]["verdict"], "advantage")
+        self.assertIsInstance(won["break_even_queries"]["one_training_run"], int)
+        self.assertGreaterEqual(won["break_even_queries"]["selection_and_all_seeds"],
+                                won["break_even_queries"]["one_training_run"])
 
 
 @unittest.skipUnless(_HAS_BACKEND, "optional neuraloperator backend not installed")

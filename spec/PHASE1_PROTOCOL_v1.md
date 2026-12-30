@@ -437,6 +437,13 @@ column-indexed copy of the same values moved the point estimate by one ulp.
 The index sets depend only on `(seed, n_resamples, S, M)`; the evaluation is
 chunked for memory and the chunk size does not change the result.
 
+**Section 4a. Loss on a shifted set (`ood_loss`, added 2026-12-30).** Preregistration section 1 asks how much accuracy is lost
+on each OOD axis, whatever the sign; section 5 asks for a joint draw on the resolution axis. The loss is the IQM of the shifted set
+minus the IQM of the ID test, with the percentile interval of that difference over the same 10 000 resamples. One draw of the training seeds
+serves both sets, because they were evaluated with the same models. Equal sample ids (resolution axis) also share the id draw; disjoint ids
+(torus) are drawn independently; anything between raises `PairingError`. Two separate intervals would overstate the uncertainty of a paired
+difference. No decision rule reads the loss, and the preregistration names no formula: this one is for the owner to approve.
+
 *Design and citation (corrected 2026-10-30, issue #82).* Seeds and sample ids
 are **crossed**, not nested: every sample id is evaluated under every seed, and
 one sample-id draw is applied to all drawn seeds. Resampling the rows (seeds)

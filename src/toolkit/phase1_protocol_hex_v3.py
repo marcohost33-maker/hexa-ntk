@@ -63,6 +63,7 @@ __all__ = [
     "interquartile_mean",
     "BootstrapSummary",
     "PairingError",
+    "ood_loss",
     "paired_bootstrap_iqm",
     "PREREGISTERED_SEEDS",
     "PREREGISTERED_TEST_SAMPLES",
@@ -1550,6 +1551,45 @@ def paired_bootstrap_iqm(
             seed=int(seed), confidence=float(confidence), proportion=float(proportion),
         )
     return out
+
+
+def ood_loss(
+    reference: Any, shifted: Any, *, reference_ids: Any, shifted_ids: Any,
+    n_resamples: int = PREREGISTERED_BOOTSTRAP_RESAMPLES, seed: int = 0,
+) -> Dict[str, Any]:
+    """Accuracy lost on one OOD axis: IQM of the shifted set minus IQM of the reference (spec section 4a).
+
+    Both arguments are ``[seeds, samples]`` tables of the same trained seeds. One draw of the seeds
+    serves both. Equal ids: one draw of the ids serves both, too (the resolution axis). Disjoint
+    ids: each table gets its own draw. Overlapping or reordered ids raise ``PairingError``.
+    A negative loss is reported as it is. No decision rule reads this.
+    """
+    ref, new = _error_table(reference)[""], _error_table(shifted)[""]
+    if ref.shape[0] != new.shape[0]:
+        raise ValueError("both tables need the same training seeds")
+    ref_ids = _sample_id_list(reference_ids, name="reference_ids", length=ref.shape[1])
+    new_ids = _sample_id_list(shifted_ids, name="shifted_ids", length=new.shape[1])
+    paired = ref_ids == new_ids
+    if not paired and set(ref_ids) & set(new_ids):
+        raise PairingError("the sample ids overlap without being the same list: neither paired nor independent")
+    n_resamples = _int_at_least(n_resamples, name="n_resamples", minimum=1)
+    seed = _int_at_least(seed, name="seed", minimum=0)
+    rng = _rng(seed)
+    n_seeds = ref.shape[0]
+    rows = rng.integers(0, n_seeds, size=(n_resamples, n_seeds))
+    ref_cols = rng.integers(0, ref.shape[1], size=(n_resamples, ref.shape[1]))
+    new_cols = ref_cols if paired else rng.integers(0, new.shape[1], size=(n_resamples, new.shape[1]))
+
+    def replicates(table: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        # Every seed's mean on one id draw first: the drawn seeds only pick from these.
+        means = np.stack([_finite_stat(np.mean, row[cols], axis=1) for row in table], axis=1)
+        return _iqm_rows(np.take_along_axis(means, rows, axis=1), PREREGISTERED_IQM_PROPORTION)
+
+    low, high = _percentile_interval(replicates(new, new_cols) - replicates(ref, ref_cols), PREREGISTERED_CONFIDENCE)
+    ref_iqm, new_iqm = (interquartile_mean(_finite_stat(np.mean, t, axis=1)) for t in (ref, new))
+    return {"reference_iqm": ref_iqm, "shifted_iqm": new_iqm, "loss": new_iqm - ref_iqm, "low": low, "high": high,
+            "paired_by_sample_id": paired, "n_resamples": n_resamples, "seed": seed,
+            "confidence": PREREGISTERED_CONFIDENCE}
 
 
 # ------------------------------------------------------------------

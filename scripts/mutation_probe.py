@@ -2409,6 +2409,41 @@ MUTANTS = (
     Mutant(NMB, "    bound = d / (norm_a + norm_b)\n", "    bound = d / (2.0 * norm_b)\n", NMS,
            expect=("test_errors_of_one_answer_to_two_equations",)),
     # 2026-12-30 spec/PHASE1_RUN_v1.md: the program that runs Phase 1.
+    # a registered run measures latencies on battery
+    Mutant(PRN, '    if environment.get("power") == "battery":\n', "    if False:\n", PRT + "TestPreflight",
+           expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    # a rehearsal hides that a decision cannot be stored
+    Mutant(PRN, "        stored = _json_bytes(body)\n", '        stored = b""\n', PRT + "TestRehearsal",
+           expect=("test_a_value_that_cannot_be_stored_shows_up_in_the_rehearsal",)),
+    # the drift of the machine is not reported
+    Mutant(PRN, 'return {"times_s": times, "ratio_per_sample": ratios, "after_over_before": float(np.median(ratios))}',
+           'return {"times_s": times, "ratio_per_sample": ratios, "after_over_before": 1.0}', PRT + "TestRehearsal",
+           expect=("test_the_latency_after_the_baseline_is_compared_with_the_one_before",)),
+    # a slowdown is reported as a speedup
+    Mutant(PRN, "np.median(b) / np.median(a)", "np.median(a) / np.median(b)", PRT + "TestRehearsal",
+           expect=("test_the_latency_after_the_baseline_is_compared_with_the_one_before",)),
+    # other code continues a run without a reason
+    Mutant(PRN, " and self.deviation and self.deviation.strip():\n", ":\n", PRT + "TestTampering",
+           expect=("test_other_code_continues_a_run_only_with_a_recorded_reason",)),
+    # a stated reason also buys another plan
+    Mutant(PRN, '        elif differing:\n', "        elif differing and not self.deviation:\n", PRT + "TestTampering",
+           expect=("test_other_code_continues_a_run_only_with_a_recorded_reason",)),
+    # the manifest names the code of the first start after a deviation
+    Mutant(PRN, '            "git_sha": self.git_sha, "worktree_dirty"',
+           '            "git_sha": self.record["git_sha"], "worktree_dirty"', PRT + "TestTampering",
+           expect=("test_other_code_continues_a_run_only_with_a_recorded_reason",)),
+    # the resolution axis loses its pairing by sample id
+    Mutant("phase1_protocol_hex_v3.py", "new_cols = ref_cols if paired else rng", "new_cols = rng",
+           "test_phase1_protocol_hex_v3.TestOodLoss",
+           expect=("test_a_constant_shift_has_no_uncertainty_when_paired",)),
+    # reordered ids are taken as independent samples
+    Mutant("phase1_protocol_hex_v3.py", "    if not paired and set(ref_ids) & set(new_ids):\n", "    if False:\n",
+           "test_phase1_protocol_hex_v3.TestOodLoss",
+           expect=("test_half_paired_ids_and_other_seeds_are_refused",)),
+    # a gain on a shifted set is reported as a loss
+    Mutant("phase1_protocol_hex_v3.py", '"loss": new_iqm - ref_iqm,', '"loss": abs(new_iqm - ref_iqm),',
+           "test_phase1_protocol_hex_v3.TestOodLoss",
+           expect=("test_the_points_are_the_ones_of_the_decision_statistic_and_a_gain_keeps_its_sign",)),
     Mutant(PRN, '    if not status.startswith("APPROVED "):\n', "    if False:\n", PRT + "TestPreflight",
            expect=("test_the_draft_blocks_today_and_nothing_is_written",)),
     Mutant(PRN, '    if revision["worktree_dirty"]:\n', "    if False:\n", PRT + "TestPreflight",
@@ -2443,7 +2478,7 @@ MUTANTS = (
     Mutant(PRN, "            if self.data.digest(data) != ", "            if False and self.data.digest(data) != ",
            PRT + "TestTampering",
            expect=("test_other_test_data_than_the_frozen_ones_and_other_weights_are_refused",)),
-    Mutant(PRN, "        if differing:\n", "        if False:\n", PRT + "TestTampering",
+    Mutant(PRN, "        elif differing:\n", "        elif False:\n", PRT + "TestTampering",
            expect=("test_an_edited_step_a_foreign_plan_and_foreign_files_are_refused",)),
     Mutant(PRN, "    if path.exists():\n        raise Phase1RunError", "    if False:\n        raise Phase1RunError",
            PRT + "TestTampering", expect=("test_a_step_is_never_replaced",)),
