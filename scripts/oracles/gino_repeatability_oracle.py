@@ -4,11 +4,12 @@
     python scripts/oracles/gino_repeatability_oracle.py [--output FILE.json]
 
 Synthetic standard-normal tensors only. Every variant is a fresh process (MKL and OpenMP read their
-environment once). In it, each probe computes the same thing ``--repeats`` times (the training probe three times) from the same input
-values, freshly allocated each time, and labels the results: "AAAAAA" is the same bits every time,
-"ABBBBB" a first call that differs, "ABACBA" no pattern:
+environment once). In it, each probe computes the same thing ``--repeats`` times (the training probe
+three times) from the same input values, freshly allocated each time, and labels the results: "AAAAAA"
+is the same bits every time, "ABBBBB" a first call that differs, "ABACBA" no pattern:
 
-- single operations of GINO (FFT, complex and real matrix products, GELU, sums over neighbours);
+- single operations of GINO (FFT, complex and real matrix products, GELU, sums over neighbours,
+  the gradient of indexing);
 - one forward pass, and the gradients of one step, of a registered configuration;
 - the weights after five Adam steps.
 
@@ -29,16 +30,14 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 _THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 VARIANTS = {
-    "registered (4 threads)": {"threads": 4},
+    "4 threads": {"threads": 4},
+    "4 threads, deterministic (as the Phase 1 program trains)": {"threads": 4, "deterministic": 1},
     "4 threads, MKL_CBWR=COMPATIBLE": {"threads": 4, "MKL_CBWR": "COMPATIBLE"},
-    "4 threads, MKL_CBWR=AVX2,STRICT": {"threads": 4, "MKL_CBWR": "AVX2,STRICT"},
-    "4 threads, MKL_DYNAMIC=FALSE": {"threads": 4, "MKL_DYNAMIC": "FALSE", "OMP_DYNAMIC": "FALSE"},
     "1 thread": {"threads": 1},
-    "1 thread, MKL_CBWR=COMPATIBLE": {"threads": 1, "MKL_CBWR": "COMPATIBLE"},
 }
 
 
-def _child(threads: int, repeats: int) -> dict:
+def _child(threads: int, repeats: int, deterministic: bool) -> dict:
     sys.path.insert(0, str(_ROOT / "src" / "toolkit"))
     import torch
 
@@ -47,6 +46,7 @@ def _child(threads: int, repeats: int) -> dict:
     from hex_fv_solver_hex_v3 import triangle_hex_lattice
 
     torch.set_num_threads(threads)
+    torch.use_deterministic_algorithms(deterministic)
     padding = []  # moves later allocations, as a training run does
 
     def digest(tensors) -> str:
@@ -69,7 +69,13 @@ def _child(threads: int, repeats: int) -> dict:
 
     grid, spectrum = (10, 32, 24, 24), (10, 32, 9, 5)
     index = torch.randint(0, 465, (6000,), generator=torch.Generator().manual_seed(1))
+    def gathered():
+        x = torch.zeros(465, 64, requires_grad=True)
+        (x[index] * normal(6000, 64)).sum().backward()
+        return [x.grad]
+
     out = {
+        "gradient of indexing": distinct(gathered),
         "rfft2": distinct(lambda: [torch.fft.rfftn(normal(*grid), dim=(-2, -1), norm="forward")]),
         "irfft2": distinct(lambda: [torch.fft.irfftn(torch.fft.rfftn(normal(*grid), dim=(-2, -1)), dim=(-2, -1))]),
         "complex einsum": distinct(lambda: [torch.einsum(
@@ -120,17 +126,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--child", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--deterministic", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.child:
-        print(json.dumps(_child(args.child, args.repeats)))
+        print(json.dumps(_child(args.child, args.repeats, args.deterministic)))
         return 0
     results = {}
     for name, settings in VARIANTS.items():
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MKL_", "OMP_"))}
         env.update({k: str(settings["threads"]) for k in _THREADS})
-        env.update({k: v for k, v in settings.items() if k != "threads"})
-        done = subprocess.run([sys.executable, __file__, "--child", str(settings["threads"]), "--repeats",
-                               str(args.repeats)], env=env, capture_output=True, text=True, timeout=600)
+        env.update({k: v for k, v in settings.items() if k not in ("threads", "deterministic")})
+        command = [sys.executable, __file__, "--child", str(settings["threads"]), "--repeats", str(args.repeats)]
+        command += ["--deterministic"] * settings.get("deterministic", 0)
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=600)
         if done.returncode:
             raise RuntimeError(f"{name}: {done.stderr[-2000:]}")
         results[name] = json.loads(done.stdout.splitlines()[-1])

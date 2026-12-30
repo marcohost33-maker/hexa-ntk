@@ -275,6 +275,33 @@ class TestRehearsal(_Base):
                 self.assertRaisesRegex(ValueError, "JSON"):
             self.run_at().execute()
 
+    def test_gradients_repeat_in_training_and_the_setting_does_not_reach_the_latency(self):
+        index = torch.randint(0, 465, (20000,), generator=torch.Generator().manual_seed(0))
+        values = torch.randn(20000, 64, generator=torch.Generator().manual_seed(1))
+
+        def gradient():
+            x = torch.zeros(465, 64, requires_grad=True)
+            (x[index] * values).sum().backward()
+            return x.grad.numpy().tobytes()
+
+        torch.set_num_threads(4)
+        with pr._repeatable_training():
+            self.assertEqual(len({gradient() for _ in range(10)}), 1)
+        seen = {"train": set(), "call": set()}
+        forward, call = pr._GuardedLoss.forward, pr.Phase1Run._call
+
+        def loss(module, *args):
+            seen["train"].add(torch.are_deterministic_algorithms_enabled())
+            return forward(module, *args)
+
+        def timed(*args):
+            seen["call"].add(torch.are_deterministic_algorithms_enabled())
+            return call(*args)
+
+        with patch.object(pr._GuardedLoss, "forward", loss), patch.object(pr.Phase1Run, "_call", staticmethod(timed)):
+            self.run_at().execute()
+        self.assertEqual(seen, {"train": {True}, "call": {False}})
+
     def test_the_accuracy_lost_on_each_axis_is_reported_against_the_id_test(self):
         report = self.run_at().execute()
         self.assertEqual(report["ood_loss"]["exercised"], ["composite_ood_n32", "resolution_ood_n16"])

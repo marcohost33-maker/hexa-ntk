@@ -41,8 +41,10 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   noch einmal gemessen (Drift der Maschine); die Generalprobe prueft, dass sich eine Entscheidung speichern laesst; ein Codefehler
   mitten im Lauf kostet nicht mehr das Training, sondern wird als Abweichung mit Grund eingetragen; Akkubetrieb sperrt, Leerlauf-Schlaf ist
   unter Windows verhindert; die CI prueft das Programm unter Windows (`phase1-windows.yml`), vorher lief es nur unter Linux.
+  _Gefunden durch den Windows-Lauf:_ dasselbe Training gab zweimal verschiedene Gewichte. torch addiert float32-Gradienten der
+  Nachbarsuche parallel in zufaelliger Reihenfolge; das Training laeuft jetzt mit deterministischen Algorithmen (Kosten nicht messbar).
   _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-run_r2_local-gate.log`,
-  `results/2026-12-30_phase1-rehearsal_full-n32.json`; 29 neue Mutanten.
+  `results/2026-12-30_phase1-rehearsal_full-n32.json`; 30 neue Mutanten.
 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,

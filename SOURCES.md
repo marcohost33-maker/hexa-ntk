@@ -1454,3 +1454,8 @@
 | 924F648F9C00E0A0 | 2026-12-30 17:08 | scripts | commands of phase1-windows.yml: ci_local.py |
 | 2137739065C2166D | 2026-12-30 17:37 | scripts/oracles | in-repo derived, which GINO operation repeats bit for bit: gino_repeatability_oracle.py |
 | AB6C567A5924FAA5 | 2026-12-30 17:37 | scripts | commands of phase1-windows.yml: ci_local.py |
+| EC3AB7C8DD21DF5C | 2026-12-30 17:49 | scripts/oracles | in-repo derived, which GINO operation repeats bit for bit: gino_repeatability_oracle.py |
+| 832BD5E78EFE2566 | 2026-12-30 17:48 | src/toolkit | in-repo derived, runs Phase 1 end to end (spec/PHASE1_RUN_v1.md): phase1_run_hex_v3.py |
+| D5C0A5C3C86A0C4C | 2026-12-30 17:48 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
+| 8833978710F520AA | 2026-12-30 17:48 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| BEE53832BB85F866 | 2026-12-30 17:48 | scripts | 30 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |

@@ -4,7 +4,7 @@
 **Status:** PROPOSED. Execution code only. It changes no rule, threshold, set or number of
 `spec/PREREGISTRATION_PHASE1_v1.md`, and it refuses the registered run while that text is a DRAFT.
 **Implementation:** `src/toolkit/phase1_run_hex_v3.py`, command line `scripts/run_phase1.py`.
-**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 25 mutants in `scripts/mutation_probe.py`
+**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 26 mutants in `scripts/mutation_probe.py`
 (another for the grade of section 7, three for `ood_loss`); CI runs them on Linux and, in `phase1-windows.yml`, on Windows with the
 versions of the D5 table.
 **Depends on:** `spec/PHASE1_PROTOCOL_v1.md` (timing, curves, rules, manifest),
@@ -117,6 +117,19 @@ before the numbers are reported.
 - `torch.set_num_threads` does not reach NumPy's OpenBLAS (measured 2026-12-30: torch 3, OpenBLAS stays at 4).
   The baseline is NumPy. Without the variables above it would run with OpenBLAS's own default on the D5 machine
   while GINO runs with 4 threads, against "the same thread policy". The script sets them before NumPy is imported.
+
+## 6a. Bitwise repetition
+
+Section 4 promises that a continued training ends with the bits of an uninterrupted one. On Linux it did; the first run on Windows
+(2026-12-30, CI) trained the same configuration twice and got different weights. Cause: GINO gathers neighbours by
+indexing, and torch 2.6.0 computes the gradient of that for float32 with atomic additions from several threads, in the order they
+arrive (`aten/src/ATen/native/cpu/IndexKernel.cpp`, which calls it nondeterministic). It can happen on every system with more
+than one thread. A test on the operation alone gave 40 different results in 40 calls, relative differences up to 3e-7.
+
+Training therefore runs under `torch.use_deterministic_algorithms(True)`, which adds serially. One training step cost the same
+(G1 135.1 against 135.6 ms, G7 598 against 594 ms, medians of 20). The setting ends with the training: latency and test predictions run with
+torch's defaults, and a forward pass has no such addition. The report's `selection_seed_repeats_bitwise` tests it in every run;
+`scripts/oracles/gino_repeatability_oracle.py` names the operation where it fails.
 
 ## 7. Grade of a decision record
 

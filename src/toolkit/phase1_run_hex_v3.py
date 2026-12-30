@@ -484,6 +484,26 @@ def _state_sha256(state: Mapping[str, torch.Tensor]) -> str:
     return h.hexdigest()
 
 
+@contextlib.contextmanager
+def _repeatable_training() -> Iterator[None]:
+    """Gradients that repeat bit for bit; the previous settings come back afterwards.
+
+    GINO gathers neighbours by indexing. The backward pass of that adds float32 values from several
+    threads in the order they arrive (torch 2.6.0, IndexKernel.cpp), so two runs, or a run and
+    its continuation, drift apart. Measured on Windows 2026-12-30 (spec section 6a).
+    """
+    deterministic, warn_only = torch.are_deterministic_algorithms_enabled(), \
+        torch.is_deterministic_algorithms_warn_only_enabled()
+    fill = torch.utils.deterministic.fill_uninitialized_memory
+    torch.use_deterministic_algorithms(True)
+    torch.utils.deterministic.fill_uninitialized_memory = False  # costs time and changes no result here
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
+        torch.utils.deterministic.fill_uninitialized_memory = fill
+
+
 class _GuardedLoss(nn.Module):
     """The recipe's loss; stops the run on a non-finite value and when the budget is over.
 
@@ -707,7 +727,8 @@ class Phase1Run:
                     recipe, config, train, val, output_dir=str(out),
                     resume_from=str(resume) if resume.exists() else None, resume_trusted=resume.exists())
                 runner.loss_fn = _GuardedLoss(runner.loss_fn, lambda: self.check_budget("training"))
-                summary = runner.run()
+                with _repeatable_training():
+                    summary = runner.run()
                 seconds = carried + time.perf_counter() - started
                 val_error = mean_rel_l2(module, val)
                 if not math.isfinite(val_error):
@@ -896,7 +917,8 @@ class Phase1Run:
             "result_digests": {name: hashlib.sha256(self._step_path(name).read_bytes()).hexdigest()
                                for name in primary},
             "extra": {"mode": self.plan.mode, "data": self.data.kind, "plan_sha256": self.plan_sha256,
-                      "selected": self._selected.name, "deviations": self.events("deviation")},
+                      "selected": self._selected.name, "deterministic_training": True,
+                      "deviations": self.events("deviation")},
         })
 
     def _decision(self, test_set: str, n: int, manifest: Dict[str, Any], generation_s: float) -> Dict[str, Any]:

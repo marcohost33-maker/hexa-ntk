@@ -2409,6 +2409,10 @@ MUTANTS = (
     Mutant(NMB, "    bound = d / (norm_a + norm_b)\n", "    bound = d / (2.0 * norm_b)\n", NMS,
            expect=("test_errors_of_one_answer_to_two_equations",)),
     # 2026-12-30 spec/PHASE1_RUN_v1.md: the program that runs Phase 1.
+    # training adds float32 gradients in the order the threads arrive
+    Mutant(PRN, "                with _repeatable_training():\n", "                with contextlib.nullcontext():\n",
+           PRT + "TestRehearsal",
+           expect=("test_gradients_repeat_in_training_and_the_setting_does_not_reach_the_latency",)),
     # a registered run measures latencies on battery
     Mutant(PRN, '    if environment.get("power") == "battery":\n', "    if False:\n", PRT + "TestPreflight",
            expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
