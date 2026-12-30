@@ -652,7 +652,8 @@ class TestT1Data(_Base):
         bad.write_text(good.read_text(encoding="utf-8").replace("2027-01-15", "2026-99-99", 1), encoding="utf-8")
         pinned, unpinned = (lambda p: pp.file_sha256(p)[:16]), (lambda p: "0" * 16)
         for text, pin, refusal in ((pp._PREREGISTRATION_FILE, pinned, "status DRAFT"),
-                                   (bad, pinned, "exactly one status"), (good, unpinned, "SOURCES"), (good, pinned, None)):
+                                   (bad, pinned, "exactly one status"), (good, unpinned, "SOURCES"),
+                                   (good, pinned, None)):
             for name, way in ways.items():
                 with self.subTest(way=name, text=text.name, refusal=refusal), patch.object(pr, "_sources_pin", pin), \
                         patch.object(pp, "_PREREGISTRATION_FILE", text), patch.object(pr, "generate_dataset", generate):

@@ -1,0 +1,15 @@
+Phase 1 program, fourth round (spec/PHASE1_RUN_v1.md 1.3): the approval. PARTIAL gate, 2026-12-31
+Code under test: commit 3953ecc; later commits rewrite one test (T1 data), break a line and add this log. The preregistration is a DRAFT; no model was fit, tuned
+or evaluated on T1 data and no T1 data were made. Windows laptop under load of other jobs, Python 3.12.10, torch 2.6.0+cpu.
+
+A. On the commit that adds this log: ruff 0 findings; verify_sources 79 + 24 + 38 PASS.
+B. Selected tests (status, approval, grade, T1Data, preflight, plan) before two last edits of the tests: 21 passed, 1 failed (an exception type the new
+   test did not expect; the run was refused as intended). After the correction TestT1Data alone: 2 passed, 12 subtests passed.
+   The same selection on the final code was stopped by a time limit of 100 s after 19 tests without a failure.
+C. Mutants on 3953ecc, one test each, red with the mutant and green without: 5. Four of the status line (calendar date, remark after the date,
+   title, empty line above) and the mode of a str subclass.
+D. D. T1 data without the approval check: the test turned red on 3953ecc, but it ended after the first text and the verdict was undetermined. The test was
+   rewritten so that every way is judged; that mutant has not been repeated on the new test, and the new test has not run yet.
+E. TestRealBackend, command line test, reported once as failing on this machine: 6 of 6 single runs passed (21 to 57 s). Three at a time did not end
+   within 230 s; loading torch and the backend took 43 s and more. The failure was not reproduced; its cause is unknown.
+Not run: the other new mutants, the complete test modules, the test count of 2422 (2419 + 3 new, not discovered), Linux, the rehearsal.
