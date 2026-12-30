@@ -52,6 +52,11 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   Dazu: Neustart nach Absturz, zweiter Versuch bei gesperrten Dateien unter Windows, `--status`, `--verify`, Test des registrierten Zweigs
   als Ganzes. Entscheidung und Ablauf fuer den Owner: `docs/PHASE1_D5_ANLEITUNG.md`. _Evidenz:_ `results/2026-12-30_phase1-run_r3_local-gate.log`,
   `results/2026-12-30_phase1-design_reach.json`, `results/2026-12-30_phase1-design_front.json`, `results/2026-12-30_phase1-design_interval.json`; 18 neue Mutanten.
+  _Vierte Runde am selben Tag, Angriff auf die Sperre:_ als Freigabe galten auch ein Datum, das es nicht gibt, ein Zusatz hinter dem Datum
+  ("pending owner", "NOT binding") und eine Statuszeile im Codeblock oder Kommentar. Jetzt zaehlt nur die dritte Zeile der Datei, allein und genau in der
+  vorgeschriebenen Form. Die T1-Daten pruefen die Freigabe selbst; vorher liess sich die Pruefung im Code umgehen (andere Datenquelle in einer Generalprobe,
+  direkter Aufruf, Modus als eigene `str`-Klasse). GINOs Latenz nennt die Proben, an denen sie gemessen ist, und `--verify` vergleicht sie.
+  _Evidenz:_ `results/2026-12-30_phase1-run_r4_local-gate.log`; 12 neue Mutanten.
 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,

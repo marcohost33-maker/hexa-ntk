@@ -1032,7 +1032,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "PREREGISTRATION_PHASE1_v1.md"
             text = pp._PREREGISTRATION_FILE.read_text(encoding="utf-8")
-            path.write_text(text.replace("**Status:** DRAFT", "**Status:** APPROVED 2027-01-15"), encoding="utf-8")
+            path.write_text(text.replace("DRAFT — NOT binding.", "APPROVED 2027-01-15", 1), encoding="utf-8")
             fields = {k: v for k, v in given["run_manifest"].items()
                       if k not in ("schema", "protocol", "manifest_sha256")}
             fields["preregistration"] = {"version": path.name, "sha256": pp.file_sha256(path)}
@@ -1046,14 +1046,51 @@ class TestPreregisteredDecision(unittest.TestCase):
             path = pathlib.Path(tmp) / "p.md"
             with self.assertRaises(pp.DecisionProvenanceError):
                 pp.preregistration_status(path)
-            for text in ("", "Status: APPROVED 2027-01-15", "**Status:** APPROVED", "**Status:** APPROVED soon",
-                         "**Status:** NOT APPROVED 2027-01-15", "**Status:** APPROVED 2027-01-155",
-                         "**Status:** DRAFTED", "**Status:** DRAFT\n**Status:** APPROVED 2027-01-15"):
+
+            def refused(text):
                 path.write_text(text, encoding="utf-8")
                 with self.subTest(text=text), self.assertRaises(pp.DecisionProvenanceError):
                     pp.preregistration_status(path)
-            path.write_text("# x\n**Status:** APPROVED 2027-01-15 by the owner\n", encoding="utf-8")
-            self.assertEqual(pp.preregistration_status(path), "APPROVED 2027-01-15")
+
+            good = "# x\n\n**Status:** APPROVED 2027-01-15\n\nText.\n"
+            for text, status in ((good, "APPROVED 2027-01-15"), (good.replace("\n", "\r\n"), "APPROVED 2027-01-15"),
+                                 (good.replace("2027-01-15", "2028-02-29"), "APPROVED 2028-02-29"),
+                                 (good.replace("APPROVED 2027-01-15", "DRAFT — NOT binding."), "DRAFT")):
+                path.write_bytes(text.encode("utf-8"))
+                self.assertEqual(pp.preregistration_status(path), status)
+            # The line itself, in its place: another wording, no date of the calendar, a remark after the date.
+            for line in ("", "Status: APPROVED 2027-01-15", " **Status:** APPROVED 2027-01-15",
+                         "x\u2028**Status:** APPROVED 2027-01-15"):
+                refused(good.replace("**Status:** APPROVED 2027-01-15", line))
+            arabic = "\u0662\u0660\u0662\u0667-\u0660\u0661-\u0661\u0665"
+            for rest in ("APPROVED", "APPROVED soon", "NOT APPROVED 2027-01-15", "approved 2027-01-15", "DRAFTED",
+                         "DRAFT-APPROVED 2027-01-15", "APPROVED 2027-01-155", "APPROVED 2026-99-99",
+                         "APPROVED 2027-02-29", "APPROVED 0000-01-01", "APPROVED 2027-W03-5", f"APPROVED {arabic}",
+                         "APPROVED 2026-12-30 pending owner", "APPROVED 2027-01-15 — NOT binding.",
+                         "APPROVED 2027-01-15\u2028pending", "APPROVED 2027-01-15\x85",
+                         "APPROVED 2027-01-15\npending owner", "APPROVED 2027-01-15\rpending owner",
+                         "APPROVED 2027-01-15\n\n**Status:** DRAFT",
+                         "APPROVED 2027-01-15\n\n<!-- **Status:** DRAFT -->"):
+                refused(good.replace("APPROVED 2027-01-15", rest))
+            # The good line in another place: a code block, a comment, below the text, no title.
+            line = "**Status:** APPROVED 2027-01-15"
+            for text in ("", line, f"# x\n{line}\n", f"```\n\n{line}\n\n```\n", f"<!--\n\n{line}\n\n-->\n",
+                         f"# x\n```\n{line}\n```\n", f"# x\n<!--\n{line}\n\n-->\n", f"# x\n\nDRAFT.\n\n{line}\n",
+                         f"# x\n\n```\n{line}\n```\n", f"# x\n\n<!--\n{line}\n-->\n", f"# x\u2028\u2028{line}\n"):
+                refused(text)
+
+    def test_only_the_plain_string_of_an_approval_is_one(self):
+        class Yes(str):
+            def __eq__(self, other):
+                return True
+
+            __hash__ = str.__hash__
+
+        self.assertTrue(pp.is_approved("APPROVED 2027-01-15"))
+        for status in ("DRAFT", "APPROVED ", "APPROVED 2026-99-99", "APPROVED 2027-01-15\n", "APPROVED 2027-01-15 x",
+                       Yes("APPROVED 2027-01-15"), None, True):
+            with self.subTest(status=status):
+                self.assertFalse(pp.is_approved(status))
 
     def test_the_canonical_form_refuses_non_finite_numbers(self):
         # NaN and Infinity are no JSON: a record with them would digest and not parse elsewhere.

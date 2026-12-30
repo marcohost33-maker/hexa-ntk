@@ -43,6 +43,14 @@ _PREREG = (_ROOT / "spec" / "PREREGISTRATION_PHASE1_v1.md").read_text(encoding="
 _HAS_BACKEND = importlib.util.find_spec("neuralop") is not None
 
 
+def _approve(directory: Path) -> Path:
+    """A copy of the preregistration as the owner's approval would leave it (its section "Approval")."""
+    path = directory / "PREREGISTRATION_PHASE1_v1.md"
+    path.write_text(_PREREG.replace("**Status:** DRAFT — NOT binding.", "**Status:** APPROVED 2027-01-15"),
+                    encoding="utf-8")
+    return path
+
+
 def setUpModule() -> None:
     logging.disable(logging.CRITICAL)
 
@@ -151,6 +159,16 @@ class TestRegisteredPlan(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, next(iter(change))):
                 dataclasses.replace(pr.registered_plan(), **change)
 
+    def test_a_mode_that_answers_every_comparison_is_refused(self):
+        class Both(str):  # "registered" where the data are chosen and "rehearsal" where the approval is asked
+            def __eq__(self, other):
+                return True
+
+            __hash__ = str.__hash__
+
+        with self.assertRaisesRegex(ValueError, "mode"):
+            pr.Phase1Plan(mode=Both("rehearsal"))
+
     def test_a_malformed_rehearsal_plan_is_refused(self):
         for change in ({"mode": "x"}, {"grid": ()}, {"final_seeds": (0, 0)}, {"pairs": (("id", 64),)},
                        {"timed_samples": 4}, {"audit_samples": 4}, {"train_pool": 9}):
@@ -161,9 +179,7 @@ class TestRegisteredPlan(unittest.TestCase):
 class TestPreflight(_Base):
     def good(self):
         """An approved copy of the text, its pin, the D5 machine: nothing blocks."""
-        text = _PREREG.replace("**Status:** DRAFT", "**Status:** APPROVED 2027-01-15")
-        path = self.tmp / "PREREGISTRATION_PHASE1_v1.md"
-        path.write_text(text, encoding="utf-8")
+        path = _approve(self.tmp)
         environment = {**pr.REGISTERED_MACHINE, "thread_env": dict.fromkeys(pr._THREAD_VARIABLES, "4")}
         return path, environment, {"git_sha": "a" * 40, "worktree_dirty": False}
 
@@ -616,12 +632,45 @@ class TestTampering(_Base):
         self.assertEqual(self.run_at().execute()["status"], "complete")
 
 
-class TestT1Data(unittest.TestCase):
-    """The registered source, on pilot ids; no model."""
+class TestT1Data(_Base):
+    """The registered source, on pilot ids or with a generator that makes nothing; no model."""
+
+    def test_no_way_to_the_t1_data_leads_around_the_approval(self):
+        made = []
+
+        def generate(*args, **kwargs):  # stands for the generator: this test makes no T1 data
+            made.append(kwargs["sample_ids"])
+            raise _Crash
+
+        def rehearsal_on_t1():
+            run = self.run_at("switched")
+            run.data = pr.T1Data()
+            run.execute()
+
+        ways = {"fields": lambda: pr.T1Data().fields("triangle_dirichlet", 32, [0]),
+                "train data": lambda: self.run_at("direct", pr.registered_plan())._train_data(),
+                "a rehearsal with the other source": rehearsal_on_t1}
+        good = _approve(self.tmp)
+        bad = self.tmp / "bad.md"
+        bad.write_text(good.read_text(encoding="utf-8").replace("2027-01-15", "2026-99-99", 1), encoding="utf-8")
+        pinned, unpinned = (lambda p: pp.file_sha256(p)[:16]), (lambda p: "0" * 16)
+        for text, pin, refusal in ((pp._PREREGISTRATION_FILE, pinned, "status DRAFT"),
+                                   (bad, pinned, "exactly one status"), (good, unpinned, "SOURCES"), (good, pinned, None)):
+            for name, way in ways.items():
+                with self.subTest(way=name, text=text.name, refusal=refusal), patch.object(pr, "_sources_pin", pin), \
+                        patch.object(pp, "_PREREGISTRATION_FILE", text), patch.object(pr, "generate_dataset", generate):
+                    if refusal is None:  # the approval opens the same ways
+                        self.assertRaises(_Crash, way)
+                    else:
+                        self.assertRaisesRegex((pr.Phase1RunError, pp.DecisionProvenanceError), refusal, way)
+                shutil.rmtree(self.tmp / "switched", ignore_errors=True)
+            self.assertEqual(len(made), 0 if refusal else len(ways))
 
     def test_fields_are_verified_and_a_changed_value_is_refused(self):
         source = pr.T1Data()
-        data = source.fields("triangle_dirichlet", 16, [900_000, 900_001])
+        with patch.object(pp, "_PREREGISTRATION_FILE", _approve(self.tmp)), \
+                patch.object(pr, "_sources_pin", lambda p: pp.file_sha256(p)[:16]):
+            data = source.fields("triangle_dirichlet", 16, [900_000, 900_001])
         self.assertEqual(source.verify(data), {"integrity": True, "reproducible": True, "bitwise_identical": True})
         self.assertEqual(data["manifest"]["dataset_seed"], 1)
         self.assertEqual(source.digest(data), data["manifest"]["dataset_sha256"])
@@ -819,6 +868,12 @@ class TestVerifyAndStatus(_Base):
             "another plan": lambda r: self.rewrite(r / test, lambda b: b.update(plan_sha256="0" * 64)),
             "which the run does not record": lambda r: self.rewrite(r / test, lambda b: b.update(git_sha="0" * 40)),
             "unreadable": lambda r: (r / test).write_text("{"),
+            "latency/id_n32: not timed on the first 1 inputs": lambda r: self.rewrite(
+                r / "steps/latency/id_n32.json", lambda b: b["result"].update(sample_ids=[100_001]), seal=True),
+            "latency/resolution_ood_n16: not timed": lambda r: self.rewrite(
+                r / "steps/latency/resolution_ood_n16.json", lambda b: b["result"].pop("sample_ids"), seal=True),
+            "latency/composite_ood_n32: not timed": lambda r: self.rewrite(
+                r / "steps/latency/composite_ood_n32.json", lambda b: b["result"]["times_s"].append([1.0]), seal=True),
             "id_n32_seed1: missing": lambda r: (r / test).unlink(),
             "the validation errors select": lambda r: self.rewrite(
                 r / "steps/selection.json",
@@ -852,6 +907,11 @@ class TestVerifyAndStatus(_Base):
         problems = "\n".join(pv.verify_run(root)["problems"])
         self.assertRegex(problems, "not the preregistered plan")
         self.assertRegex(problems, "started under status DRAFT")
+        for status, found in (("APPROVED 2026-99-99", True), ("APPROVED 2027-01-15", False)):
+            plan["preregistration"]["status"] = status
+            (root / "plan.json").write_bytes(pr._json_bytes(plan))
+            with self.subTest(status=status):
+                self.assertIs(f"the run started under status {status}" in pv.verify_run(root)["problems"], found)
 
     def test_the_status_of_a_running_a_crashed_and_a_finished_run(self):
         with self.assertRaisesRegex(pr.Phase1RunError, "no plan.json"):

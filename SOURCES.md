@@ -1472,3 +1472,11 @@
 | 388EF491D03C08A2 | 2026-12-30 19:05 | scripts | 48 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |
 | D9298392FF0CA247 | 2026-12-30 19:10 | scripts/oracles | in-repo derived, the error GINO has to beat and the coverage of the registered bound: phase1_design_oracle.py |
 | D61E3F73D3A6AB20 | 2026-12-30 19:10 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| 8910406FE5293F23 | 2026-12-30 23:32 | src/toolkit | an approval has one exact form (is_approved); ood_loss, seed_t_upper: phase1_protocol_hex_v3.py |
+| B93F89538A5DBB4D | 2026-12-30 23:32 | src/toolkit | in-repo derived, runs Phase 1 end to end (spec/PHASE1_RUN_v1.md): phase1_run_hex_v3.py |
+| 5414EF16AB68E726 | 2026-12-30 23:32 | src/toolkit | in-repo derived, checks a Phase 1 run directory from its files: phase1_verify_hex_v3.py |
+| 70B78CE183D718A1 | 2026-12-30 23:36 | src/toolkit | tests of the grade and of the status line: test_phase1_protocol_hex_v3.py |
+| DF3C52EC411DA1D3 | 2026-12-30 23:38 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
+| 1275325F338E154B | 2026-12-30 23:53 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| 81C494377C0655BB | 2026-12-30 23:39 | spec | in-repo derived, 2026-12-30: grade and preregistration_status: PHASE1_PROTOCOL_v1.md |
+| EA5D3D958803BFA0 | 2026-12-30 23:36 | scripts | 60 mutants for the Phase 1 program, the approval and ood_loss: mutation_probe.py |

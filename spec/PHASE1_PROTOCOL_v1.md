@@ -714,7 +714,7 @@ R4-F1 fix):
 **Format change (2026-12-30):** `provenance` gains `preregistration_status`, the status line of the
 preregistration file (`preregistration_status()`: `DRAFT` or `APPROVED <YYYY-MM-DD>`; a missing, second or
 otherwise worded line raises `DecisionProvenanceError`). The grade is `"preregistered"` only for `APPROVED`,
-else `"draft"`. Before, a DRAFT with a matching digest gave the grade `"preregistered"`. Verdicts and rules are
+else `"draft"`; `spec/PHASE1_RUN_v1.md` section 7 gives the exact form of an approval. Before, a DRAFT with a matching digest gave the grade `"preregistered"`. Verdicts and rules are
 unchanged; no Phase 1 record exists yet.
 
 **API change (2026-10-21):** callers that took `decide_test_set(...).to_dict()`

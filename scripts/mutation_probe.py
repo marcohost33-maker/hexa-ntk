@@ -2449,6 +2449,13 @@ MUTANTS = (
           ('    if best != steps["selection"]["selected"]:\n', "    if False:\n"),
           ("        if not same:\n", "        if False:\n"),
           ("hexdigest() != digest:\n", "hexdigest() == digest and False:\n"))),
+    Mutant(PRV, 'not pp.is_approved(frozen["preregistration"]["status"])',
+           'not frozen["preregistration"]["status"].startswith("APPROVED ")', PRT + "TestVerifyAndStatus",
+           expect=("test_a_registered_directory_needs_the_registered_plan_and_the_approval",)),
+    *(Mutant(PRV, old, new, PRT + "TestVerifyAndStatus", expect=("test_a_finished_run_passes_and_every_edit_is_found",))
+      for old, new in (
+          ('or timed.get("sample_ids") != test["sample_ids"][:count]):\n', "or False):\n"),
+          ('len(timed["times_s"]) != count\n', "False\n"))),
     Mutant(PRV, "    if registered and frozen[\"data\"] != pr.T1Data.kind:\n", "    if False:\n",
            PRT + "TestDecisionShaped", expect=("test_the_registered_branch_runs_as_a_whole_and_is_verified",)),
     Mutant(PRV, "        if json.loads(json.dumps(again)) != ",
@@ -2489,8 +2496,25 @@ MUTANTS = (
     Mutant("phase1_protocol_hex_v3.py", '"loss": new_iqm - ref_iqm,', '"loss": abs(new_iqm - ref_iqm),',
            "test_phase1_protocol_hex_v3.TestOodLoss",
            expect=("test_the_points_are_the_ones_of_the_decision_statistic_and_a_gain_keeps_its_sign",)),
-    Mutant(PRN, '    if not status.startswith("APPROVED "):\n', "    if False:\n", PRT + "TestPreflight",
+    Mutant(PRN, "    if not pp.is_approved(status):\n", "    if False:\n", PRT + "TestPreflight",
            expect=("test_the_draft_blocks_today_and_nothing_is_written",)),
+    # T1 data without an approval: past the preflight, or with a mode that is "rehearsal" there and nowhere else
+    Mutant(PRN, "        problems = _approval_problems()\n        if problems:\n",
+           "        problems = _approval_problems()\n        if False:\n", PRT + "TestT1Data",
+           expect=("test_no_way_to_the_t1_data_leads_around_the_approval",)),
+    Mutant(PRN, "        if type(self.mode) is not str or self.mode not in", "        if self.mode not in",
+           PRT + "TestRegisteredPlan", expect=("test_a_mode_that_answers_every_comparison_is_refused",)),
+    # an approval that is none: no date of the calendar, a remark, another place, a second status
+    *(Mutant(P1, old, new, "test_phase1_protocol_hex_v3.TestPreregisteredDecision",
+             expect=("test_an_unreadable_status_is_not_an_approval",))
+      for old, new in (
+          ("bool(datetime.date.fromisoformat(match.group(1)))", "True"),
+          ("_APPROVED.fullmatch(status)", "_APPROVED.match(status)"),
+          ('if (not title.startswith("# ") or above or below or', "if (above or below or"),
+          ('if (not title.startswith("# ") or above or below or', 'if (not title.startswith("# ") or below or'),
+          ('if (not title.startswith("# ") or above or below or', 'if (not title.startswith("# ") or above or'),
+          ("or text.count(_STATUS_MARK.strip()) != 1 or not", "or not"),
+          ('    lines = text.split("\\n")\n', "    lines = text.splitlines()\n"))),
     Mutant(PRN, '    if revision["worktree_dirty"]:\n', "    if False:\n", PRT + "TestPreflight",
            expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
     Mutant(PRN, "                if flips != 0:\n", "                if flips > 1:\n", PRT + "TestPreflight",
@@ -2530,7 +2554,7 @@ MUTANTS = (
     Mutant(PRN, ' = {row["step"]: row["time"] for row in self.events("step_started")}\n',
            ' = {row["step"]: row["time"] for row in reversed(self.events("step_started"))}\n', PRT + "TestInterruption",
            expect=("test_the_time_between_a_crash_and_the_next_start_is_no_step_time",)),
-    Mutant(P1, 'startswith("APPROVED ") else "draft"', 'startswith("") else "draft"',
+    Mutant(P1, 'if is_approved(self.provenance["preregistration_status"]) else "draft"', 'if True else "draft"',
            "test_phase1_protocol_hex_v3.TestPreregisteredDecision",
            expect=("test_the_summary_is_computed_from_the_raw_table",)),
 )

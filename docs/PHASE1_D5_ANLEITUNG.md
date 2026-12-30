@@ -74,7 +74,7 @@ Die große Probe zeigt, ob 24 h für die Messungen reichen. Die Ordner müssen a
 ## 3. Freigabe
 
 Entscheidungen aus Abschnitt 1 und aus `spec/PHASE1_RUN_v1.md` Abschnitt 9 nennen, dann der Freigabesatz aus der Vorregistrierung (Abschnitt 8). Im
-Freigabe-Commit wird die Statuszeile zu `**Status:** APPROVED <JJJJ-MM-TT>`, und `SOURCES.md` bekommt eine neue Zeile für genau diese Fassung. Danach
+Freigabe-Commit wird die ganze Statuszeile zu `**Status:** APPROVED <JJJJ-MM-TT>` (dritte Zeile, nichts dahinter), und `SOURCES.md` bekommt eine neue Zeile für genau diese Fassung. Danach
 muss `--check` `[READY]` melden.
 
 ## 4. Windows vorbereiten

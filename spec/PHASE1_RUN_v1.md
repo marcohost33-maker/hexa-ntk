@@ -1,11 +1,11 @@
 # PHASE1_RUN_v1 — the program that runs Phase 1
 
-**Version:** 1.2 (2026-12-30: restarts, status, verification, second bound, free disk; 1.1: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
+**Version:** 1.3 (2026-12-30: approval read strictly and asked at the source of the T1 data, latency names its inputs; 1.2: restarts, status, verification, second bound, free disk; 1.1: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
 **Status:** PROPOSED. Execution code only. It changes no rule, threshold, set or number of
 `spec/PREREGISTRATION_PHASE1_v1.md`, and it refuses the registered run while that text is a DRAFT.
 **Implementation:** `src/toolkit/phase1_run_hex_v3.py`, `src/toolkit/phase1_verify_hex_v3.py`, command line `scripts/run_phase1.py`.
-**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 42 mutants in `scripts/mutation_probe.py`
-(another for the grade of section 7, three for `ood_loss`, two for the second bound); CI runs them on Linux and, in `phase1-windows.yml`, on Windows with the
+**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 47 mutants in `scripts/mutation_probe.py`
+(another for the grade of section 7, seven for its status line, three for `ood_loss`, two for the second bound); CI runs them on Linux and, in `phase1-windows.yml`, on Windows with the
 versions of the D5 table.
 **Depends on:** `spec/PHASE1_PROTOCOL_v1.md` (timing, curves, rules, manifest),
 `spec/GINO_TRAINING_PHASE1_v1.md` (training), `spec/HEAT_OPERATOR_TASK_v1.md` (data, metrics),
@@ -35,7 +35,7 @@ owner are in `docs/PHASE1_D5_ANLEITUNG.md`.
 
 **Registered** admits one plan, `registered_plan()`; a changed field raises. The tests read its numbers
 from the preregistration text. The run is refused, before any file is written, unless
-- the status line reads `APPROVED <date>` and the last SOURCES.md row pins these bytes;
+- the status line reads `APPROVED <date>` (section 7 says exactly how) and the last SOURCES.md row pins these bytes;
 - the work tree is clean;
 - CPU, logical cores, Windows build, Python, torch, numpy, neuraloperator, thread count and CUDA are those of the D5
   table;
@@ -44,6 +44,9 @@ from the preregistration text. The run is refused, before any file is written, u
 - `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` are 4 (section 6);
 - the backend's float32 and float64 neighbour graphs agree, without ties, for latent 16 and 24 on all
   five test sets. This is the survey the preregistration requires before the first fit, computed at every start.
+
+The first condition is asked again where the T1 data are made: every call of `T1Data.fields` refuses without it, whatever the
+mode and whoever calls. `generate_dataset` has no such lock; studies of the solver alone use it, and no model sees their fields.
 
 Not read: the RAM of the D5 table. While it works, the program keeps Windows from idle sleep, because the budget is calendar
 time. A closed lid, the power button and an update restart are not covered; switch those off before a run of three days.
@@ -152,12 +155,16 @@ torch's defaults, and a forward pass has no such addition. The report's `selecti
 `"grade": "preregistered"` under a DRAFT. Since 2026-12-30 the record carries `preregistration_status`, and the
 grade is `"preregistered"` only for `APPROVED <date>`, else `"draft"` (`spec/PHASE1_PROTOCOL_v1.md` section 5a).
 
+The status is the third line of the file, between two empty lines under the title: `**Status:** APPROVED <YYYY-MM-DD>`, a date of the
+calendar in the digits 0-9 and nothing after it. The remark "NOT binding" goes with the DRAFT. `**Status:**` stands nowhere else in the
+file. Every other form counts as not approved: a remark after the date, a line that goes on below, a code block, a comment.
+
 ## 7a. Checking a directory afterwards
 
 `verify_run` reads the files of a run and trains, predicts and writes nothing. It reports every step file that is missing, edited or from another plan, mode or
 revision; a manifest that names other files; weights that training did not write; a test set evaluated before the selection and all training
 had ended, or finished twice; a step started after its budget; a clock that was set back; a selection, a decision or an `ood_loss` that does
-not follow from the raw numbers. A registered directory also needs the registered plan, T1 data, committed code and the approval. Every run ends
+not follow from the raw numbers; a GINO latency that does not name the first timed inputs of the test set (`sample_ids`). A registered directory also needs the registered plan, T1 data, committed code and the approval. Every run ends
 with it. It cannot detect a directory that was fabricated as a whole.
 
 The registered branch itself had only been tested in parts. A test now runs mode `registered` from the data to the report on synthetic fields

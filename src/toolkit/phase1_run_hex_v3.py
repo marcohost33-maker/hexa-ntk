@@ -192,7 +192,8 @@ class Phase1Plan:
     measurement_budget_s: float = 24.0 * 3600.0
 
     def __post_init__(self) -> None:
-        if self.mode not in ("registered", "rehearsal"):
+        # type: a subclass of str can answer every comparison below as it likes.
+        if type(self.mode) is not str or self.mode not in ("registered", "rehearsal"):
             raise ValueError("mode must be 'registered' or 'rehearsal'")
         # The defaults are the preregistration; a registered plan has no other value anywhere.
         changed = [f.name for f in dataclasses.fields(self) if f.name != "mode" and getattr(self, f.name) != f.default]
@@ -279,14 +280,17 @@ def _lattice(domain: str, n: int) -> HexLattice:
 
 
 class T1Data:
-    """The registered data. ``fields`` refuses a set that ``verify_dataset`` does not confirm."""
+    """The registered data. ``fields`` makes them under an approved text only, whoever asks and in whatever
+    mode; ``verify`` refuses a set that ``verify_dataset`` does not confirm."""
 
     kind = "t1"
 
     def fields(self, domain: str, n: int, sample_ids: List[int]) -> Dict[str, Any]:
+        problems = _approval_problems()
+        if problems:
+            raise Phase1RunError("T1 data are refused:\n- " + "\n- ".join(problems))
         config = HeatOperatorTaskConfig(domain=domain)
-        data = generate_dataset(config, n=n, sample_ids=sample_ids, dataset_seed=_DATASET_SEED)
-        return data
+        return generate_dataset(config, n=n, sample_ids=sample_ids, dataset_seed=_DATASET_SEED)
 
     def verify(self, data: Dict[str, Any]) -> Dict[str, Any]:
         report = verify_dataset(data["manifest"], data)
@@ -404,6 +408,21 @@ def _sources_pin(path: Path) -> Optional[str]:
     return pin
 
 
+def _approval_problems() -> List[str]:
+    """Why the preregistration is not approved (empty: it is): its status line and its SOURCES.md pin."""
+    problems = []
+    try:
+        status = pp.preregistration_status()
+    except pp.DecisionProvenanceError as exc:
+        status = f"unreadable ({exc})"
+    if not pp.is_approved(status):
+        problems.append(f"the preregistration is not approved: status {status}")
+    pin = _sources_pin(pp._PREREGISTRATION_FILE)
+    if pin is None or not pp.file_sha256(pp._PREREGISTRATION_FILE).startswith(pin):
+        problems.append(f"SOURCES.md does not pin this version of {pp._PREREGISTRATION_FILE.name}")
+    return problems
+
+
 def preflight(
     plan: Phase1Plan,
     environment: Mapping[str, Any],
@@ -417,16 +436,7 @@ def preflight(
     """
     if plan.mode == "rehearsal":
         return []
-    problems = []
-    try:
-        status = pp.preregistration_status()
-    except pp.DecisionProvenanceError as exc:
-        status = f"unreadable ({exc})"
-    if not status.startswith("APPROVED "):
-        problems.append(f"the preregistration is not approved: status {status}")
-    pin = _sources_pin(pp._PREREGISTRATION_FILE)
-    if pin is None or not pp.file_sha256(pp._PREREGISTRATION_FILE).startswith(pin):
-        problems.append(f"SOURCES.md does not pin this version of {pp._PREREGISTRATION_FILE.name}")
+    problems = _approval_problems()
     if revision["worktree_dirty"]:
         problems.append("the git work tree is dirty: git_sha would not name the code that runs")
     for key, expected in REGISTERED_MACHINE.items():
@@ -838,6 +848,7 @@ class Phase1Run:
                     for i in range(self.plan.timed_samples)]
 
         return {"test_set": test_set, "n": n, "timed_model_seed": seed, "batch_size": 1,
+                "sample_ids": data["sample_ids"][:self.plan.timed_samples].tolist(),
                 "times_s": rows(lambda u: self._call(module, u)),
                 # Context, read by no rule: the same weights through the checking adapter call.
                 "predict_gino_median_s": float(np.median(rows(lambda u: module.predict(data["lattice"], u).numpy())))}

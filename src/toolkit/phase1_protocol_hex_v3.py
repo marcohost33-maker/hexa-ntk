@@ -90,6 +90,7 @@ __all__ = [
     "RunManifestError",
     "file_sha256",
     "preregistration_status",
+    "is_approved",
     "source_revision",
     "build_run_manifest",
     "FLOAT32_UNIT_ROUNDOFF",
@@ -100,6 +101,7 @@ __all__ = [
 ]
 
 import dataclasses
+import datetime
 import hashlib
 import json
 import math
@@ -205,8 +207,10 @@ _ROOT = Path(__file__).resolve().parents[2]
 # Run-manifest content fixed by spec/PREREGISTRATION_PHASE1_v1.md (Equalita R3 F2): the
 # file itself (:222), the train pool 0..1999 of the [D3] table (:66) and D7 (:94).
 _PREREGISTRATION_FILE = _ROOT / "spec" / "PREREGISTRATION_PHASE1_v1.md"
-# The status line of that file: DRAFT, or APPROVED with a date (its section "Approval").
-_STATUS_LINE = re.compile(r"\*\*Status:\*\* (DRAFT|APPROVED \d{4}-\d{2}-\d{2})(?![\w-])")
+# The start of the status line of that file, and an approval (its section "Approval"). [0-9]: a \d also
+# matches the digits of other scripts.
+_STATUS_MARK = "**Status:** "
+_APPROVED = re.compile(r"APPROVED ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _REGISTERED_TRAIN_POOL = range(0, 2000)
 _REGISTERED_NEURALOPERATOR = "2.0.0"
 
@@ -2162,7 +2166,7 @@ class PreregisteredDecision:
             "schema": _DECISION_SCHEMA,
             "protocol": PROTOCOL_ID,
             # "preregistered" only under an approved text (2026-12-30): the digest check alone passes a DRAFT.
-            "grade": "preregistered" if self.provenance["preregistration_status"].startswith("APPROVED ") else "draft",
+            "grade": "preregistered" if is_approved(self.provenance["preregistration_status"]) else "draft",
             "test_set": self.test_set,
             "domain": PREREGISTERED_TEST_SETS.get(self.test_set, (None,))[0],
             "n": self.n,
@@ -2784,21 +2788,37 @@ def file_sha256(path: Any) -> str:
 def preregistration_status(path: Optional[Path] = None) -> str:
     """``"DRAFT"`` or ``"APPROVED <YYYY-MM-DD>"`` from the one status line of the preregistration file.
 
-    The file becomes binding only by that line (its section "Approval"). A missing, second or
-    otherwise worded status line raises ``DecisionProvenanceError``: unreadable is not approved.
+    The file becomes binding only by that line (its section "Approval"). It is the third line, between
+    two empty ones under the title: there it cannot stand in a code block or a comment, and the next
+    line cannot continue it. After DRAFT a remark may follow, after the date nothing. Any other form, or
+    a second status, raises ``DecisionProvenanceError``: unreadable is not approved.
     """
     source = _PREREGISTRATION_FILE if path is None else Path(path)
     try:
         text = source.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise DecisionProvenanceError(f"the preregistration file cannot be read: {exc}") from exc
-    lines = [line for line in text.splitlines() if line.startswith("**Status:**")]
-    match = _STATUS_LINE.match(lines[0]) if len(lines) == 1 else None
-    if match is None:
+    # split, not splitlines: that also cuts at U+2028 and others, where a reader sees no new line.
+    lines = text.split("\n")
+    title, above, line, below = (lines + [""] * 4)[:4]
+    rest = line.removeprefix(_STATUS_MARK)
+    status = "DRAFT" if re.match(r"DRAFT(?![\w-])", rest) else rest
+    if (not title.startswith("# ") or above or below or not line.startswith(_STATUS_MARK)
+            or text.count(_STATUS_MARK.strip()) != 1 or not (status == "DRAFT" or is_approved(status))):
         raise DecisionProvenanceError(
-            f"{source.name} needs exactly one line '**Status:** DRAFT' or '**Status:** APPROVED <YYYY-MM-DD>', "
-            f"got {lines}")
-    return match.group(1)
+            f"{source.name} needs exactly one status, alone on its third line under the title: '**Status:** DRAFT' or "
+            f"'**Status:** APPROVED <YYYY-MM-DD>' with nothing after the date, got "
+            f"{[row for row in lines if _STATUS_MARK.strip() in row]}")
+    return status
+
+
+def is_approved(status: Any) -> bool:
+    """Whether ``status`` is exactly ``"APPROVED <YYYY-MM-DD>"`` with a date of the calendar."""
+    match = _APPROVED.fullmatch(status) if type(status) is str else None
+    try:
+        return match is not None and bool(datetime.date.fromisoformat(match.group(1)))
+    except ValueError:
+        return False
 
 
 def source_revision(root: Optional[Path] = None) -> Dict[str, Any]:

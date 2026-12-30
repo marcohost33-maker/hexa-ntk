@@ -39,7 +39,7 @@ def verify_run(directory: Any) -> Dict[str, Any]:
     registered = raw["mode"] == "registered"
     if registered and raw != pr.registered_plan().canonical():
         problems.append("plan.json is not the preregistered plan")
-    if registered and not frozen["preregistration"]["status"].startswith("APPROVED "):
+    if registered and not pp.is_approved(frozen["preregistration"]["status"]):
         problems.append(f"the run started under status {frozen['preregistration']['status']}")
     if registered and frozen["data"] != pr.T1Data.kind:
         problems.append(f"the run used {frozen['data']} data")
@@ -74,6 +74,7 @@ def verify_run(directory: Any) -> Dict[str, Any]:
     problems += _selection(steps, grid)
     problems += _weights(root, steps, seeds)
     problems += _manifest(root, steps)
+    problems += _latency(steps, raw)
     recomputed = 0
     for test_set, n in pairs:
         key = f"{test_set}_n{n}"
@@ -170,6 +171,17 @@ def _manifest(root: Path, steps: Dict[str, Any]) -> List[str]:
             out.append(f"manifest: {name} is missing or not the file the manifest names")
     if manifest["datasets"] != steps.get("data", {}).get("datasets"):
         out.append("manifest: other dataset digests than the ones frozen before training")
+    return out
+
+
+def _latency(steps: Dict[str, Any], raw: Dict[str, Any]) -> List[str]:
+    """GINO's latency names the inputs it was timed on: the first ones of the test set, as registered."""
+    out, count = [], raw["timed_samples"]
+    for key in (f"{t}_n{n}" for t, n in raw["pairs"]):
+        timed, test = steps.get(f"latency/{key}"), steps.get(f"test/{key}_seed{raw['final_seeds'][0]}")
+        if timed is not None and (test is None or len(timed["times_s"]) != count
+                                  or timed.get("sample_ids") != test["sample_ids"][:count]):
+            out.append(f"latency/{key}: not timed on the first {count} inputs of the test set")
     return out
 
 
