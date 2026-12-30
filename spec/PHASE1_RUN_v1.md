@@ -1,0 +1,130 @@
+# PHASE1_RUN_v1 — the program that runs Phase 1
+
+**Version:** 1.0 (2026-12-30)
+**Status:** PROPOSED. Execution code only. It changes no rule, threshold, set or number of
+`spec/PREREGISTRATION_PHASE1_v1.md`, and it refuses the registered run while that text is a DRAFT.
+**Implementation:** `src/toolkit/phase1_run_hex_v3.py`, command line `scripts/run_phase1.py`.
+**Tests:** `src/toolkit/test_gino_phase1_run_hex_v3.py`; 18 mutants in `scripts/mutation_probe.py`
+(a 19th for the grade of section 7).
+**Depends on:** `spec/PHASE1_PROTOCOL_v1.md` (timing, curves, rules, manifest),
+`spec/GINO_TRAINING_PHASE1_v1.md` (training), `spec/HEAT_OPERATOR_TASK_v1.md` (data, metrics),
+`spec/SPECTRAL_AUDIT_v1.md` (audit).
+
+## 1. Why
+
+Every part of Phase 1 existed and was tested, but no program connected them. The order of the
+steps, "each test set is evaluated exactly once per seed", the budget, the treatment of a failed
+run and the continuation after a crash were left to whoever starts about 50 hours of training by hand.
+
+## 2. Commands
+
+```
+python scripts/run_phase1.py --check                                       # what blocks the registered run
+python scripts/run_phase1.py --mode rehearsal --output DIR                 # every stage, small, minutes
+python scripts/run_phase1.py --mode rehearsal --scale full --output DIR    # registered shapes of the measurement stage
+python scripts/run_phase1.py --mode registered --output DIR                # after the approval only
+```
+
+The same command with the same directory continues. Exit codes: 0 complete, 1 refused, 3 incomplete
+(budget), 4 no decision (failed runs).
+
+**Registered** admits one plan, `registered_plan()`; a changed field raises. The tests read its numbers
+from the preregistration text. The run is refused, before any file is written, unless
+- the status line reads `APPROVED <date>` and the last SOURCES.md row pins these bytes;
+- the work tree is clean;
+- CPU, Python, torch, numpy, neuraloperator, thread count and CUDA are those of the D5 table;
+- `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` are 4 (section 6);
+- the backend's float32 and float64 neighbour graphs agree, without ties, for latent 16 and 24 on all
+  five test sets. This is the survey the preregistration requires before the first fit, computed at every start.
+
+Not read: RAM and the Windows build of the D5 table.
+
+**Rehearsal** runs the same code on synthetic tensors (preregistration lines 14-15): inputs and targets are
+independent standard-normal fields, so there is nothing of T1 to learn. One step uses T1 functions: the
+solver curve from the exact initial condition needs mode coefficients. It takes pilot ids from 900000 on,
+outside every registered range, and no model sees them. Every step file carries `"mode": "rehearsal"`, and
+no verdict is written, because a rehearsal that looks like a result is a known way to a false one.
+
+## 3. Order
+
+1. `data`: train pool and all test sets are generated, `verify_dataset` must confirm each, the digests are
+   stored. Before anything is trained.
+2. `train/G1` ... `train/G8` with seed 0, then `selection`: lowest mean validation `rel_l2` after the last
+   epoch. Equal values: the first in grid order (the text does not name a tie rule).
+3. `train/final_seed0` ... `4`. Seed 0 is trained again, as the text says; the report states whether its weights
+   equal those of the selection run bit for bit.
+4. `test/<set>_n<N>_seed<s>`: only now is a model applied to a test set.
+5. `latency`, `baseline`, `comparator` per set, then `manifest`, then `decision` per set.
+6. Secondary: `throughput`, spectral audit of the baseline (every registered step count, base point 0; the
+   solver is linear) and of every seed, and last the upper bound of the solver (`upper_bound`).
+
+What a decision needs comes before what it does not, so an exhausted budget costs secondary numbers first.
+
+## 4. State
+
+`plan.json` is frozen at the first start: plan, git sha, versions, machine, preregistration digest. A later
+start that differs in any of them is refused. Every step writes one file, once, atomically, with a digest
+over its result; a finished step is loaded, never computed again. `ledger.jsonl` records every start.
+One process at a time holds the directory.
+
+- **Exactly once.** A test evaluation that a crash ended left no number, so nobody saw one; it is repeated and
+  `evaluation_starts` says so.
+- **Training** continues from the last epoch checkpoint and ends with the bits of an uninterrupted run (test).
+  `training_s` adds the cut attempt up to its last checkpoint.
+- **Digest of the resolution axis.** `decide_preregistered` asks for one digest under the name of a test set;
+  `resolution_ood` has three lattices. Its digest is the SHA-256 of the canonical JSON of its members
+  (`resolution_ood/n=16`, ...), which stand in the manifest too. The same rule holds for the other sets.
+
+## 5. Failure and budget
+
+- **Non-finite loss:** the run is stopped and failed. `HexTrainingRunner` alone would skip the step and go on.
+  Non-finite weights and `ConsecutiveSkipsError` count the same. A step skipped for a non-finite *gradient* with
+  a finite loss does not fail the run; `failure_signatures` counts them.
+- A failed configuration cannot be selected. With a failed final seed, or a non-finite test prediction, there is
+  no decision; every number that exists is reported.
+- **Budget:** calendar time since the first training step (72 h) and the first test evaluation (24 h), downtime
+  included. This is the strict reading of "wall-clock"; the owner may choose active time before the approval
+  (section 9). The training budget is checked before every batch, the measurement budget before every step, so
+  a measurement step can overrun by its own length. An exhausted budget stays exhausted.
+
+## 6. Latency and threads
+
+- GINO's timed call takes one `u0` as a float64 NumPy row and returns a NumPy row: conversion to float32,
+  neighbour search and forward pass. The node and latent coordinates are built before, as the baseline's lattice is.
+  The model is the first final seed. `predict_gino_median_s` gives the same weights through the checking
+  adapter call, for context.
+- `torch.set_num_threads` does not reach NumPy's OpenBLAS (measured 2026-12-30: torch 3, OpenBLAS stays at 4).
+  The baseline is NumPy. Without the variables above it would run with OpenBLAS's own default on the D5 machine
+  while GINO runs with 4 threads, against "the same thread policy". The script sets them before NumPy is imported.
+
+## 7. Grade of a decision record
+
+`decide_preregistered` compared the digest of the preregistration but not its status and wrote
+`"grade": "preregistered"` under a DRAFT. Since 2026-12-30 the record carries `preregistration_status`, and the
+grade is `"preregistered"` only for `APPROVED <date>`, else `"draft"` (`spec/PHASE1_PROTOCOL_v1.md` section 5a).
+
+## 8. Before the approval, on the D5 machine
+
+```
+python scripts/run_phase1.py --check
+python scripts/run_phase1.py --mode rehearsal --output <DIR1>
+python scripts/run_phase1.py --mode rehearsal --scale full --output <DIR2>
+```
+
+The third one measures what the 24 h budget has to hold; `step_seconds` of the report has it per step. The
+training cost is measured by `scripts/oracles/gino_epoch_cost_synthetic.py --threads 4 --batch-size 10`, not here.
+
+## 9. Open for the owner
+
+1. Budget: calendar time (implemented) or active time only.
+2. Latency: the neighbour graph is searched again in every call (implemented; the backend's default). Whether a
+   precomputed graph would be the fairer cost of a fixed mesh is not decided by the text.
+3. POD-ridge exists on the training lattice only. For N = 16, 64, 128 and the torus the report says so and
+   names the exact map alone.
+
+## 10. Claim boundary
+
+- The program guards one directory. A second registered run in another directory is possible and would be a
+  deviation; nothing here detects it.
+- Files can be fabricated together with their digests (`authenticity: unattested`, protocol section 5a).
+- A rehearsal shows that the path runs and what it costs, nothing about GINO's accuracy.

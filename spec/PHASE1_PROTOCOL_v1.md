@@ -630,7 +630,7 @@ the authenticity of all numbers are not. The baseline's horizon and timing
 protocol are checked since R5-F1 (list above).
 
 The result `PreregisteredDecision` serialises (`to_dict`) to a record with
-`"grade": "preregistered"`, the verdict, both rules, the summary, and
+`"grade": "preregistered"` (only under an approved text, see the end of this section), the verdict, both rules, the summary, and
 `provenance`: SHA-256 of the canonical raw bytes (little-endian float64, C
 order, `-0.0` as `0.0`, shape header), of the sample ids and of the latency
 calls; the baseline curve values; the seed list; the run manifest digest with
@@ -689,6 +689,12 @@ R4-F1 fix):
 - Copies shifted by one ulp or `1e-12` and chord points pass the repeat check
   (R4-F2); only a recomputation of the errors or an attestation of the times
   closes that.
+
+**Format change (2026-12-30):** `provenance` gains `preregistration_status`, the status line of the
+preregistration file (`preregistration_status()`: `DRAFT` or `APPROVED <YYYY-MM-DD>`; a missing, second or
+otherwise worded line raises `DecisionProvenanceError`). The grade is `"preregistered"` only for `APPROVED`,
+else `"draft"`. Before, a DRAFT with a matching digest gave the grade `"preregistered"`. Verdicts and rules are
+unchanged; no Phase 1 record exists yet.
 
 **API change (2026-10-21):** callers that took `decide_test_set(...).to_dict()`
 as the decision must call `decide_preregistered` with the raw table instead;

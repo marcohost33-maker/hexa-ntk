@@ -1432,3 +1432,11 @@
 | E25D06AEEBA90D32 | 2026-12-29 23:30 | src/toolkit | tests of phase1_config_digest: test_gino_training_hex_v3.py |
 | 8439BE8F35023A6B | 2026-12-29 23:30 | src/toolkit | binds the addendum's latency layout: test_preregistration_candidate_hex_v3.py |
 | F6DBB473AF999600 | 2026-12-29 23:30 | scripts | 6 mutants for the latency layout and the config digest: mutation_probe.py |
+| 3BE2A37C253E0546 | 2026-12-30 14:02 | src/toolkit | in-repo derived, runs Phase 1 end to end (spec/PHASE1_RUN_v1.md): phase1_run_hex_v3.py |
+| E874D176676D458A | 2026-12-30 14:02 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
+| 87B1C2384F558DB4 | 2026-12-30 13:52 | src/toolkit | the grade of a decision follows the status line of the preregistration: phase1_protocol_hex_v3.py |
+| 76AB13B849028F30 | 2026-12-30 14:02 | src/toolkit | tests of the grade and of the status line: test_phase1_protocol_hex_v3.py |
+| 3FEBDABDAD28A428 | 2026-12-30 14:03 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |
+| CA32FA41B1E3B656 | 2026-12-30 14:03 | spec | in-repo derived, 2026-12-30: grade and preregistration_status: PHASE1_PROTOCOL_v1.md |
+| 42B97F2828FB8562 | 2026-12-30 13:55 | scripts | in-repo derived, command line of the Phase 1 program: run_phase1.py |
+| A5B0B066CFD5CB03 | 2026-12-30 14:03 | scripts | 19 mutants for the Phase 1 program and the grade: mutation_probe.py |

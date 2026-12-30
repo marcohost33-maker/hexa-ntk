@@ -22,6 +22,20 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Ein Programm fuehrt Phase 1 aus, von den Daten bis zur Entscheidung (2026-12-30).** `scripts/run_phase1.py`,
+  `src/toolkit/phase1_run_hex_v3.py`, Vertrag `spec/PHASE1_RUN_v1.md`. Vorher gab es alle Teile, aber nichts, das sie verband:
+  Reihenfolge, "jedes Testset genau einmal", Budget, gescheiterte Laeufe und Fortsetzen nach einem Absturz waren Handarbeit.
+  _Zwei Betriebsarten:_ `registered` ist gesperrt, solange die Vorregistrierung ein DRAFT ist, und bei anderer Maschine, anderen
+  Versionen, unsauberem Arbeitsbaum, anderer Thread-Zahl oder einem Radius-Graphen mit Flips; `rehearsal` fuehrt denselben Code
+  auf synthetischen Tensoren aus und schreibt kein Urteil. **Kein Modell wurde auf T1 angepasst oder ausgewertet; Status bleibt DRAFT.**
+  _Gefunden dabei:_ (1) `decide_preregistered` gab unter einem DRAFT die Stufe `"preregistered"` aus; jetzt `"draft"`, der Status steht
+  im Datensatz. (2) `torch.set_num_threads` erreicht NumPys OpenBLAS nicht; GINO und Vergleichsloeser haetten auf der D5-Maschine
+  verschiedene Thread-Zahlen gehabt. (3) Der Runner ueberspringt einen Schritt mit nicht endlichem Verlust und laeuft weiter; die
+  Vorregistrierung zaehlt so einen Lauf als gescheitert, das Programm bricht ihn jetzt ab. (4) Fuer die Aufloesungsachse war offen,
+  welcher Digest unter ihrem Namen im Manifest steht (drei Gitter); jetzt festgelegt.
+  _Offen fuer den Owner:_ `spec/PHASE1_RUN_v1.md` Abschnitt 9 (Kalenderzeit oder aktive Zeit im Budget; Nachbarsuche in der Latenz).
+  _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-rehearsal_full-n32.json`; 19 neue Mutanten.
+
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,
   Durchsatz in Bloecken zu 100, 50 getimte Proben, E1b nur berichten, E1c nicht in v1, E2 = A, Trainingseinstellungen benannt, Klemmen der Interpolation,
@@ -1423,6 +1437,8 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   dort: auch die Orakel-v3-Lesung trennt A, B1 und B2 nicht; B3 haengt an einer ungemessenen Annahme (mittlere Zeit
   gegen gespeicherten Median); eine Wahl nach Ansicht der Daten waere eine nachtraegliche Anpassung. Registrierte
   Regel, Schwellen und Vorregistrierung unveraendert; die Mischungslinie bleibt eine Lesart, keine Option.
+  Nachtrag 2026-12-30: die Ausfuehrung ist fertig (`scripts/run_phase1.py`, oben unter Erledigt). Es fehlen nur Schritte des Owners auf der
+  D5-Maschine: `--check`, die Generalprobe (`spec/PHASE1_RUN_v1.md` Abschnitt 8), die Epochenkosten mit Batch 10, dann der Freigabesatz.
   Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und der Folgepunkt Mittelwert-Zeiten (eigener Punkt unten).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,
