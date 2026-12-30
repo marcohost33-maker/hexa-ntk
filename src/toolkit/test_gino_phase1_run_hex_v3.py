@@ -636,10 +636,7 @@ class TestT1Data(_Base):
     """The registered source, on pilot ids or with a generator that makes nothing; no model."""
 
     def test_no_way_to_the_t1_data_leads_around_the_approval(self):
-        made = []
-
         def generate(*args, **kwargs):  # stands for the generator: this test makes no T1 data
-            made.append(kwargs["sample_ids"])
             raise _Crash
 
         def rehearsal_on_t1():
@@ -659,12 +656,12 @@ class TestT1Data(_Base):
             for name, way in ways.items():
                 with self.subTest(way=name, text=text.name, refusal=refusal), patch.object(pr, "_sources_pin", pin), \
                         patch.object(pp, "_PREREGISTRATION_FILE", text), patch.object(pr, "generate_dataset", generate):
-                    if refusal is None:  # the approval opens the same ways
-                        self.assertRaises(_Crash, way)
-                    else:
-                        self.assertRaisesRegex((pr.Phase1RunError, pp.DecisionProvenanceError), refusal, way)
+                    with self.assertRaises((pr.Phase1RunError, pp.DecisionProvenanceError, _Crash)) as caught:
+                        way()
+                    # Only the approval opens the ways; without it none of them reaches the generator.
+                    self.assertIs(isinstance(caught.exception, _Crash), refusal is None)
+                    self.assertRegex(str(caught.exception), refusal or "")
                 shutil.rmtree(self.tmp / "switched", ignore_errors=True)
-            self.assertEqual(len(made), 0 if refusal else len(ways))
 
     def test_fields_are_verified_and_a_changed_value_is_refused(self):
         source = pr.T1Data()
