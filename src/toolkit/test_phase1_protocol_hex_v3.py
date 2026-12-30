@@ -22,6 +22,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -836,7 +837,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         self.assertEqual(d.gino_latency_s, 4.0)
         record = d.to_dict()
         self.assertEqual((record["grade"], record["domain"], record["schema"]),
-                         ("preregistered", "triangle", "hexantk_phase1_decision_record_v1"))
+                         ("draft", "triangle", "hexantk_phase1_decision_record_v1"))
         prov = record["provenance"]
         self.assertEqual(prov["run_manifest_sha256"], self.kwargs()["run_manifest"]["manifest_sha256"])
         self.assertEqual(prov["git_sha"], "a" * 40)
@@ -1016,12 +1017,43 @@ class TestPreregisteredDecision(unittest.TestCase):
             "baseline_n": [32], "baseline_n_solve": [32] * 7 + [64] * 7,
             "baseline_prolongation": ["none"] * 7 + ["linear"] * 7, "baseline_scheme": ["cn"] * 14,
             "run_manifest_sha256": manifest["manifest_sha256"], "authenticity": pp._AUTHENTICITY,
+            "preregistration_status": "DRAFT",
             **{key: manifest[key] for key in ("git_sha", "preregistration", "datasets", "backend", "hardware")}})
         body = decision.to_dict()
         self.assertEqual((body["schema"], body["protocol"], body["grade"], body["test_set"], body["domain"],
                           body["n"], body["gino_latency_s"]),
-                         ("hexantk_phase1_decision_record_v1", pp.PROTOCOL_ID, "preregistered", "id", "triangle",
+                         ("hexantk_phase1_decision_record_v1", pp.PROTOCOL_ID, "draft", "id", "triangle",
                           32, 4.0))
+
+    def test_the_grade_follows_the_status_line_of_the_preregistration(self):
+        # 2026-12-30: the digest check alone passes a DRAFT, and the record said "preregistered".
+        self.assertEqual(pp.preregistration_status(), "DRAFT")
+        given = self.kwargs()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "PREREGISTRATION_PHASE1_v1.md"
+            text = pp._PREREGISTRATION_FILE.read_text(encoding="utf-8")
+            path.write_text(text.replace("**Status:** DRAFT", "**Status:** APPROVED 2027-01-15"), encoding="utf-8")
+            fields = {k: v for k, v in given["run_manifest"].items()
+                      if k not in ("schema", "protocol", "manifest_sha256")}
+            fields["preregistration"] = {"version": path.name, "sha256": pp.file_sha256(path)}
+            with patch.object(pp, "_PREREGISTRATION_FILE", path):
+                record = pp.decide_preregistered(**{**given, "run_manifest": pp.build_run_manifest(fields)}).to_dict()
+        self.assertEqual((record["grade"], record["provenance"]["preregistration_status"]),
+                         ("preregistered", "APPROVED 2027-01-15"))
+
+    def test_an_unreadable_status_is_not_an_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.md"
+            with self.assertRaises(pp.DecisionProvenanceError):
+                pp.preregistration_status(path)
+            for text in ("", "Status: APPROVED 2027-01-15", "**Status:** APPROVED", "**Status:** APPROVED soon",
+                         "**Status:** NOT APPROVED 2027-01-15", "**Status:** APPROVED 2027-01-155",
+                         "**Status:** DRAFTED", "**Status:** DRAFT\n**Status:** APPROVED 2027-01-15"):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(text=text), self.assertRaises(pp.DecisionProvenanceError):
+                    pp.preregistration_status(path)
+            path.write_text("# x\n**Status:** APPROVED 2027-01-15 by the owner\n", encoding="utf-8")
+            self.assertEqual(pp.preregistration_status(path), "APPROVED 2027-01-15")
 
     def test_the_canonical_form_refuses_non_finite_numbers(self):
         # NaN and Infinity are no JSON: a record with them would digest and not parse elsewhere.

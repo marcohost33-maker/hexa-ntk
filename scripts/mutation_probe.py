@@ -130,6 +130,8 @@ NMB = "scripts/oracles/neumann_boundary_shift_oracle.py"
 NMS = "test_hex_neumann_hex_v3.TestBoundaryShiftBound"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
+PRN = "phase1_run_hex_v3.py"
+PRT = "test_gino_phase1_run_hex_v3."
 LB = "linear_baseline_hex_v3.py"
 NT = "ntk_trajectory_hex_v3.py"
 DDP = "ddp_hex_v3.py"
@@ -2406,6 +2408,51 @@ MUTANTS = (
     Mutant(NMB, "    q = b[k] / (a[k] + b[k])\n", "    q = 0.5\n", NMS, expect=("test_against_all_choices",)),
     Mutant(NMB, "    bound = d / (norm_a + norm_b)\n", "    bound = d / (2.0 * norm_b)\n", NMS,
            expect=("test_errors_of_one_answer_to_two_equations",)),
+    # 2026-12-30 spec/PHASE1_RUN_v1.md: the program that runs Phase 1.
+    Mutant(PRN, '    if not status.startswith("APPROVED "):\n', "    if False:\n", PRT + "TestPreflight",
+           expect=("test_the_draft_blocks_today_and_nothing_is_written",)),
+    Mutant(PRN, '    if revision["worktree_dirty"]:\n', "    if False:\n", PRT + "TestPreflight",
+           expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    Mutant(PRN, "                if flips != 0:\n", "                if flips > 1:\n", PRT + "TestPreflight",
+           expect=("test_one_flip_on_one_lattice_blocks_and_every_pair_is_surveyed",)),
+    Mutant(PRN, "        if value != str(plan.threads):\n", "        if value and value != str(plan.threads):\n",
+           PRT + "TestPreflight", expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    Mutant(PRN, "        if not bool(torch.isfinite(loss)):\n", "        if False:\n", PRT + "TestFailures",
+           expect=("test_a_non_finite_loss_fails_the_configuration_and_it_cannot_be_selected",)),
+    Mutant(PRN, '        finished = [r for r in runs if r["status"] == "finished"]\n',
+           "        finished = list(runs)\n", PRT + "TestRehearsal",
+           expect=("test_selection_takes_the_lowest_validation_error_and_the_grid_order_breaks_ties",)),
+    Mutant(PRN, "        if len(alive) < len(plan.final_seeds):\n", "        if not alive:\n", PRT + "TestFailures",
+           expect=("test_a_failed_final_seed_gives_no_decision_but_every_number_there_is",)),
+    Mutant(PRN, "        if bad:\n", "        if bad < 0:\n", PRT + "TestFailures",
+           expect=("test_a_non_finite_prediction_is_reported_and_gives_no_decision",)),
+    Mutant(PRN, '        if self.events(f"{phase}_budget_exhausted"):\n', "        if False:\n", PRT + "TestBudget",
+           expect=("test_training_stops_inside_a_run_and_a_later_start_does_not_extend_it",)),
+    Mutant(PRN, "        self.check()\n        loss = ", "        loss = ", PRT + "TestBudget",
+           expect=("test_training_stops_inside_a_run_and_a_later_start_does_not_extend_it",)),
+    Mutant(PRN, 'self._phase_start[phase] = float(rows[0]["time"])\n', "self._phase_start[phase] = self.clock()\n",
+           PRT + "TestBudget", expect=("test_downtime_counts",)),
+    Mutant(PRN, "resume_from=str(resume) if resume.exists() else None, resume_trusted=resume.exists())\n",
+           "resume_from=None)\n", PRT + "TestInterruption",
+           expect=("test_a_crash_after_an_epoch_continues_instead_of_starting_over",)),
+    Mutant(PRN, '        if body.get("result_sha256") != ', '        if False and body.get("result_sha256") != ',
+           PRT + "TestTampering", expect=("test_an_edited_step_a_foreign_plan_and_foreign_files_are_refused",)),
+    Mutant(PRN, '        if _state_sha256(state) != result["weights_sha256"]:\n', "        if False:\n",
+           PRT + "TestTampering",
+           expect=("test_other_test_data_than_the_frozen_ones_and_other_weights_are_refused",)),
+    Mutant(PRN, "            if self.data.digest(data) != ", "            if False and self.data.digest(data) != ",
+           PRT + "TestTampering",
+           expect=("test_other_test_data_than_the_frozen_ones_and_other_weights_are_refused",)),
+    Mutant(PRN, "        if differing:\n", "        if False:\n", PRT + "TestTampering",
+           expect=("test_an_edited_step_a_foreign_plan_and_foreign_files_are_refused",)),
+    Mutant(PRN, "    if path.exists():\n        raise Phase1RunError", "    if False:\n        raise Phase1RunError",
+           PRT + "TestTampering", expect=("test_a_step_is_never_replaced",)),
+    Mutant(PRN, ' = {row["step"]: row["time"] for row in self.events("step_started")}\n',
+           ' = {row["step"]: row["time"] for row in reversed(self.events("step_started"))}\n', PRT + "TestInterruption",
+           expect=("test_the_time_between_a_crash_and_the_next_start_is_no_step_time",)),
+    Mutant(P1, 'startswith("APPROVED ") else "draft"', 'startswith("") else "draft"',
+           "test_phase1_protocol_hex_v3.TestPreregisteredDecision",
+           expect=("test_the_summary_is_computed_from_the_raw_table",)),
 )
 
 

@@ -87,6 +87,7 @@ __all__ = [
     "break_even_at_equal_accuracy",
     "RunManifestError",
     "file_sha256",
+    "preregistration_status",
     "source_revision",
     "build_run_manifest",
     "FLOAT32_UNIT_ROUNDOFF",
@@ -200,6 +201,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 # Run-manifest content fixed by spec/PREREGISTRATION_PHASE1_v1.md (Equalita R3 F2): the
 # file itself (:222), the train pool 0..1999 of the [D3] table (:66) and D7 (:94).
 _PREREGISTRATION_FILE = _ROOT / "spec" / "PREREGISTRATION_PHASE1_v1.md"
+# The status line of that file: DRAFT, or APPROVED with a date (its section "Approval").
+_STATUS_LINE = re.compile(r"\*\*Status:\*\* (DRAFT|APPROVED \d{4}-\d{2}-\d{2})(?![\w-])")
 _REGISTERED_TRAIN_POOL = range(0, 2000)
 _REGISTERED_NEURALOPERATOR = "2.0.0"
 
@@ -2097,7 +2100,8 @@ class PreregisteredDecision:
         return {
             "schema": _DECISION_SCHEMA,
             "protocol": PROTOCOL_ID,
-            "grade": "preregistered",
+            # "preregistered" only under an approved text (2026-12-30): the digest check alone passes a DRAFT.
+            "grade": "preregistered" if self.provenance["preregistration_status"].startswith("APPROVED ") else "draft",
             "test_set": self.test_set,
             "domain": PREREGISTERED_TEST_SETS.get(self.test_set, (None,))[0],
             "n": self.n,
@@ -2244,6 +2248,7 @@ def decide_preregistered(
         "run_manifest_sha256": manifest["manifest_sha256"],
         "git_sha": manifest["git_sha"],
         "preregistration": manifest["preregistration"],
+        "preregistration_status": preregistration_status(),
         "datasets": manifest["datasets"],
         "backend": manifest["backend"],
         "hardware": manifest["hardware"],
@@ -2713,6 +2718,26 @@ def file_sha256(path: Any) -> str:
     """Full SHA-256 (hex) of a file's LF-normalised bytes, as the provenance gate hashes."""
     data = Path(path).read_bytes().replace(b"\r\n", b"\n")
     return hashlib.sha256(data).hexdigest()
+
+
+def preregistration_status(path: Optional[Path] = None) -> str:
+    """``"DRAFT"`` or ``"APPROVED <YYYY-MM-DD>"`` from the one status line of the preregistration file.
+
+    The file becomes binding only by that line (its section "Approval"). A missing, second or
+    otherwise worded status line raises ``DecisionProvenanceError``: unreadable is not approved.
+    """
+    source = _PREREGISTRATION_FILE if path is None else Path(path)
+    try:
+        text = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DecisionProvenanceError(f"the preregistration file cannot be read: {exc}") from exc
+    lines = [line for line in text.splitlines() if line.startswith("**Status:**")]
+    match = _STATUS_LINE.match(lines[0]) if len(lines) == 1 else None
+    if match is None:
+        raise DecisionProvenanceError(
+            f"{source.name} needs exactly one line '**Status:** DRAFT' or '**Status:** APPROVED <YYYY-MM-DD>', "
+            f"got {lines}")
+    return match.group(1)
 
 
 def source_revision(root: Optional[Path] = None) -> Dict[str, Any]:
