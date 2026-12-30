@@ -661,7 +661,8 @@ class TestT1Data(_Base):
                         way()
                     # Only the approval opens the ways; without it none of them reaches the generator.
                     self.assertIs(isinstance(caught.exception, _Crash), refusal is None)
-                    self.assertRegex(str(caught.exception), refusal or "")
+                    if refusal is not None:  # assertRegex refuses an empty pattern
+                        self.assertRegex(str(caught.exception), refusal)
                 shutil.rmtree(self.tmp / "switched", ignore_errors=True)
 
     def test_fields_are_verified_and_a_changed_value_is_refused(self):
