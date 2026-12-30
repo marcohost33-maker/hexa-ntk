@@ -10,16 +10,18 @@ mit Zufallsgewichten, Fehler des Lösers aus dem Pilotlauf vom 2026-12-10; letzt
 
 | Testset | GINO muss unter diesem Fehler bleiben | Bemerkung |
 |---|---|---|
-| ID, N = 32 | 0,23 bis 0,24 % | die einzige Hürde auf der Verteilung und dem Gitter des Trainings |
-| Auflösung, N = 16 | 0,9 % oder gar nicht gewinnbar | GINO (17 bis 50 ms) ist etwa so langsam wie der langsamste sinnvolle Löserpunkt (16 bis 17 ms) oder langsamer; dahinter greift keine Regel. In drei von vier Läufen lag höchstens eine Randvariante darin, wenige Prozent Rechenzeit entscheiden |
+| ID, N = 32 | 0,23 bis 0,24 %, **Grenzfall** | die einzige Hürde auf der Verteilung und dem Gitter des Trainings. GINO 32 bis 65 ms, Löser bis 49 bis 70 ms: In zwei von vier Läufen lagen eine bzw. fünf der acht Varianten außerhalb |
+| Auflösung, N = 16 | 0,9 %, **meist außerhalb** | GINO 17 bis 50 ms, Löser bis 16 bis 17 ms: In vier Läufen lagen 0, 0, 2 und 1 der acht Varianten im Bereich |
 | Auflösung, N = 64 | 0,06 bis 0,07 % | Gitter im Training nie gesehen |
 | Auflösung, N = 128 | 0,02 % | Gitter im Training nie gesehen |
 | Torus, N = 32 | 0,19 bis 0,20 % | andere Randbedingung; exakte Lösungen mit falschem Rand liegen bei 34 und 54 % |
 
+"Außerhalb" heißt: GINO braucht länger als der langsamste sinnvolle Löserpunkt. Dort greift keine Regel, und H0 steht unabhängig von GINOs Fehler fest.
+
 Zum Vergleich: Im GAOT-Paper (arXiv 2505.18781) liegt GINO auf drei anderen, schwereren Aufgaben bei 4,4 bis 20 % (Median, relativer L1-Fehler). T1 ist
 linear und glatt, also leichter; ein direkter Vergleich ist das nicht. **Erwartung: H0 bleibt auf allen fünf Gittern, am ehesten offen ist ID N = 32.**
 Ein H0 ist ein gültiges Ergebnis. Es sagt aber nur: Auf dieser kleinen, linearen Aufgabe ist ein guter Löser auf der CPU schwer zu
-schlagen. Liegt GINO bei N = 16 außerhalb des Zeitbereichs, sagt ein H0 dort nichts über seine Genauigkeit.
+schlagen.
 
 Drei Wege, zu wählen **vor** der Freigabe:
 
@@ -33,7 +35,21 @@ Drei Wege, zu wählen **vor** der Freigabe:
 
 B ist nicht eingebaut; ein "ja zu B" genügt, dann wird es mit Test umgesetzt. Eine Regel nach dem ersten Blick auf Ergebnisse wäre keine mehr.
 
-**Zweite Entscheidung: das Intervall.** Die registrierte obere Schranke soll in 2,5 % der Fälle zu niedrig sein. Simuliert mit bekannter Wahrheit
+**Zweite Entscheidung: der Zeitbereich des Lösers (Empfehlung: erweitern).** Ob auf ID N = 32 überhaupt ein Urteil möglich ist, hängt am registrierten
+Raster von wenigen Prozent Rechenzeit ab. Mit 128 und 256 zusätzlichen Zeitschritten reicht der Bereich des Lösers weit genug
+(`results/2026-12-30_phase1-design_front.json`):
+
+| Gitter | Ende mit bis zu 64 Schritten | mit bis zu 256 | langsamste gemessene GINO-Variante |
+|---|---|---|---|
+| N = 16 | 17 ms | 58 bis 97 ms | 50 ms |
+| ID, N = 32 | 49 bis 70 ms | 149 bis 153 ms | 65 ms |
+| Torus, N = 32 | 91 bis 95 ms | 277 bis 329 ms | 126 ms |
+
+Der Fehlerboden sinkt dabei nur um höchstens 1 % seines Werts: Die Hürde wird nicht leichter, sie wird auswertbar. Ein feineres Gitter (`k = 4`) hilft nicht; es war am
+2026-12-30 auf keinem der drei Gitter besser. Bei N = 64 und 128 liegt GINO ohnehin im Bereich, dort würden die Zusatzpunkte nur Messzeit kosten.
+Wortlaut: "Bei N = 16 und 32 kommen 128 und 256 Zeitschritte hinzu." Ein "ja" genügt; Text, Raster im Code und Tests ändern sich dann in einem Commit.
+
+**Dritte Entscheidung: das Intervall.** Die registrierte obere Schranke soll in 2,5 % der Fälle zu niedrig sein. Simuliert mit bekannter Wahrheit
 (`results/2026-12-30_phase1-design_interval.json`, je 2000 Tabellen) sind es 2,1 bis 3,6 %, wenn die fünf Seeds um höchstens 10 % streuen, 5,7 % bei
 30 % und 12,7 %, wenn jeder zehnte Seed doppelt so schlecht ist. Eine zu niedrige Schranke hilft GINO. Das Programm nennt deshalb neben jeder
 Entscheidung eine zweite Schranke (Student-t über die fünf Seed-Mittel: 0,2 bis 2,5 %, im letzten Fall 5,5 %) und was die Regeln damit sagen
@@ -47,6 +63,7 @@ PowerShell im Ordner des Repos, Netzteil angeschlossen, andere Programme geschlo
 git status                                  # muss sauber sein
 python scripts/run_phase1.py --check        # darf nur noch den DRAFT nennen
 python scripts/oracles/phase1_design_oracle.py --part reach --output C:\phase1\reach.json
+python scripts/oracles/phase1_design_oracle.py --part front
 python scripts/run_phase1.py --mode rehearsal --output C:\phase1\probe-klein
 python scripts/run_phase1.py --mode rehearsal --scale full --output C:\phase1\probe-gross --restarts 5
 python scripts/oracles/gino_epoch_cost_synthetic.py --threads 4 --batch-size 10

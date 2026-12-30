@@ -172,16 +172,18 @@ claim with it. No rule reads it.
 
 Both rules reduce to one comparison: GINO's upper bound against the baseline error at GINO's latency. That bar is known before any
 training (`scripts/oracles/phase1_design_oracle.py --part reach`, four runs on 2026-12-30, Linux container): 0.23 to 0.24 % for `id`, 0.06 to
-0.07 % for N = 64, 0.02 % for N = 128, 0.19 to 0.20 % for the torus. N = 16 is an edge case: GINO (17 to 50 ms) is about as slow as the slowest
-point of the baseline's front (16 to 17 ms) or slower. Inside the front the bar is 0.9 %; beyond it no rule makes a claim, so H0 is certain and
-says nothing about GINO's error. A few per cent of latency decide which. On the D5 machine the latencies differ; the other fronts are flat
-near these points, so their bars should move little. Measure it there (section 8).
+0.07 % for N = 64, 0.02 % for N = 128, 0.19 to 0.20 % for the torus and 0.9 % for N = 16. Beyond the slowest point of the baseline's front no
+rule makes a claim, so H0 is certain there and says nothing about GINO's error. N = 16 and `id` are edge cases: at N = 16 GINO took 17 to 50 ms and
+the front ended at 16 to 17 ms (0, 0, 2 and 1 of the eight configurations inside, in four runs); on `id` 32 to 65 ms against 49 to 70 ms (8, 7,
+8 and 3 inside). A few per cent of latency decide which. Steps 128 and 256 would move the end of the front beyond every measured GINO
+latency (`--part front`); that changes the preregistered grid and is the owner's decision (section 9). Measure all of it on the D5 machine (section 8).
 
 ## 8. Before the approval, on the D5 machine
 
 ```
 python scripts/run_phase1.py --check
 python scripts/oracles/phase1_design_oracle.py --part reach
+python scripts/oracles/phase1_design_oracle.py --part front
 python scripts/run_phase1.py --mode rehearsal --output <DIR1>
 python scripts/run_phase1.py --mode rehearsal --scale full --output <DIR2>
 ```
@@ -207,7 +209,8 @@ training cost is measured by `scripts/oracles/gino_epoch_cost_synthetic.py --thr
 
 5. Whether to run at all, and with which stop: section 7c, options A to C in `docs/PHASE1_D5_ANLEITUNG.md` section 1. Not implemented: a stop
    for futility after the grid (recommended there).
-6. Whether a report may call an advantage robust when only the registered bound supports it (section 7b).
+6. Baseline steps 128 and 256 on N = 16 and 32, so that the only in-distribution comparison is decidable (section 7c; recommended).
+7. Whether a report may call an advantage robust when only the registered bound supports it (section 7b).
 
 ## 10. Claim boundary
 

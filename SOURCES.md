@@ -1470,3 +1470,5 @@
 | 4A434508F1A084C4 | 2026-12-30 19:01 | spec | in-repo derived, 2026-12-30: grade and preregistration_status: PHASE1_PROTOCOL_v1.md |
 | 3A6AC6D1ED0B1153 | 2026-12-30 18:53 | scripts | in-repo derived, command line of the Phase 1 program: run_phase1.py |
 | 388EF491D03C08A2 | 2026-12-30 19:05 | scripts | 48 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |
+| D9298392FF0CA247 | 2026-12-30 19:10 | scripts/oracles | in-repo derived, the error GINO has to beat and the coverage of the registered bound: phase1_design_oracle.py |
+| D61E3F73D3A6AB20 | 2026-12-30 19:10 | spec | in-repo derived, 2026-12-30: contract of the Phase 1 program: PHASE1_RUN_v1.md |

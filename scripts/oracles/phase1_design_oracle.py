@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""What can Phase 1 find at all? Two measurements about its design, none about a model.
+"""What can Phase 1 find at all? Three measurements about its design, none about a model.
 
     python scripts/oracles/phase1_design_oracle.py --part reach      # needs neuraloperator, about 80 s
+    python scripts/oracles/phase1_design_oracle.py --part front      # NumPy only, about 25 s
     python scripts/oracles/phase1_design_oracle.py --part interval   # NumPy only, about 60 s
 
 ``reach``: the error GINO has to stay below on every registered test set and lattice, for each of the eight
@@ -12,6 +13,9 @@ baseline point leaves both rules without a claim, whatever GINO's error is; the 
 Latencies are measured here, GINO's with random weights (it does not depend on them) and the
 baseline's on pilot ids outside every registered range. The baseline's errors are those of the stored pilot
 (``results/2026-12-10_e1d-pilot-v4_run-a.json``, 50 pilot samples). No model is fit or scored.
+
+``front``: where the baseline's front ends in time with the registered step counts (up to 64) and with 128 and
+256 steps added, on the lattices where GINO is about as slow as that end (pilot ids, solver only).
 
 ``interval``: how often the registered upper 95 % bound lies below the true value (nominal 2.5 %), for
 simulated error tables with a known spread between the five seeds. Only an upper bound that is too low can give
@@ -78,6 +82,29 @@ def required_errors(repeats: int) -> dict:
     return out
 
 
+def front_ends(repeats: int) -> list:
+    from heat_operator_task_hex_v3 import HeatOperatorTaskConfig, generate_dataset
+
+    import phase1_run_hex_v3 as run
+
+    protocol, out = pp.TimingProtocol(warmup=1, repeats=repeats, bootstrap_resamples=10), []
+    for test_set, n in (("resolution_ood", 16), ("id", 32), ("composite_ood", 32)):
+        config = HeatOperatorTaskConfig(domain=run._domain(test_set))
+        data = generate_dataset(config, n=n, dataset_seed=1, sample_ids=range(900_000, 900_006))
+        curve = pp.baseline_cost_accuracy_curve(
+            config, data["u0"], data["uT"], data["lattice"], protocol=protocol, timed_samples=2,
+            steps_grid=(*pp._DEFAULT_STEPS_GRID, 128, 256), refinements=pp._REGISTERED_REFINEMENTS)
+        for last in (64, 128, 256):
+            points = [p for p in curve if p.steps <= last]
+            _, times, errors = pp._frontier_arrays([p.median_wall_time_s for p in points],
+                                                   [p.mean_rel_l2 for p in points])
+            out.append({"test_set": test_set, "n": n, "steps_up_to": last, "front_ends_at_s": float(times[-1]),
+                        "floor": float(errors[-1])})
+            print(f"{test_set} N={n}, steps up to {last}: front ends at {1e3 * times[-1]:.1f} ms, "
+                  f"floor {100 * errors[-1]:.4g} %", flush=True)
+    return out
+
+
 def _seed_factors(rng: np.random.Generator, kind: str, spread: float, shape: tuple) -> np.ndarray:
     if kind == "lognormal":
         return np.exp(spread * rng.standard_normal(shape))
@@ -117,13 +144,16 @@ def interval_errors(tables: int, resamples: int) -> list:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--part", choices=("reach", "interval"), required=True)
-    parser.add_argument("--repeats", type=int, default=3, help="reach: timed calls per point")
+    parser.add_argument("--part", choices=("reach", "front", "interval"), required=True)
+    parser.add_argument("--repeats", type=int, default=3, help="reach, front: timed calls per point")
     parser.add_argument("--tables", type=int, default=2000, help="interval: simulated error tables per spread")
     parser.add_argument("--resamples", type=int, default=1000, help="interval: bootstrap resamples (registered: 10000)")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
-    result = required_errors(args.repeats) if args.part == "reach" else interval_errors(args.tables, args.resamples)
+    if args.part == "interval":
+        result = interval_errors(args.tables, args.resamples)
+    else:
+        result = (required_errors if args.part == "reach" else front_ends)(args.repeats)
     if args.output:
         args.output.write_text(json.dumps({"part": args.part, "source": pp.source_revision(_REPO), "result": result},
                                           indent=1, sort_keys=True) + "\n", encoding="utf-8")

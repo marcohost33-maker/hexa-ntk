@@ -46,12 +46,12 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-run_r2_local-gate.log`,
   `results/2026-12-30_phase1-rehearsal_full-n32.json`; 30 neue Mutanten.
   _Dritte Runde am selben Tag, Frage "was kann der Lauf ueberhaupt finden":_ GINO muss auf ID N = 32 unter 0,23 bis 0,24 % Fehler bleiben, auf N = 64 unter
-  0,06 bis 0,07 %, auf N = 128 unter 0,02 %, auf dem Torus unter 0,2 %; auf N = 16 unter 0,9 %, wenn es ueberhaupt im
-  Zeitbereich des Loesers liegt (Grenzfall). Das war vorher
+  0,06 bis 0,07 %, auf N = 128 unter 0,02 %, auf dem Torus unter 0,2 %; auf N = 16 unter 0,9 %. Auf N = 16
+  und auf ID N = 32 liegt GINOs Rechenzeit an der Kante des Loeserbereichs; dahinter steht H0 unabhaengig vom Fehler fest (Vorschlag: 128 und 256 Schritte). Das war vorher
   nirgends ausgerechnet. Die registrierte Schranke ist bei 30 % Seed-Streuung in 5,7 statt 2,5 % der Faelle zu niedrig; eine zweite steht jetzt daneben.
   Dazu: Neustart nach Absturz, zweiter Versuch bei gesperrten Dateien unter Windows, `--status`, `--verify`, Test des registrierten Zweigs
   als Ganzes. Entscheidung und Ablauf fuer den Owner: `docs/PHASE1_D5_ANLEITUNG.md`. _Evidenz:_ `results/2026-12-30_phase1-run_r3_local-gate.log`,
-  `results/2026-12-30_phase1-design_reach.json`, `results/2026-12-30_phase1-design_interval.json`; 18 neue Mutanten.
+  `results/2026-12-30_phase1-design_reach.json`, `results/2026-12-30_phase1-design_front.json`, `results/2026-12-30_phase1-design_interval.json`; 18 neue Mutanten.
 
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,
