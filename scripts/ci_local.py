@@ -603,6 +603,8 @@ pip install -r requirements-operator.txt
     Step("phase1-windows: tests of the Phase 1 program, its rules, the training and the adapter", "gino",
          "python -m unittest -v test_gino_phase1_run_hex_v3 test_phase1_protocol_hex_v3"
          " test_gino_training_hex_v3 test_gino_adapter_hex_v3", working_directory="src/toolkit"),
+    Step("phase1-windows: does GINO repeat bit for bit here (a measurement, no gate)", "gino",
+         "python scripts/oracles/gino_repeatability_oracle.py"),
     Step("phase1-windows: rehearsal through the command line", "gino",
          "python scripts/run_phase1.py --mode rehearsal"),
     # distributed-checkpoint-evidence.yml: its own install step, so "--group evidence" checks

@@ -1452,3 +1452,5 @@
 | 0DE6586B65F99CAF | 2026-12-30 17:10 | scripts | 29 mutants for the Phase 1 program, the grade and ood_loss: mutation_probe.py |
 | A9718588A7A8EF7C | 2026-12-30 17:11 | src/toolkit | the negative control names its step exactly: test_ci_parity.py |
 | 924F648F9C00E0A0 | 2026-12-30 17:08 | scripts | commands of phase1-windows.yml: ci_local.py |
+| 2137739065C2166D | 2026-12-30 17:37 | scripts/oracles | in-repo derived, which GINO operation repeats bit for bit: gino_repeatability_oracle.py |
+| AB6C567A5924FAA5 | 2026-12-30 17:37 | scripts | commands of phase1-windows.yml: ci_local.py |

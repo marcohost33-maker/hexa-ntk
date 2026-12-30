@@ -43,5 +43,7 @@ jobs:
       - name: tests of the Phase 1 program, its rules, the training and the adapter
         working-directory: src/toolkit
         run: python -m unittest -v test_gino_phase1_run_hex_v3 test_phase1_protocol_hex_v3 test_gino_training_hex_v3 test_gino_adapter_hex_v3
+      - name: does GINO repeat bit for bit here (a measurement, no gate)
+        run: python scripts/oracles/gino_repeatability_oracle.py
       - name: rehearsal through the command line
         run: python scripts/run_phase1.py --mode rehearsal
