@@ -1,0 +1,23 @@
+Phase 1 program (spec/PHASE1_RUN_v1.md): local gate, 2026-12-30
+Linux container, 4 CPUs, Python 3.12.3, torch 2.6.0+cu124 (CPU), numpy 2.5.3, neuraloperator 2.0.0. Synthetic tensors only: no model was fit, tuned or
+evaluated on T1 data, the preregistration is a DRAFT. Code under test: commit de20a1e; the later commits change documents, SOURCES.md and results only.
+
+A. Tests, one process per module, four at a time: 49 of 49 modules exit 0, 2388 tests in the "Ran" lines, 4 skipped. Unittest discovery counts 2395
+   (the README's number); the full discovery run is the CI job "tests (cpu)", green on de20a1e's successor with the same code.
+B. scripts/engine_gate.py: 53/53 doctests, selftests ok, exit 0. verify_sources: 78 + 24 + 36 entries, PASS. ruff: 0 findings.
+   ci_local.py --check-parity: 60 workflow commands, 0 findings.
+C. Mutants: the 19 new ones, each in a copy of the repo: 19 killed. The other 806 were not repeated. Not run: the coverage threshold (CI runs it).
+D. scripts/run_phase1.py --check here: exit 1. Blocked by the DRAFT, a dirty work tree, and the D5 table (CPU, Python, torch build). As intended.
+E. Rehearsal, registered shapes, N <= 32: exit 0, complete, one start, no failed run, 66.5 min by the sum of the steps, decide_preregistered exercised for
+   3 cells, seed 0 trained twice gives the same bits. Record: results/2026-12-30_phase1-rehearsal_full-n32.json. Other work of mine (docs checks, git) ran
+   beside its first minutes, so its times are a guide, not a benchmark. N = 64 and 128 were not rehearsed in full shape.
+F. Share of the neighbour search in one GINO call, untrained weights, median of 20 calls after 3 warm-ups, 4 threads
+   (width latent N; NeighborSearch.forward timed inside the module call):
+   32 16 16 call 27.6 ms, neighbour search 1.5 ms share 5%
+   32 16 32 call 39.9 ms, neighbour search 1.6 ms share 4%
+   32 16 64 call 146.9 ms, neighbour search 4.3 ms share 3%
+   32 16 128 call 392.3 ms, neighbour search 15.7 ms share 4%
+   64 24 16 call 49.9 ms, neighbour search 1.6 ms share 3%
+   64 24 32 call 52.8 ms, neighbour search 2.5 ms share 5%
+   64 24 64 call 182.0 ms, neighbour search 8.9 ms share 5%
+   64 24 128 call 514.2 ms, neighbour search 43.5 ms share 8%

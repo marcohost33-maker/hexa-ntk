@@ -22,6 +22,42 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **Ein Programm fuehrt Phase 1 aus, von den Daten bis zur Entscheidung (2026-12-30).** `scripts/run_phase1.py`,
+  `src/toolkit/phase1_run_hex_v3.py`, Vertrag `spec/PHASE1_RUN_v1.md`. Vorher gab es alle Teile, aber nichts, das sie verband:
+  Reihenfolge, "jedes Testset genau einmal", Budget, gescheiterte Laeufe und Fortsetzen nach einem Absturz waren Handarbeit.
+  _Zwei Betriebsarten:_ `registered` ist gesperrt, solange die Vorregistrierung ein DRAFT ist, und bei anderer Maschine, anderen
+  Versionen, unsauberem Arbeitsbaum, anderer Thread-Zahl oder einem Radius-Graphen mit Flips; `rehearsal` fuehrt denselben Code
+  auf synthetischen Tensoren aus und schreibt kein Urteil. **Kein Modell wurde auf T1 angepasst oder ausgewertet; Status bleibt DRAFT.**
+  _Gefunden dabei:_ (1) `decide_preregistered` gab unter einem DRAFT die Stufe `"preregistered"` aus; jetzt `"draft"`, der Status steht
+  im Datensatz. (2) `torch.set_num_threads` erreicht NumPys OpenBLAS nicht; GINO und Vergleichsloeser haetten auf der D5-Maschine
+  verschiedene Thread-Zahlen gehabt. (3) Der Runner ueberspringt einen Schritt mit nicht endlichem Verlust und laeuft weiter; die
+  Vorregistrierung zaehlt so einen Lauf als gescheitert, das Programm bricht ihn jetzt ab. (4) Fuer die Aufloesungsachse war offen,
+  welcher Digest unter ihrem Namen im Manifest steht (drei Gitter); jetzt festgelegt.
+  _Offen fuer den Owner:_ `spec/PHASE1_RUN_v1.md` Abschnitt 9 (Kalenderzeit oder aktive Zeit im Budget; ob 24 h fuer die
+  Messungen auf der D5-Maschine reichen: der Vergleichsloeser wurde dort nie gemessen, hier hochgerechnet 10 bis 11 h).
+  _Widerlegt:_ die Vermutung, GINOs Latenz bestehe vor allem aus der Nachbarsuche; gemessen sind 3 bis 8 %.
+  _Nachgebessert am selben Tag, nach Abgleich mit dem Text der Vorregistrierung:_ es fehlten der Genauigkeitsverlust je OOD-Achse (Abschnitt 1
+  und 5; jetzt `ood_loss`) und die Torus-Referenzwerte neben dem Ergebnis (Abschnitt 2). Dazu: GINOs Latenz wird nach dem Vergleichsloeser
+  noch einmal gemessen (Drift der Maschine); die Generalprobe prueft, dass sich eine Entscheidung speichern laesst; ein Codefehler
+  mitten im Lauf kostet nicht mehr das Training, sondern wird als Abweichung mit Grund eingetragen; Akkubetrieb sperrt, Leerlauf-Schlaf ist
+  unter Windows verhindert; die CI prueft das Programm unter Windows (`phase1-windows.yml`), vorher lief es nur unter Linux.
+  _Gefunden durch den Windows-Lauf:_ dasselbe Training gab zweimal verschiedene Gewichte. torch addiert float32-Gradienten der
+  Nachbarsuche parallel in zufaelliger Reihenfolge; das Training laeuft jetzt mit deterministischen Algorithmen (Kosten nicht messbar).
+  _Evidenz:_ `results/2026-12-30_phase1-run_local-gate.log`, `results/2026-12-30_phase1-run_r2_local-gate.log`,
+  `results/2026-12-30_phase1-rehearsal_full-n32.json`; 30 neue Mutanten.
+  _Dritte Runde am selben Tag, Frage "was kann der Lauf ueberhaupt finden":_ GINO muss auf ID N = 32 unter 0,23 bis 0,24 % Fehler bleiben, auf N = 64 unter
+  0,06 bis 0,07 %, auf N = 128 unter 0,02 %, auf dem Torus unter 0,2 %; auf N = 16 unter 0,9 %. Auf N = 16
+  und auf ID N = 32 liegt GINOs Rechenzeit an der Kante des Loeserbereichs; dahinter steht H0 unabhaengig vom Fehler fest (Vorschlag: 128 und 256 Schritte). Das war vorher
+  nirgends ausgerechnet. Die registrierte Schranke ist bei 30 % Seed-Streuung in 5,7 statt 2,5 % der Faelle zu niedrig; eine zweite steht jetzt daneben.
+  Dazu: Neustart nach Absturz, zweiter Versuch bei gesperrten Dateien unter Windows, `--status`, `--verify`, Test des registrierten Zweigs
+  als Ganzes. Entscheidung und Ablauf fuer den Owner: `docs/PHASE1_D5_ANLEITUNG.md`. _Evidenz:_ `results/2026-12-30_phase1-run_r3_local-gate.log`,
+  `results/2026-12-30_phase1-design_reach.json`, `results/2026-12-30_phase1-design_front.json`, `results/2026-12-30_phase1-design_interval.json`; 18 neue Mutanten.
+  _Vierte Runde am selben Tag, Angriff auf die Sperre:_ als Freigabe galten auch ein Datum, das es nicht gibt, ein Zusatz hinter dem Datum
+  ("pending owner", "NOT binding") und eine Statuszeile im Codeblock oder Kommentar. Jetzt zaehlt nur die dritte Zeile der Datei, allein und genau in der
+  vorgeschriebenen Form. Die T1-Daten pruefen die Freigabe selbst; vorher liess sich die Pruefung im Code umgehen (andere Datenquelle in einer Generalprobe,
+  direkter Aufruf, Modus als eigene `str`-Klasse). GINOs Latenz nennt die Proben, an denen sie gemessen ist, und `--verify` vergleicht sie.
+  _Evidenz:_ `results/2026-12-30_phase1-run_r4_local-gate.log` (Teil), `results/2026-12-30_phase1-run_r4_completion.log`; 12 neue Mutanten, 2 angepasst, alle getoetet.
+
 - [x] **Elf offene Phase-1-Entscheidungen getroffen und eingetragen (Owner-Entscheid 2026-12-29, "ja zu allen").** Vorlage mit Begruendungen:
   `docs/PHASE1_ENTSCHEIDUNGSVORLAGE_2026-12-29.md`; datierter Vermerk: `spec/PREREGISTRATION_PHASE1_v1.md` Abschnitt 8. D4 mit Batch 10, D5 mit 72 h + 24 h,
   Durchsatz in Bloecken zu 100, 50 getimte Proben, E1b nur berichten, E1c nicht in v1, E2 = A, Trainingseinstellungen benannt, Klemmen der Interpolation,
@@ -1423,6 +1459,9 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
   dort: auch die Orakel-v3-Lesung trennt A, B1 und B2 nicht; B3 haengt an einer ungemessenen Annahme (mittlere Zeit
   gegen gespeicherten Median); eine Wahl nach Ansicht der Daten waere eine nachtraegliche Anpassung. Registrierte
   Regel, Schwellen und Vorregistrierung unveraendert; die Mischungslinie bleibt eine Lesart, keine Option.
+  Nachtrag 2026-12-30: die Ausfuehrung ist fertig (`scripts/run_phase1.py`, oben unter Erledigt). Es fehlen nur Schritte des Owners auf der
+  D5-Maschine (`docs/PHASE1_D5_ANLEITUNG.md`): zuerst die Wahl zwischen Lauf, Lauf mit Abbruchregel und anderer Frage, dann `--check`, die
+  Generalprobe, die Epochenkosten mit Batch 10, dann der Freigabesatz.
   Offen bleiben das 1-ulp-Klemmen, E1b, E1c, E2 und der Folgepunkt Mittelwert-Zeiten (eigener Punkt unten).
   Nachtrag 2026-11-19: die Trainings-Anbindung steht (`spec/GINO_TRAINING_PHASE1_v1.md`, oben unter
   Erledigt). Sie zeigt sechs Einstellungen, die der Vorregistrierungstext nicht nennt (Clipping, EMA,

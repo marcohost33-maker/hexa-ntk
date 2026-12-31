@@ -526,7 +526,7 @@ def run_blocks(workflow: Path) -> List[RunBlock]:
 @dataclass(frozen=True)
 class Step:
     name: str
-    group: str  # "required" (ci.yml), "gino" (gino-smoke.yml), "evidence" (evidence lanes)
+    group: str  # "required" (ci.yml), "gino" (gino-smoke.yml, phase1-windows.yml), "evidence" (evidence lanes)
     run: str  # the run text of the workflow, verbatim up to comments
     working_directory: str = "."
     env: Tuple[Tuple[str, str], ...] = ()
@@ -599,6 +599,14 @@ pip install -r requirements-operator.txt
 """),
     Step("gino-smoke: real GINO forward and synthetic backward optimizer smoke", "gino",
          'python -m unittest discover -s src/toolkit -t src/toolkit -p "test_gino_*_hex_v3.py" -v'),
+    # phase1-windows.yml: the same commands on Windows, the registered machine's system
+    Step("phase1-windows: tests of the Phase 1 program, its rules, the training and the adapter", "gino",
+         "python -m unittest -v test_gino_phase1_run_hex_v3 test_phase1_protocol_hex_v3"
+         " test_gino_training_hex_v3 test_gino_adapter_hex_v3", working_directory="src/toolkit"),
+    Step("phase1-windows: does GINO repeat bit for bit here (a measurement, no gate)", "gino",
+         "python scripts/oracles/gino_repeatability_oracle.py"),
+    Step("phase1-windows: rehearsal through the command line", "gino",
+         "python scripts/run_phase1.py --mode rehearsal"),
     # distributed-checkpoint-evidence.yml: its own install step, so "--group evidence" checks
     # the pins of this job, too, not only those of the stateful-loader job
     Step("dcp: install canonical torch", "evidence", """\
@@ -647,6 +655,7 @@ JOB_GROUPS: Dict[Tuple[str, str], str] = {
     ("gino-smoke.yml", "gate"): "required",
     ("gino-smoke.yml", "tests"): "required",
     ("gino-smoke.yml", "gino-smoke"): "gino",
+    ("phase1-windows.yml", "phase1-windows"): "gino",
     ("distributed-checkpoint-evidence.yml", "distributed-checkpoint-cpu"): "evidence",
     ("stateful-loader-evidence.yml", "stateful-loader-cpu"): "evidence",
 }

@@ -130,6 +130,9 @@ NMB = "scripts/oracles/neumann_boundary_shift_oracle.py"
 NMS = "test_hex_neumann_hex_v3.TestBoundaryShiftBound"
 T1 = "heat_operator_task_hex_v3.py"
 P1 = "phase1_protocol_hex_v3.py"
+PRN = "phase1_run_hex_v3.py"
+PRV = "phase1_verify_hex_v3.py"
+PRT = "test_gino_phase1_run_hex_v3."
 LB = "linear_baseline_hex_v3.py"
 NT = "ntk_trajectory_hex_v3.py"
 DDP = "ddp_hex_v3.py"
@@ -2406,6 +2409,154 @@ MUTANTS = (
     Mutant(NMB, "    q = b[k] / (a[k] + b[k])\n", "    q = 0.5\n", NMS, expect=("test_against_all_choices",)),
     Mutant(NMB, "    bound = d / (norm_a + norm_b)\n", "    bound = d / (2.0 * norm_b)\n", NMS,
            expect=("test_errors_of_one_answer_to_two_equations",)),
+    # 2026-12-30 spec/PHASE1_RUN_v1.md: the program that runs Phase 1.
+    # training adds float32 gradients in the order the threads arrive
+    Mutant(PRN, "                with _repeatable_training():\n", "                with contextlib.nullcontext():\n",
+           PRT + "TestRehearsal",
+           expect=("test_gradients_repeat_in_training_and_the_setting_does_not_reach_the_latency",)),
+    # a virus scanner that holds a file for a moment ends a training of days
+    Mutant(CK, 'getattr(exc, "winerror", None) not in _SHARING_WINERRORS or attempt', "attempt",
+           PRT + "TestSharingViolations", expect=("test_only_a_sharing_violation_is_tried_again_and_not_for_ever",)),
+    Mutant(CK, "            retry_sharing_violation(lambda: os.replace(tmp_path, path))\n",
+           "            os.replace(tmp_path, path)\n", PRT + "TestSharingViolations",
+           expect=("test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open",)),
+    Mutant(PRN, "    retry_sharing_violation(lambda: os.replace(tmp, path))\n", "    os.replace(tmp, path)\n",
+           PRT + "TestSharingViolations",
+           expect=("test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open",)),
+    Mutant(PRN, 'with retry_sharing_violation(lambda: open(path, "a", encoding="utf-8")) as',
+           'with open(path, "a", encoding="utf-8") as', PRT + "TestSharingViolations",
+           expect=("test_a_checkpoint_a_step_and_the_ledger_survive_a_file_held_open",)),
+    # a full disk is found after days
+    Mutant(PRN, '    if environment.get("disk_free_bytes", _MIN_FREE_BYTES) < _MIN_FREE_BYTES:\n', "    if False:\n",
+           PRT + "TestPreflight", expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    # the second bound: normal instead of t quantile, no sample part, the claims of the registered bound
+    Mutant("phase1_protocol_hex_v3.py", "_T_975_DF4 = 2.7764451051977987", "_T_975_DF4 = 1.96",
+           "test_phase1_protocol_hex_v3.TestSeedTUpper", expect=("test_it_is_the_t_interval_of_the_log_seed_means",)),
+    Mutant("phase1_protocol_hex_v3.py", "/ logs.size + float(of_samples))", "/ logs.size)",
+           "test_phase1_protocol_hex_v3.TestSeedTUpper",
+           expect=("test_unequal_samples_widen_it_and_agreeing_seeds_leave_only_them",)),
+    Mutant(PRN, "strict = pp._rules(t_upper, latency", "strict = pp._rules(upper, latency", PRT + "TestDecisionShaped",
+           expect=("test_the_decision_is_made_and_verified_and_a_rehearsal_hides_it",)),
+    # the check of a finished directory: each line of it, blind
+    *(Mutant(PRV, original, changed, PRT + "TestVerifyAndStatus",
+             expect=("test_a_finished_run_passes_and_every_edit_is_found",))
+      for original, changed in (
+          ('        if digest != body.get("result_sha256"):\n', "        if False:\n"),
+          ('        if body.get("git_sha") not in revisions:\n', "        if False:\n"),
+          ('    if "finished" in steps:\n', "    if False:\n"),
+          ("    if tests and before and min(tests) < max(before):\n", "    if False:\n"),
+          ("    if any(b < a - _CLOCK_TOLERANCE_S for a, b in zip(times, times[1:])):\n", "    if False:\n"),
+          ('    if best != steps["selection"]["selected"]:\n', "    if False:\n"),
+          ("        if not same:\n", "        if False:\n"),
+          ("hexdigest() != digest:\n", "hexdigest() == digest and False:\n"))),
+    Mutant(PRV, 'not pp.is_approved(frozen["preregistration"]["status"])',
+           'not frozen["preregistration"]["status"].startswith("APPROVED ")', PRT + "TestVerifyAndStatus",
+           expect=("test_a_registered_directory_needs_the_registered_plan_and_the_approval",)),
+    *(Mutant(PRV, old, new, PRT + "TestVerifyAndStatus", expect=("test_a_finished_run_passes_and_every_edit_is_found",))
+      for old, new in (
+          ('or timed.get("sample_ids") != test["sample_ids"][:count]):\n', "or False):\n"),
+          ('len(timed["times_s"]) != count\n', "False\n"))),
+    Mutant(PRV, "    if registered and frozen[\"data\"] != pr.T1Data.kind:\n", "    if False:\n",
+           PRT + "TestDecisionShaped", expect=("test_the_registered_branch_runs_as_a_whole_and_is_verified",)),
+    Mutant(PRV, "        if json.loads(json.dumps(again)) != ",
+           "        if False and json.loads(json.dumps(again)) != ",
+           PRT + "TestDecisionShaped", expect=("test_the_registered_branch_runs_as_a_whole_and_is_verified",)),
+    # a registered run measures latencies on battery
+    Mutant(PRN, '    if environment.get("power") == "battery":\n', "    if False:\n", PRT + "TestPreflight",
+           expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    # a rehearsal hides that a decision cannot be stored
+    Mutant(PRN, "        stored = _json_bytes(body)\n", '        stored = b""\n', PRT + "TestRehearsal",
+           expect=("test_a_value_that_cannot_be_stored_shows_up_in_the_rehearsal",)),
+    # the drift of the machine is not reported
+    Mutant(PRN, 'return {"times_s": times, "ratio_per_sample": ratios, "after_over_before": float(np.median(ratios))}',
+           'return {"times_s": times, "ratio_per_sample": ratios, "after_over_before": 1.0}', PRT + "TestRehearsal",
+           expect=("test_the_latency_after_the_baseline_is_compared_with_the_one_before",)),
+    # a slowdown is reported as a speedup
+    Mutant(PRN, "np.median(b) / np.median(a)", "np.median(a) / np.median(b)", PRT + "TestRehearsal",
+           expect=("test_the_latency_after_the_baseline_is_compared_with_the_one_before",)),
+    # other code continues a run without a reason
+    Mutant(PRN, " and self.deviation and self.deviation.strip():\n", ":\n", PRT + "TestTampering",
+           expect=("test_other_code_continues_a_run_only_with_a_recorded_reason",)),
+    # a stated reason also buys another plan
+    Mutant(PRN, '        elif differing:\n', "        elif differing and not self.deviation:\n", PRT + "TestTampering",
+           expect=("test_other_code_continues_a_run_only_with_a_recorded_reason",)),
+    # the manifest names the code of the first start after a deviation
+    Mutant(PRN, '            "git_sha": self.git_sha, "worktree_dirty"',
+           '            "git_sha": self.record["git_sha"], "worktree_dirty"', PRT + "TestTampering",
+           expect=("test_other_code_continues_a_run_only_with_a_recorded_reason",)),
+    # the resolution axis loses its pairing by sample id
+    Mutant("phase1_protocol_hex_v3.py", "new_cols = ref_cols if paired else rng", "new_cols = rng",
+           "test_phase1_protocol_hex_v3.TestOodLoss",
+           expect=("test_a_constant_shift_has_no_uncertainty_when_paired",)),
+    # reordered ids are taken as independent samples
+    Mutant("phase1_protocol_hex_v3.py", "    if not paired and set(ref_ids) & set(new_ids):\n", "    if False:\n",
+           "test_phase1_protocol_hex_v3.TestOodLoss",
+           expect=("test_half_paired_ids_and_other_seeds_are_refused",)),
+    # a gain on a shifted set is reported as a loss
+    Mutant("phase1_protocol_hex_v3.py", '"loss": new_iqm - ref_iqm,', '"loss": abs(new_iqm - ref_iqm),',
+           "test_phase1_protocol_hex_v3.TestOodLoss",
+           expect=("test_the_points_are_the_ones_of_the_decision_statistic_and_a_gain_keeps_its_sign",)),
+    Mutant(PRN, "    if not pp.is_approved(status):\n", "    if False:\n", PRT + "TestPreflight",
+           expect=("test_the_draft_blocks_today_and_nothing_is_written",)),
+    # T1 data without an approval: past the preflight, or with a mode that is "rehearsal" there and nowhere else
+    Mutant(PRN, "        problems = _approval_problems()\n        if problems:\n",
+           "        problems = _approval_problems()\n        if False:\n", PRT + "TestT1Data",
+           expect=("test_no_way_to_the_t1_data_leads_around_the_approval",)),
+    Mutant(PRN, "        if type(self.mode) is not str or self.mode not in", "        if self.mode not in",
+           PRT + "TestRegisteredPlan", expect=("test_a_mode_that_answers_every_comparison_is_refused",)),
+    # an approval that is none: no date of the calendar, a remark, another place, a second status
+    *(Mutant(P1, old, new, "test_phase1_protocol_hex_v3.TestPreregisteredDecision",
+             expect=("test_an_unreadable_status_is_not_an_approval",))
+      for old, new in (
+          ("bool(datetime.date.fromisoformat(match.group(1)))", "True"),
+          ("_APPROVED.fullmatch(status)", "_APPROVED.match(status)"),
+          ('if (not title.startswith("# ") or above or below or', "if (above or below or"),
+          ('if (not title.startswith("# ") or above or below or', 'if (not title.startswith("# ") or below or'),
+          ('if (not title.startswith("# ") or above or below or', 'if (not title.startswith("# ") or above or'),
+          ("or text.count(_STATUS_MARK.strip()) != 1 or not", "or not"),
+          ('    lines = text.split("\\n")\n', "    lines = text.splitlines()\n"))),
+    Mutant(PRN, '    if revision["worktree_dirty"]:\n', "    if False:\n", PRT + "TestPreflight",
+           expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    Mutant(PRN, "                if flips != 0:\n", "                if flips > 1:\n", PRT + "TestPreflight",
+           expect=("test_one_flip_on_one_lattice_blocks_and_every_pair_is_surveyed",)),
+    Mutant(PRN, "        if value != str(plan.threads):\n", "        if value and value != str(plan.threads):\n",
+           PRT + "TestPreflight", expect=("test_the_good_state_passes_and_every_single_deviation_blocks",)),
+    Mutant(PRN, "        if not bool(torch.isfinite(loss)):\n", "        if False:\n", PRT + "TestFailures",
+           expect=("test_a_non_finite_loss_fails_the_configuration_and_it_cannot_be_selected",)),
+    Mutant(PRN, '        finished = [r for r in runs if r["status"] == "finished"]\n',
+           "        finished = list(runs)\n", PRT + "TestRehearsal",
+           expect=("test_selection_takes_the_lowest_validation_error_and_the_grid_order_breaks_ties",)),
+    Mutant(PRN, "        if len(alive) < len(plan.final_seeds):\n", "        if not alive:\n", PRT + "TestFailures",
+           expect=("test_a_failed_final_seed_gives_no_decision_but_every_number_there_is",)),
+    Mutant(PRN, "        if bad:\n", "        if bad < 0:\n", PRT + "TestFailures",
+           expect=("test_a_non_finite_prediction_is_reported_and_gives_no_decision",)),
+    Mutant(PRN, '        if self.events(f"{phase}_budget_exhausted"):\n', "        if False:\n", PRT + "TestBudget",
+           expect=("test_training_stops_inside_a_run_and_a_later_start_does_not_extend_it",)),
+    Mutant(PRN, "        self.check()\n        loss = ", "        loss = ", PRT + "TestBudget",
+           expect=("test_training_stops_inside_a_run_and_a_later_start_does_not_extend_it",)),
+    Mutant(PRN, 'self._phase_start[phase] = float(rows[0]["time"])\n', "self._phase_start[phase] = self.clock()\n",
+           PRT + "TestBudget", expect=("test_downtime_counts",)),
+    Mutant(PRN, "resume_from=str(resume) if resume.exists() else None, resume_trusted=resume.exists())\n",
+           "resume_from=None)\n", PRT + "TestInterruption",
+           expect=("test_a_crash_after_an_epoch_continues_instead_of_starting_over",)),
+    Mutant(PRN, '        if body.get("result_sha256") != ', '        if False and body.get("result_sha256") != ',
+           PRT + "TestTampering", expect=("test_an_edited_step_a_foreign_plan_and_foreign_files_are_refused",)),
+    Mutant(PRN, '        if _state_sha256(state) != result["weights_sha256"]:\n', "        if False:\n",
+           PRT + "TestTampering",
+           expect=("test_other_test_data_than_the_frozen_ones_and_other_weights_are_refused",)),
+    Mutant(PRN, "            if self.data.digest(data) != ", "            if False and self.data.digest(data) != ",
+           PRT + "TestTampering",
+           expect=("test_other_test_data_than_the_frozen_ones_and_other_weights_are_refused",)),
+    Mutant(PRN, "        elif differing:\n", "        elif False:\n", PRT + "TestTampering",
+           expect=("test_an_edited_step_a_foreign_plan_and_foreign_files_are_refused",)),
+    Mutant(PRN, "    if path.exists():\n        raise Phase1RunError", "    if False:\n        raise Phase1RunError",
+           PRT + "TestTampering", expect=("test_a_step_is_never_replaced",)),
+    Mutant(PRN, ' = {row["step"]: row["time"] for row in self.events("step_started")}\n',
+           ' = {row["step"]: row["time"] for row in reversed(self.events("step_started"))}\n', PRT + "TestInterruption",
+           expect=("test_the_time_between_a_crash_and_the_next_start_is_no_step_time",)),
+    Mutant(P1, 'if is_approved(self.provenance["preregistration_status"]) else "draft"', 'if True else "draft"',
+           "test_phase1_protocol_hex_v3.TestPreregisteredDecision",
+           expect=("test_the_summary_is_computed_from_the_raw_table",)),
 )
 
 

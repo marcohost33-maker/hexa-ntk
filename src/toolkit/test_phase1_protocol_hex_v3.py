@@ -22,6 +22,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -836,7 +837,7 @@ class TestPreregisteredDecision(unittest.TestCase):
         self.assertEqual(d.gino_latency_s, 4.0)
         record = d.to_dict()
         self.assertEqual((record["grade"], record["domain"], record["schema"]),
-                         ("preregistered", "triangle", "hexantk_phase1_decision_record_v1"))
+                         ("draft", "triangle", "hexantk_phase1_decision_record_v1"))
         prov = record["provenance"]
         self.assertEqual(prov["run_manifest_sha256"], self.kwargs()["run_manifest"]["manifest_sha256"])
         self.assertEqual(prov["git_sha"], "a" * 40)
@@ -1016,12 +1017,80 @@ class TestPreregisteredDecision(unittest.TestCase):
             "baseline_n": [32], "baseline_n_solve": [32] * 7 + [64] * 7,
             "baseline_prolongation": ["none"] * 7 + ["linear"] * 7, "baseline_scheme": ["cn"] * 14,
             "run_manifest_sha256": manifest["manifest_sha256"], "authenticity": pp._AUTHENTICITY,
+            "preregistration_status": "DRAFT",
             **{key: manifest[key] for key in ("git_sha", "preregistration", "datasets", "backend", "hardware")}})
         body = decision.to_dict()
         self.assertEqual((body["schema"], body["protocol"], body["grade"], body["test_set"], body["domain"],
                           body["n"], body["gino_latency_s"]),
-                         ("hexantk_phase1_decision_record_v1", pp.PROTOCOL_ID, "preregistered", "id", "triangle",
+                         ("hexantk_phase1_decision_record_v1", pp.PROTOCOL_ID, "draft", "id", "triangle",
                           32, 4.0))
+
+    def test_the_grade_follows_the_status_line_of_the_preregistration(self):
+        # 2026-12-30: the digest check alone passes a DRAFT, and the record said "preregistered".
+        self.assertEqual(pp.preregistration_status(), "DRAFT")
+        given = self.kwargs()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "PREREGISTRATION_PHASE1_v1.md"
+            text = pp._PREREGISTRATION_FILE.read_text(encoding="utf-8")
+            path.write_text(text.replace("DRAFT — NOT binding.", "APPROVED 2027-01-15", 1), encoding="utf-8")
+            fields = {k: v for k, v in given["run_manifest"].items()
+                      if k not in ("schema", "protocol", "manifest_sha256")}
+            fields["preregistration"] = {"version": path.name, "sha256": pp.file_sha256(path)}
+            with patch.object(pp, "_PREREGISTRATION_FILE", path):
+                record = pp.decide_preregistered(**{**given, "run_manifest": pp.build_run_manifest(fields)}).to_dict()
+        self.assertEqual((record["grade"], record["provenance"]["preregistration_status"]),
+                         ("preregistered", "APPROVED 2027-01-15"))
+
+    def test_an_unreadable_status_is_not_an_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.md"
+            with self.assertRaises(pp.DecisionProvenanceError):
+                pp.preregistration_status(path)
+
+            def refused(text):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(text=text), self.assertRaises(pp.DecisionProvenanceError):
+                    pp.preregistration_status(path)
+
+            good = "# x\n\n**Status:** APPROVED 2027-01-15\n\nText.\n"
+            for text, status in ((good, "APPROVED 2027-01-15"), (good.replace("\n", "\r\n"), "APPROVED 2027-01-15"),
+                                 (good.replace("2027-01-15", "2028-02-29"), "APPROVED 2028-02-29"),
+                                 (good.replace("APPROVED 2027-01-15", "DRAFT — NOT binding."), "DRAFT")):
+                path.write_bytes(text.encode("utf-8"))
+                self.assertEqual(pp.preregistration_status(path), status)
+            # The line itself, in its place: another wording, no date of the calendar, a remark after the date.
+            for line in ("", "Status: APPROVED 2027-01-15", " **Status:** APPROVED 2027-01-15",
+                         "x\u2028**Status:** APPROVED 2027-01-15"):
+                refused(good.replace("**Status:** APPROVED 2027-01-15", line))
+            arabic = "\u0662\u0660\u0662\u0667-\u0660\u0661-\u0661\u0665"
+            for rest in ("APPROVED", "APPROVED soon", "NOT APPROVED 2027-01-15", "approved 2027-01-15", "DRAFTED",
+                         "DRAFT-APPROVED 2027-01-15", "APPROVED 2027-01-155", "APPROVED 2026-99-99",
+                         "APPROVED 2027-02-29", "APPROVED 0000-01-01", "APPROVED 2027-W03-5", f"APPROVED {arabic}",
+                         "APPROVED 2026-12-30 pending owner", "APPROVED 2027-01-15 — NOT binding.",
+                         "APPROVED 2027-01-15\u2028pending", "APPROVED 2027-01-15\x85",
+                         "APPROVED 2027-01-15\npending owner", "APPROVED 2027-01-15\rpending owner",
+                         "APPROVED 2027-01-15\n\n**Status:** DRAFT",
+                         "APPROVED 2027-01-15\n\n<!-- **Status:** DRAFT -->"):
+                refused(good.replace("APPROVED 2027-01-15", rest))
+            # The good line in another place: a code block, a comment, below the text, no title.
+            line = "**Status:** APPROVED 2027-01-15"
+            for text in ("", line, f"# x\n{line}\n", f"```\n\n{line}\n\n```\n", f"<!--\n\n{line}\n\n-->\n",
+                         f"# x\n```\n{line}\n```\n", f"# x\n<!--\n{line}\n\n-->\n", f"# x\n\nDRAFT.\n\n{line}\n",
+                         f"# x\n\n```\n{line}\n```\n", f"# x\n\n<!--\n{line}\n-->\n", f"# x\u2028\u2028{line}\n"):
+                refused(text)
+
+    def test_only_the_plain_string_of_an_approval_is_one(self):
+        class Yes(str):
+            def __eq__(self, other):
+                return True
+
+            __hash__ = str.__hash__
+
+        self.assertTrue(pp.is_approved("APPROVED 2027-01-15"))
+        for status in ("DRAFT", "APPROVED ", "APPROVED 2026-99-99", "APPROVED 2027-01-15\n", "APPROVED 2027-01-15 x",
+                       Yes("APPROVED 2027-01-15"), None, True):
+            with self.subTest(status=status):
+                self.assertFalse(pp.is_approved(status))
 
     def test_the_canonical_form_refuses_non_finite_numbers(self):
         # NaN and Infinity are no JSON: a record with them would digest and not parse elsewhere.
@@ -4014,6 +4083,73 @@ class TestIssue82Residuals(unittest.TestCase):
         spec = (_ROOT / "spec" / "PHASE1_PROTOCOL_v1.md").read_text(encoding="utf-8")
         self.assertIn("pigeonhole bootstrap", spec)
         self.assertIn("10.1214/07-AOAS122", spec)
+
+
+
+class TestSeedTUpper(unittest.TestCase):
+    """Section 4b: a second opinion on the registered bound."""
+
+    def test_it_is_the_t_interval_of_the_log_seed_means(self):
+        means = np.array([1.0, 1.1, 0.9, 1.2, 0.8])
+        logs = np.log(means)
+        expected = math.exp(logs.mean() + 2.7764451051977987 * logs.std(ddof=1) / math.sqrt(5))
+        self.assertAlmostEqual(pp.seed_t_upper(np.repeat(means[:, None], 40, axis=1)), expected, places=12)
+
+    def test_unequal_samples_widen_it_and_agreeing_seeds_leave_only_them(self):
+        row = np.array([0.5, 1.5] * 20)
+        se = row.std(ddof=1) / math.sqrt(40)
+        self.assertAlmostEqual(pp.seed_t_upper(np.tile(row, (5, 1))), math.exp(2.7764451051977987 * se), places=12)
+
+    def test_the_quantile_holds_for_five_seeds_only_and_a_zero_seed_has_no_logarithm(self):
+        for table in (np.ones((4, 10)), np.ones((5, 1)), np.zeros((5, 10))):
+            with self.assertRaises(ValueError):
+                pp.seed_t_upper(table)
+
+
+class TestOodLoss(unittest.TestCase):
+    """spec/PHASE1_PROTOCOL_v1.md section 4a."""
+
+    def setUp(self):
+        rng = np.random.default_rng(3)
+        self.ref, self.new = rng.uniform(0.1, 0.2, (5, 12)), rng.uniform(0.1, 0.4, (5, 12))
+        self.ids = list(range(100, 112))
+
+    def test_a_constant_shift_has_no_uncertainty_when_paired(self):
+        out = pp.ood_loss(self.ref, self.ref + 0.25, reference_ids=self.ids, shifted_ids=self.ids, n_resamples=200)
+        self.assertTrue(out["paired_by_sample_id"])
+        for key in ("loss", "low", "high"):
+            self.assertAlmostEqual(out[key], 0.25, places=13)
+        alone = pp.ood_loss(self.ref, self.ref + 0.25, reference_ids=self.ids, shifted_ids=range(500, 512),
+                            n_resamples=200)
+        self.assertFalse(alone["paired_by_sample_id"])
+        self.assertGreater(alone["high"] - alone["low"], 1e-3)
+
+    def test_the_interval_is_the_one_of_a_plain_loop(self):
+        for shifted_ids in (self.ids, list(range(500, 512))):
+            with self.subTest(paired=shifted_ids == self.ids):
+                out = pp.ood_loss(self.ref, self.new, reference_ids=self.ids, shifted_ids=shifted_ids,
+                                  n_resamples=50, seed=4)
+                rng = pp._rng(4)
+                rows, cols = rng.integers(0, 5, (50, 5)), rng.integers(0, 12, (50, 12))
+                other = cols if shifted_ids == self.ids else rng.integers(0, 12, (50, 12))
+                stats = [pp.interquartile_mean([self.new[s][c2].mean() for s in r])
+                         - pp.interquartile_mean([self.ref[s][c1].mean() for s in r])
+                         for r, c1, c2 in zip(rows, cols, other)]
+                np.testing.assert_allclose([out["low"], out["high"]], np.percentile(stats, [2.5, 97.5]), rtol=1e-12)
+
+    def test_the_points_are_the_ones_of_the_decision_statistic_and_a_gain_keeps_its_sign(self):
+        out = pp.ood_loss(self.new, self.ref, reference_ids=self.ids, shifted_ids=self.ids, n_resamples=10)
+        both = pp.paired_bootstrap_iqm({"a": self.new, "b": self.ref}, sample_ids={"a": self.ids, "b": self.ids},
+                                       n_resamples=10)
+        self.assertEqual((out["reference_iqm"], out["shifted_iqm"]), (both["a"].point, both["b"].point))
+        self.assertLess(out["loss"], 0.0)
+
+    def test_half_paired_ids_and_other_seeds_are_refused(self):
+        for ids in (self.ids[::-1], list(range(105, 117))):
+            with self.subTest(ids=ids), self.assertRaises(pp.PairingError):
+                pp.ood_loss(self.ref, self.new, reference_ids=self.ids, shifted_ids=ids)
+        with self.assertRaisesRegex(ValueError, "seeds"):
+            pp.ood_loss(self.ref, self.new[:4], reference_ids=self.ids, shifted_ids=self.ids)
 
 
 if __name__ == "__main__":

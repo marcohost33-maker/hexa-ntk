@@ -1,0 +1,271 @@
+{
+ "command": "python scripts/run_phase1.py --mode rehearsal --scale full --max-n 32 --output <DIR>",
+ "data": "synthetic-standard-normal",
+ "decisions": {
+  "decision/composite_ood_n32": {
+   "exercised": "decide_preregistered",
+   "grade": "rehearsal",
+   "n": 32,
+   "note": "synthetic data: no verdict is reported",
+   "test_set": "composite_ood"
+  },
+  "decision/id_n32": {
+   "exercised": "decide_preregistered",
+   "grade": "rehearsal",
+   "n": 32,
+   "note": "synthetic data: no verdict is reported",
+   "test_set": "id"
+  },
+  "decision/resolution_ood_n16": {
+   "exercised": "decide_preregistered",
+   "grade": "rehearsal",
+   "n": 16,
+   "note": "synthetic data: no verdict is reported",
+   "test_set": "resolution_ood"
+  }
+ },
+ "environment": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "cpu_count": 4,
+  "cuda": false,
+  "neuraloperator": "2.0.0",
+  "numpy": "2.5.3",
+  "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "thread_env": {
+   "MKL_NUM_THREADS": "4",
+   "OMP_NUM_THREADS": "4",
+   "OPENBLAS_NUM_THREADS": "4"
+  },
+  "threads": 4,
+  "torch": "2.6.0+cu124"
+ },
+ "failed_runs": [],
+ "mode": "rehearsal",
+ "note": "Synthetic standard-normal tensors. Excerpt of report_1.json: the errors on random numbers and the grid entry they select are left out, they mean nothing.",
+ "plan": {
+  "audit_samples": 8,
+  "batch_size": 10,
+  "epochs": 1,
+  "final_seeds": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "grid": [
+   {
+    "gino_config_sha256": "6cca760ad3c806ce8daaf32d6a8958db45fb58585a8d9239c602bb971e562030",
+    "latent": 16,
+    "learning_rate": 0.001,
+    "n_layers": 4,
+    "n_modes": 6,
+    "name": "G1",
+    "radius_factor": 1.5,
+    "width": 32
+   },
+   {
+    "gino_config_sha256": "6cca760ad3c806ce8daaf32d6a8958db45fb58585a8d9239c602bb971e562030",
+    "latent": 16,
+    "learning_rate": 0.0003,
+    "n_layers": 4,
+    "n_modes": 6,
+    "name": "G2",
+    "radius_factor": 1.5,
+    "width": 32
+   },
+   {
+    "gino_config_sha256": "445108961c1b622b3425fa083c73bd543d788523c4b51afe75536cd3a4a02e44",
+    "latent": 24,
+    "learning_rate": 0.001,
+    "n_layers": 4,
+    "n_modes": 9,
+    "name": "G3",
+    "radius_factor": 1.5,
+    "width": 32
+   },
+   {
+    "gino_config_sha256": "445108961c1b622b3425fa083c73bd543d788523c4b51afe75536cd3a4a02e44",
+    "latent": 24,
+    "learning_rate": 0.0003,
+    "n_layers": 4,
+    "n_modes": 9,
+    "name": "G4",
+    "radius_factor": 1.5,
+    "width": 32
+   },
+   {
+    "gino_config_sha256": "88dfcd0712946b198aff046a448f117b3f341bd5a85d37620f88f05eea8025c5",
+    "latent": 16,
+    "learning_rate": 0.001,
+    "n_layers": 4,
+    "n_modes": 6,
+    "name": "G5",
+    "radius_factor": 1.5,
+    "width": 64
+   },
+   {
+    "gino_config_sha256": "88dfcd0712946b198aff046a448f117b3f341bd5a85d37620f88f05eea8025c5",
+    "latent": 16,
+    "learning_rate": 0.0003,
+    "n_layers": 4,
+    "n_modes": 6,
+    "name": "G6",
+    "radius_factor": 1.5,
+    "width": 64
+   },
+   {
+    "gino_config_sha256": "eb4268cd92e71fa01c437e8cdb3a34ccd7a5cf2dc678fe34815e672ad828f3b1",
+    "latent": 24,
+    "learning_rate": 0.001,
+    "n_layers": 4,
+    "n_modes": 9,
+    "name": "G7",
+    "radius_factor": 1.5,
+    "width": 64
+   },
+   {
+    "gino_config_sha256": "eb4268cd92e71fa01c437e8cdb3a34ccd7a5cf2dc678fe34815e672ad828f3b1",
+    "latent": 24,
+    "learning_rate": 0.0003,
+    "n_layers": 4,
+    "n_modes": 9,
+    "name": "G8",
+    "radius_factor": 1.5,
+    "width": 64
+   }
+  ],
+  "measurement_budget_s": 86400.0,
+  "mode": "rehearsal",
+  "pairs": [
+   [
+    "id",
+    32
+   ],
+   [
+    "resolution_ood",
+    16
+   ],
+   [
+    "composite_ood",
+    32
+   ]
+  ],
+  "selection_seed": 0,
+  "steps_grid": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64
+  ],
+  "test_samples": 500,
+  "threads": 4,
+  "throughput_batch": 100,
+  "timed_samples": 50,
+  "train_pool": 100,
+  "training_budget_s": 259200.0
+ },
+ "plan_sha256": "0d07a2bfaa325d4543689713b6b0726aae61236d8bd38bc926795ac2f4cbef8c",
+ "preregistration": {
+  "sha256": "4645010f70a9b1012a7e8660565d376edb30c8a925c2eb1c185c7d4c2fd35a2b",
+  "status": "DRAFT",
+  "version": "PREREGISTRATION_PHASE1_v1.md"
+ },
+ "reason": null,
+ "schema": "hexantk_phase1_report_v1",
+ "selection_seed_repeats_bitwise": true,
+ "source": {
+  "git_sha": "de20a1e909c4e399cc70d59dd396d3e0aa6ae00e",
+  "worktree_dirty": false
+ },
+ "starts": 1,
+ "status": "complete",
+ "step_seconds": {
+  "audit/composite_ood_n32_seed0": 162.96788048744202,
+  "audit/composite_ood_n32_seed1": 173.0968062877655,
+  "audit/composite_ood_n32_seed2": 167.49169993400574,
+  "audit/composite_ood_n32_seed3": 168.1639702320099,
+  "audit/composite_ood_n32_seed4": 174.50129103660583,
+  "audit/id_n32_seed0": 40.04471755027771,
+  "audit/id_n32_seed1": 40.341628074645996,
+  "audit/id_n32_seed2": 36.28271269798279,
+  "audit/id_n32_seed3": 35.94582915306091,
+  "audit/id_n32_seed4": 38.658520221710205,
+  "audit/resolution_ood_n16_seed0": 23.183099508285522,
+  "audit/resolution_ood_n16_seed1": 25.350706815719604,
+  "audit/resolution_ood_n16_seed2": 22.987603425979614,
+  "audit/resolution_ood_n16_seed3": 22.670843601226807,
+  "audit/resolution_ood_n16_seed4": 22.854090929031372,
+  "audit_baseline/composite_ood_n32": 2.242072343826294,
+  "audit_baseline/id_n32": 0.5259041786193848,
+  "audit_baseline/resolution_ood_n16": 0.3219003677368164,
+  "baseline/composite_ood_n32": 650.6839008331299,
+  "baseline/id_n32": 354.24508690834045,
+  "baseline/resolution_ood_n16": 106.99970817565918,
+  "comparator/composite_ood_n32": 0.29771876335144043,
+  "comparator/id_n32": 0.5514905452728271,
+  "comparator/resolution_ood_n16": 0.2418045997619629,
+  "data": 0.08623790740966797,
+  "decision/composite_ood_n32": 0.46576356887817383,
+  "decision/id_n32": 0.4987916946411133,
+  "decision/resolution_ood_n16": 0.46245503425598145,
+  "finished": 0.0014290809631347656,
+  "latency/composite_ood_n32": 100.36154174804688,
+  "latency/id_n32": 64.80742478370667,
+  "latency/resolution_ood_n16": 38.98133182525635,
+  "manifest": 0.005408048629760742,
+  "selection": 0.0012366771697998047,
+  "test/composite_ood_n32_seed0": 4.386182069778442,
+  "test/composite_ood_n32_seed1": 4.28836727142334,
+  "test/composite_ood_n32_seed2": 4.231922626495361,
+  "test/composite_ood_n32_seed3": 4.346606016159058,
+  "test/composite_ood_n32_seed4": 4.25292706489563,
+  "test/id_n32_seed0": 2.92915415763855,
+  "test/id_n32_seed1": 6.045597076416016,
+  "test/id_n32_seed2": 3.245020866394043,
+  "test/id_n32_seed3": 2.803252935409546,
+  "test/id_n32_seed4": 2.756401538848877,
+  "test/resolution_ood_n16_seed0": 1.8510653972625732,
+  "test/resolution_ood_n16_seed1": 1.767653465270996,
+  "test/resolution_ood_n16_seed2": 1.7682621479034424,
+  "test/resolution_ood_n16_seed3": 1.7256834506988525,
+  "test/resolution_ood_n16_seed4": 1.7143001556396484,
+  "throughput/composite_ood_n32": 12.106839895248413,
+  "throughput/id_n32": 6.772561073303223,
+  "throughput/resolution_ood_n16": 4.4079694747924805,
+  "total/audit": 1154.5413999557495,
+  "total/audit_baseline": 3.089876890182495,
+  "total/baseline": 1111.9286959171295,
+  "total/comparator": 1.0910139083862305,
+  "total/data": 0.08623790740966797,
+  "total/decision": 1.4270102977752686,
+  "total/finished": 0.0014290809631347656,
+  "total/latency": 204.1502983570099,
+  "total/manifest": 0.005408048629760742,
+  "total/selection": 0.0012366771697998047,
+  "total/test": 48.112396240234375,
+  "total/throughput": 23.287370443344116,
+  "total/train": 41.31043982505798,
+  "total/upper_bound": 1403.5181064605713,
+  "train/G1": 2.3282904624938965,
+  "train/G2": 2.0558083057403564,
+  "train/G3": 2.169536590576172,
+  "train/G4": 2.2761683464050293,
+  "train/G5": 2.1870689392089844,
+  "train/G6": 2.2201056480407715,
+  "train/G7": 7.524190664291382,
+  "train/G8": 7.571614742279053,
+  "train/final_seed0": 2.4933419227600098,
+  "train/final_seed1": 2.58773136138916,
+  "train/final_seed2": 2.615051507949829,
+  "train/final_seed3": 2.6083269119262695,
+  "train/final_seed4": 2.6732044219970703,
+  "upper_bound/composite_ood_n32": 823.5140676498413,
+  "upper_bound/id_n32": 412.237863779068,
+  "upper_bound/resolution_ood_n16": 167.766175031662
+ }
+}

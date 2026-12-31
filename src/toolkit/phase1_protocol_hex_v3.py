@@ -63,6 +63,8 @@ __all__ = [
     "interquartile_mean",
     "BootstrapSummary",
     "PairingError",
+    "ood_loss",
+    "seed_t_upper",
     "paired_bootstrap_iqm",
     "PREREGISTERED_SEEDS",
     "PREREGISTERED_TEST_SAMPLES",
@@ -87,6 +89,8 @@ __all__ = [
     "break_even_at_equal_accuracy",
     "RunManifestError",
     "file_sha256",
+    "preregistration_status",
+    "is_approved",
     "source_revision",
     "build_run_manifest",
     "FLOAT32_UNIT_ROUNDOFF",
@@ -97,6 +101,7 @@ __all__ = [
 ]
 
 import dataclasses
+import datetime
 import hashlib
 import json
 import math
@@ -174,6 +179,8 @@ PREREGISTERED_IQM_PROPORTION = 0.25
 # Section 3 [D2] seeds 0-4 and [D3] 500 samples per test set: a summary over a
 # subset of seeds or samples is another statistic (Equalita R2-P2-1).
 PREREGISTERED_SEEDS = 5
+# 97.5 % quantile of Student's t with PREREGISTERED_SEEDS - 1 degrees of freedom.
+_T_975_DF4 = 2.7764451051977987
 PREREGISTERED_TEST_SAMPLES = 500
 # The wall times of a baseline point are those of the first 50 of the 500 test inputs
 # (owner decision 2026-12-29, preregistration section 8); the errors use all of them.
@@ -200,6 +207,10 @@ _ROOT = Path(__file__).resolve().parents[2]
 # Run-manifest content fixed by spec/PREREGISTRATION_PHASE1_v1.md (Equalita R3 F2): the
 # file itself (:222), the train pool 0..1999 of the [D3] table (:66) and D7 (:94).
 _PREREGISTRATION_FILE = _ROOT / "spec" / "PREREGISTRATION_PHASE1_v1.md"
+# The start of the status line of that file, and an approval (its section "Approval"). [0-9]: a \d also
+# matches the digits of other scripts.
+_STATUS_MARK = "**Status:** "
+_APPROVED = re.compile(r"APPROVED ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _REGISTERED_TRAIN_POOL = range(0, 2000)
 _REGISTERED_NEURALOPERATOR = "2.0.0"
 
@@ -1549,6 +1560,63 @@ def paired_bootstrap_iqm(
     return out
 
 
+def seed_t_upper(errors: Any) -> float:
+    """Upper 95 % bound of the mean error from a Student-t interval on the logarithms of the seed means (section 4b).
+
+    Second opinion on the registered bootstrap bound, which resamples five seeds and is too narrow when they
+    spread. The variance of the sample draw is added to the one between the seeds. No decision rule reads it.
+    """
+    table = _error_table(errors)[""]
+    if table.shape[0] != PREREGISTERED_SEEDS or table.shape[1] < 2:
+        raise ValueError(f"the t quantile is the one of {PREREGISTERED_SEEDS} seeds, and at least 2 samples are needed")
+    seeds = _finite_stat(np.mean, table, axis=1)
+    if np.any(seeds <= 0.0):
+        raise ValueError("every seed needs a positive mean error")
+    logs, samples = np.log(seeds), _finite_stat(np.mean, table, axis=0)
+    of_samples = np.var(samples, ddof=1) / samples.size / float(np.mean(samples)) ** 2
+    spread = math.sqrt(float(np.var(logs, ddof=1)) / logs.size + float(of_samples))
+    return math.exp(float(np.mean(logs)) + _T_975_DF4 * spread)
+
+
+def ood_loss(
+    reference: Any, shifted: Any, *, reference_ids: Any, shifted_ids: Any,
+    n_resamples: int = PREREGISTERED_BOOTSTRAP_RESAMPLES, seed: int = 0,
+) -> Dict[str, Any]:
+    """Accuracy lost on one OOD axis: IQM of the shifted set minus IQM of the reference (spec section 4a).
+
+    Both arguments are ``[seeds, samples]`` tables of the same trained seeds. One draw of the seeds
+    serves both. Equal ids: one draw of the ids serves both, too (the resolution axis). Disjoint
+    ids: each table gets its own draw. Overlapping or reordered ids raise ``PairingError``.
+    A negative loss is reported as it is. No decision rule reads this.
+    """
+    ref, new = _error_table(reference)[""], _error_table(shifted)[""]
+    if ref.shape[0] != new.shape[0]:
+        raise ValueError("both tables need the same training seeds")
+    ref_ids = _sample_id_list(reference_ids, name="reference_ids", length=ref.shape[1])
+    new_ids = _sample_id_list(shifted_ids, name="shifted_ids", length=new.shape[1])
+    paired = ref_ids == new_ids
+    if not paired and set(ref_ids) & set(new_ids):
+        raise PairingError("the sample ids overlap without being the same list: neither paired nor independent")
+    n_resamples = _int_at_least(n_resamples, name="n_resamples", minimum=1)
+    seed = _int_at_least(seed, name="seed", minimum=0)
+    rng = _rng(seed)
+    n_seeds = ref.shape[0]
+    rows = rng.integers(0, n_seeds, size=(n_resamples, n_seeds))
+    ref_cols = rng.integers(0, ref.shape[1], size=(n_resamples, ref.shape[1]))
+    new_cols = ref_cols if paired else rng.integers(0, new.shape[1], size=(n_resamples, new.shape[1]))
+
+    def replicates(table: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        # Every seed's mean on one id draw first: the drawn seeds only pick from these.
+        means = np.stack([_finite_stat(np.mean, row[cols], axis=1) for row in table], axis=1)
+        return _iqm_rows(np.take_along_axis(means, rows, axis=1), PREREGISTERED_IQM_PROPORTION)
+
+    low, high = _percentile_interval(replicates(new, new_cols) - replicates(ref, ref_cols), PREREGISTERED_CONFIDENCE)
+    ref_iqm, new_iqm = (interquartile_mean(_finite_stat(np.mean, t, axis=1)) for t in (ref, new))
+    return {"reference_iqm": ref_iqm, "shifted_iqm": new_iqm, "loss": new_iqm - ref_iqm, "low": low, "high": high,
+            "paired_by_sample_id": paired, "n_resamples": n_resamples, "seed": seed,
+            "confidence": PREREGISTERED_CONFIDENCE}
+
+
 # ------------------------------------------------------------------
 # Section 5: decision rules
 # ------------------------------------------------------------------
@@ -2097,7 +2165,8 @@ class PreregisteredDecision:
         return {
             "schema": _DECISION_SCHEMA,
             "protocol": PROTOCOL_ID,
-            "grade": "preregistered",
+            # "preregistered" only under an approved text (2026-12-30): the digest check alone passes a DRAFT.
+            "grade": "preregistered" if is_approved(self.provenance["preregistration_status"]) else "draft",
             "test_set": self.test_set,
             "domain": PREREGISTERED_TEST_SETS.get(self.test_set, (None,))[0],
             "n": self.n,
@@ -2244,6 +2313,7 @@ def decide_preregistered(
         "run_manifest_sha256": manifest["manifest_sha256"],
         "git_sha": manifest["git_sha"],
         "preregistration": manifest["preregistration"],
+        "preregistration_status": preregistration_status(),
         "datasets": manifest["datasets"],
         "backend": manifest["backend"],
         "hardware": manifest["hardware"],
@@ -2713,6 +2783,42 @@ def file_sha256(path: Any) -> str:
     """Full SHA-256 (hex) of a file's LF-normalised bytes, as the provenance gate hashes."""
     data = Path(path).read_bytes().replace(b"\r\n", b"\n")
     return hashlib.sha256(data).hexdigest()
+
+
+def preregistration_status(path: Optional[Path] = None) -> str:
+    """``"DRAFT"`` or ``"APPROVED <YYYY-MM-DD>"`` from the one status line of the preregistration file.
+
+    The file becomes binding only by that line (its section "Approval"). It is the third line, between
+    two empty ones under the title: there it cannot stand in a code block or a comment, and the next
+    line cannot continue it. After DRAFT a remark may follow, after the date nothing. Any other form, or
+    a second status, raises ``DecisionProvenanceError``: unreadable is not approved.
+    """
+    source = _PREREGISTRATION_FILE if path is None else Path(path)
+    try:
+        text = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DecisionProvenanceError(f"the preregistration file cannot be read: {exc}") from exc
+    # split, not splitlines: that also cuts at U+2028 and others, where a reader sees no new line.
+    lines = text.split("\n")
+    title, above, line, below = (lines + [""] * 4)[:4]
+    rest = line.removeprefix(_STATUS_MARK)
+    status = "DRAFT" if re.match(r"DRAFT(?![\w-])", rest) else rest
+    if (not title.startswith("# ") or above or below or not line.startswith(_STATUS_MARK)
+            or text.count(_STATUS_MARK.strip()) != 1 or not (status == "DRAFT" or is_approved(status))):
+        raise DecisionProvenanceError(
+            f"{source.name} needs exactly one status, alone on its third line under the title: '**Status:** DRAFT' or "
+            f"'**Status:** APPROVED <YYYY-MM-DD>' with nothing after the date, got "
+            f"{[row for row in lines if _STATUS_MARK.strip() in row]}")
+    return status
+
+
+def is_approved(status: Any) -> bool:
+    """Whether ``status`` is exactly ``"APPROVED <YYYY-MM-DD>"`` with a date of the calendar."""
+    match = _APPROVED.fullmatch(status) if type(status) is str else None
+    try:
+        return match is not None and bool(datetime.date.fromisoformat(match.group(1)))
+    except ValueError:
+        return False
 
 
 def source_revision(root: Optional[Path] = None) -> Dict[str, Any]:

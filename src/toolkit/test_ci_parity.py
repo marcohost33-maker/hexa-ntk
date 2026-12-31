@@ -259,7 +259,7 @@ class TestGroupsSelfContained(unittest.TestCase):
 
     def test_the_reported_gap_gino_test_credited_to_required(self):
         self.assertEqual(ci.parity_report(), _EMPTY)
-        chain = tuple(s for s in ci.CHAIN if not (s.group == "gino" and "test_gino_" in s.run))
+        chain = tuple(s for s in ci.CHAIN if not (s.group == "gino" and "test_gino_*" in s.run))
         self.assertEqual(len(chain), len(ci.CHAIN) - 1)  # the mutation removed exactly one step
         report = ci.parity_report(chain=chain)
         self.assertEqual(len(report["missing"]), 1, report)

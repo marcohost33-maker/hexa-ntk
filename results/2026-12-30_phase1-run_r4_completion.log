@@ -1,0 +1,11 @@
+Phase 1 program, fourth round (spec/PHASE1_RUN_v1.md 1.3): the parts that results/2026-12-30_phase1-run_r4_local-gate.log left open, 2026-12-30 23:29 UTC
+Code under test: commit 5797838 plus the test correction in the commit that adds this log. The preregistration is a DRAFT; no model was fit, tuned or
+evaluated on T1 data. Linux container, 4 CPUs, Python 3.12.3, torch 2.6.0, numpy 2.5.3.
+
+A. GitHub on 5797838: `gate`, the GINO smoke and the Windows job red, one cause. test_no_way_to_the_t1_data_leads_around_the_approval, not run before the
+   push, called assertRegex with an empty pattern in the approved case, which unittest refuses. The lock itself behaved as specified in all 12 cases.
+   Reproduced here (3 failures), corrected: the pattern is compared only where a refusal is expected. No program code changed.
+B. All test modules: 49 of 49 exit 0 (one process each, four at a time), 2415 tests run; discovery counts 2422. Engine gate 53/53 doctests, PASS.
+C. Mutants: the 12 new and 2 adapted ones of this round, each with its named test: 14 killed, among them the 9 that were open. The other 852 not repeated.
+D. ruff 0 findings; verify_sources 79 + 24 + 38 PASS; ci_local --check-parity 0 findings.
+Not run here: Windows (GitHub does), anything on the D5 machine.

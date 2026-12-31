@@ -437,6 +437,27 @@ column-indexed copy of the same values moved the point estimate by one ulp.
 The index sets depend only on `(seed, n_resamples, S, M)`; the evaluation is
 chunked for memory and the chunk size does not change the result.
 
+**Section 4a. Loss on a shifted set (`ood_loss`, added 2026-12-30).** Preregistration section 1 asks how much accuracy is lost
+on each OOD axis, whatever the sign; section 5 asks for a joint draw on the resolution axis. The loss is the IQM of the shifted set
+minus the IQM of the ID test, with the percentile interval of that difference over the same 10 000 resamples. One draw of the training seeds
+serves both sets, because they were evaluated with the same models. Equal sample ids (resolution axis) also share the id draw; disjoint ids
+(torus) are drawn independently; anything between raises `PairingError`. Two separate intervals would overstate the uncertainty of a paired
+difference. No decision rule reads the loss, and the preregistration names no formula: this one is for the owner to approve.
+
+**Section 4b. A second upper bound (`seed_t_upper`, added 2026-12-30).** Both rules read the upper bound alone, and only a bound that is too low can
+give a false "advantage". Simulated with a known truth (`scripts/oracles/phase1_design_oracle.py --part interval`, 2000 tables per row, 1000 resamples;
+nominal 2.5 %):
+
+| spread between seeds | registered bound too low | `seed_t_upper` too low |
+|---|---|---|
+| 2 % / 5 % / 10 % | 2.1 % / 2.8 % / 3.6 % | 0.2 % / 0.5 % / 1.2 % |
+| 30 % | 5.7 % | 2.5 % |
+| 5 %, every tenth seed twice as bad | 12.7 % | 5.5 % |
+
+`seed_t_upper` is `exp(mean + t(0.975, 4) * se)` of the logarithms of the five seed means; the variance of the sample draw is added to the one between
+seeds. Hesterberg (2015, arXiv 1411.5279) names the reason: percentile intervals are less accurate than t intervals for small samples. It is a second
+opinion: no rule reads it, and with rare bad seeds no bound from five seeds is right.
+
 *Design and citation (corrected 2026-10-30, issue #82).* Seeds and sample ids
 are **crossed**, not nested: every sample id is evaluated under every seed, and
 one sample-id draw is applied to all drawn seeds. Resampling the rows (seeds)
@@ -630,7 +651,7 @@ the authenticity of all numbers are not. The baseline's horizon and timing
 protocol are checked since R5-F1 (list above).
 
 The result `PreregisteredDecision` serialises (`to_dict`) to a record with
-`"grade": "preregistered"`, the verdict, both rules, the summary, and
+`"grade": "preregistered"` (only under an approved text, see the end of this section), the verdict, both rules, the summary, and
 `provenance`: SHA-256 of the canonical raw bytes (little-endian float64, C
 order, `-0.0` as `0.0`, shape header), of the sample ids and of the latency
 calls; the baseline curve values; the seed list; the run manifest digest with
@@ -689,6 +710,12 @@ R4-F1 fix):
 - Copies shifted by one ulp or `1e-12` and chord points pass the repeat check
   (R4-F2); only a recomputation of the errors or an attestation of the times
   closes that.
+
+**Format change (2026-12-30):** `provenance` gains `preregistration_status`, the status line of the
+preregistration file (`preregistration_status()`: `DRAFT` or `APPROVED <YYYY-MM-DD>`; a missing, second or
+otherwise worded line raises `DecisionProvenanceError`). The grade is `"preregistered"` only for `APPROVED`,
+else `"draft"`; `spec/PHASE1_RUN_v1.md` section 7 gives the exact form of an approval. Before, a DRAFT with a matching digest gave the grade `"preregistered"`. Verdicts and rules are
+unchanged; no Phase 1 record exists yet.
 
 **API change (2026-10-21):** callers that took `decide_test_set(...).to_dict()`
 as the decision must call `decide_preregistered` with the raw table instead;

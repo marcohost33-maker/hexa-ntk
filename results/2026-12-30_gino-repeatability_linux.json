@@ -1,0 +1,94 @@
+{
+ "cpu": "x86_64",
+ "cpu_count": 4,
+ "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+ "python": "3.12.3",
+ "repeats": 6,
+ "results": {
+  "1 thread": {
+   "GINO forward": "AAAAAA",
+   "GINO gradients": "AAAAAA",
+   "GINO weights after 5 steps": "AAA",
+   "_process": {
+    "cpu_capability": "AVX512",
+    "mkl": true,
+    "mkldnn": true,
+    "torch": "2.6.0+cu124"
+   },
+   "complex einsum": "AAAAAA",
+   "conv1d": "AAAAAA",
+   "gelu": "AAAAAA",
+   "gradient of indexing": "AAAAAA",
+   "index_add": "AAAAAA",
+   "irfft2": "AAAAAA",
+   "matmul": "AAAAAA",
+   "rfft2": "AAAAAA",
+   "sin": "AAAAAA",
+   "sum": "AAAAAA"
+  },
+  "4 threads": {
+   "GINO forward": "AAAAAA",
+   "GINO gradients": "AAAAAA",
+   "GINO weights after 5 steps": "AAA",
+   "_process": {
+    "cpu_capability": "AVX512",
+    "mkl": true,
+    "mkldnn": true,
+    "torch": "2.6.0+cu124"
+   },
+   "complex einsum": "AAAAAA",
+   "conv1d": "AAAAAA",
+   "gelu": "AAAAAA",
+   "gradient of indexing": "ABCDEF",
+   "index_add": "AAAAAA",
+   "irfft2": "AAAAAA",
+   "matmul": "AAAAAA",
+   "rfft2": "AAAAAA",
+   "sin": "AAAAAA",
+   "sum": "AAAAAA"
+  },
+  "4 threads, MKL_CBWR=COMPATIBLE": {
+   "GINO forward": "AAAAAA",
+   "GINO gradients": "AAAAAA",
+   "GINO weights after 5 steps": "AAA",
+   "_process": {
+    "cpu_capability": "AVX512",
+    "mkl": true,
+    "mkldnn": true,
+    "torch": "2.6.0+cu124"
+   },
+   "complex einsum": "AAAAAA",
+   "conv1d": "AAAAAA",
+   "gelu": "AAAAAA",
+   "gradient of indexing": "ABCDEF",
+   "index_add": "AAAAAA",
+   "irfft2": "AAAAAA",
+   "matmul": "AAAAAA",
+   "rfft2": "AAAAAA",
+   "sin": "AAAAAA",
+   "sum": "AAAAAA"
+  },
+  "4 threads, deterministic (as the Phase 1 program trains)": {
+   "GINO forward": "AAAAAA",
+   "GINO gradients": "AAAAAA",
+   "GINO weights after 5 steps": "AAA",
+   "_process": {
+    "cpu_capability": "AVX512",
+    "mkl": true,
+    "mkldnn": true,
+    "torch": "2.6.0+cu124"
+   },
+   "complex einsum": "AAAAAA",
+   "conv1d": "AAAAAA",
+   "gelu": "AAAAAA",
+   "gradient of indexing": "AAAAAA",
+   "index_add": "AAAAAA",
+   "irfft2": "AAAAAA",
+   "matmul": "AAAAAA",
+   "rfft2": "AAAAAA",
+   "sin": "AAAAAA",
+   "sum": "AAAAAA"
+  }
+ },
+ "schema": "hexantk_gino_repeatability_v1"
+}

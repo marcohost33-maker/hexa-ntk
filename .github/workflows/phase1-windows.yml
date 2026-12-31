@@ -1,0 +1,49 @@
+name: phase1-windows
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "spec/**"
+      - "scripts/**"
+      - "requirements-operator.txt"
+      - "requirements-dev.txt"
+      - "pyproject.toml"
+      - ".github/workflows/phase1-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The registered machine of Phase 1 is a Windows laptop (spec/PREREGISTRATION_PHASE1_v1.md, D5);
+  # every other job runs on Linux. Same Python, torch, numpy and backend versions as the D5 table.
+  phase1-windows:
+    name: Phase 1 program on Windows (rehearsal)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: requirements-operator.txt
+      # one command per step: PowerShell reports only the last command of a block
+      - name: pip
+        run: python -m pip install --upgrade pip
+      - name: numpy
+        run: pip install "numpy==2.5.3"
+      - name: torch
+        run: pip install "torch==2.6.0" --index-url https://download.pytorch.org/whl/cpu
+      - name: optional backend
+        run: pip install -r requirements-operator.txt
+      - name: tests of the Phase 1 program, its rules, the training and the adapter
+        working-directory: src/toolkit
+        run: python -m unittest -v test_gino_phase1_run_hex_v3 test_phase1_protocol_hex_v3 test_gino_training_hex_v3 test_gino_adapter_hex_v3
+      - name: does GINO repeat bit for bit here (a measurement, no gate)
+        run: python scripts/oracles/gino_repeatability_oracle.py
+      - name: rehearsal through the command line
+        run: python scripts/run_phase1.py --mode rehearsal

@@ -1,0 +1,20 @@
+Phase 1 program, second round (spec/PHASE1_RUN_v1.md 1.1): gate, 2026-12-30
+Code under test: commit b35b852 (the later commit adds this log). Synthetic tensors only; the preregistration is a DRAFT, no model was fit, tuned or
+evaluated on T1 data. Linux container, 4 CPUs, Python 3.12.3, torch 2.6.0+cu124 (CPU), numpy 2.5.3, neuraloperator 2.0.0.
+
+A. Local: 49 of 49 test modules exit 0 (one process each, four at a time); discovery counts 2406 tests. Engine gate 53/53 doctests, exit 0. ruff 0 findings,
+   verify_sources 78 + 24 + 37 PASS, ci_local --check-parity 67 commands, 0 findings.
+B. Mutants: the 30 of this program, the grade and ood_loss: 30 killed by the named tests. The other 806 were not repeated.
+C. Windows (GitHub windows-latest, Python 3.12.10, torch 2.6.0+cpu, numpy 2.5.3, neuraloperator 2.0.0; not the D5 machine):
+   7bc056c: 347 tests OK, rehearsal complete, selection_seed_repeats_bitwise FALSE (job 163433171212)
+   dcaa787: oracle: every single operation and the forward pass repeat; gradients or weights differ in 2 of 4 variants with 4 threads, in none
+            with 1 thread; rehearsal again FALSE (job 163449152234)
+   b35b852: training under deterministic algorithms: 348 tests OK, rehearsal TRUE (job 163456448047). The oracle's probe
+            "gradient of indexing" differs with 4 threads (AAABCD) and repeats with 1 thread and with deterministic algorithms (AAAAAA).
+D. The same operation on Linux: 40 calls, 40 results (float32, 4 threads); float64 or deterministic: 1 result. One training step, medians of 20:
+   G1 135.1 ms default, 135.6 deterministic; G7 597.8 and 594.0 ms.
+E. N = 64 and 128, few samples: G8 (width 64, latent 24) complete, peak memory 1.84 GiB; tiny rehearsal --max-n 128 complete.
+F. latency_after / latency: 1.00 to 1.03 on four sets, 1.36 on N = 128 (2 inputs). Not caused by the baseline: in three cycles GINO took 554-651 ms
+   before and 504-615 ms after 5 s of baseline solves. The shared container itself moved between about 340 and 650 ms within an hour.
+G. One unexplained observation: torch.sin on float32 gave two results in 6 calls once on Linux; not seen again in 359 fresh processes.
+Not run: the full-shape rehearsal for N = 64 and 128; anything on the D5 machine.
