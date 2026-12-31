@@ -970,13 +970,13 @@ class Phase1Run:
             record = decision.to_dict()
             pp.verify_preregistered_decision(json.loads(json.dumps(record)), **raw)
             sensitivity = pp.refinement_sensitivity(**raw).to_dict()
-            upper, latency = decision.gino.high, decision.gino_latency_s
+            upper, latency, rules = decision.gino.high, decision.gino_latency_s, decision.rules
         else:
             summary = pp.paired_bootstrap_iqm(errors, sample_ids=tests[0]["sample_ids"])[""]
             upper, latency, sensitivity = summary.high, float(np.median(times)), None
             # Too small for either decision function (both insist on 5 seeds and 500 samples): rules only.
-            pp._rules(upper, latency, np.array([p.median_wall_time_s for p in curve]),
-                      np.array([p.mean_rel_l2 for p in curve]))
+            rules = pp._rules(upper, latency, np.array([p.median_wall_time_s for p in curve]),
+                              np.array([p.mean_rel_l2 for p in curve]))[:2]
             record = None
         runs = [self.load(f"train/final_seed{s}")["training_s"] for s in self.plan.final_seeds]
         grid = [self.load(f"train/{g.name}")["training_s"] for g in self.plan.grid]
@@ -997,12 +997,17 @@ class Phase1Run:
             t_upper = pp.seed_t_upper(errors)
             strict = pp._rules(t_upper, latency, np.array(curve_xy[0]), np.array(curve_xy[1]))
             by_seed = {"seed_mean_rel_l2": errors.mean(axis=1).tolist(), "seed_t_upper": t_upper,
-                       "claims_with_seed_t_upper": {r.rule: r.claim for r in strict[:2]}}
+                       "claims_with_seed_t_upper": {r.rule: r.claim for r in strict[:2]},
+                       "rules_with_seed_t_upper": [r.to_dict() for r in strict[:2]]}
+        # A claim of False and a break-even of None each have two sources: compared and lost, or not evaluable.
+        # The whole rule beside them says which (spec section 7d).
         body = {"record": record, "refinement_sensitivity": sensitivity, "break_even_queries": break_even,
+                "break_even_rule": rules[1].to_dict(),
                 "seed_sensitivity": by_seed,
                 "standing_against_linear_maps": standing,
                 "latency_drift": {"after_over_before": drift,
-                                  "claims_with_latency_after": {r.rule: r.claim for r in again[:2]}}}
+                                  "claims_with_latency_after": {r.rule: r.claim for r in again[:2]},
+                                  "rules_with_latency_after": [r.to_dict() for r in again[:2]]}}
         if test_set == "composite_ood":
             body["reference_errors"] = dict(TORUS_REFERENCES)
         return self._hidden_in_rehearsal(body, {
@@ -1109,6 +1114,23 @@ class Phase1Run:
         # Written once: a later start of a finished run is not measured against the clock again.
         self.step("finished", lambda: {"all_steps": True}, "measurement")
 
+    def _coverage(self, steps: Mapping[str, Any], reason: Optional[str]) -> Dict[str, Any]:
+        """What the rules could compare, per test set: an H0 without a comparison is no measured H0 (section 7d)."""
+        out: Dict[str, Any] = {}
+        for test_set, n in self.plan.pairs:
+            key = f"{test_set}_n{n}"
+            decision = steps.get(f"decision/{key}")
+            if decision is None:
+                out[key] = {"basis": "no_decision", "reason": reason}
+            elif decision.get("grade") == "rehearsal":
+                out[key] = {"basis": "rehearsal", "reason": decision["note"]}
+            else:
+                rules = decision["record"]["rules"]
+                out[key] = {"basis": "compared" if any(r["evaluable"] for r in rules) else "not_evaluable",
+                            "verdict": decision["record"]["verdict"],
+                            "rules": {r["rule"]: {k: r[k] for k in ("evaluable", "claim", "reason")} for r in rules}}
+        return out
+
     def _report(self, status: str, reason: Optional[str]) -> Dict[str, Any]:
         """What is there, good or bad, from the step files alone."""
         done = self._steps_done()
@@ -1145,6 +1167,7 @@ class Phase1Run:
             "selection_seed_repeats_bitwise": None if twin is None or "weights_sha256" not in first
             else twin == first["weights_sha256"],
             "test_errors": tests,
+            "coverage": self._coverage(steps, reason),
             "ood_loss": steps.get("ood_loss"),
             "decisions": {n: r for n, r in steps.items() if n.startswith("decision/")},
             "comparators": {n: r for n, r in steps.items() if n.startswith("comparator/")},

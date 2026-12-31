@@ -272,6 +272,8 @@ class TestRehearsal(_Base):
             self.assertNotIn("advantage", path.read_text())
         self.assertEqual({r["grade"] for r in report["decisions"].values()}, {"rehearsal"})
         self.assertEqual(len(report["decisions"]), 3)
+        self.assertEqual({k: v["basis"] for k, v in report["coverage"].items()},
+                         {"id_n32": "rehearsal", "resolution_ood_n16": "rehearsal", "composite_ood_n32": "rehearsal"})
         self.assertNotIn("advantage", json.dumps(report))
 
     def test_selection_takes_the_lowest_validation_error_and_the_grid_order_breaks_ties(self):
@@ -368,6 +370,87 @@ class TestRehearsal(_Base):
         self.assertAlmostEqual(body["latency_drift"]["after_over_before"], 3.0)
         self.assertEqual(set(body["latency_drift"]["claims_with_latency_after"]), {"equal_runtime", "equal_accuracy"})
         self.assertEqual(body["reference_errors"], dict(pr.TORUS_REFERENCES))
+
+    def test_an_h0_without_a_comparison_is_told_apart_from_one_after_it(self):
+        # Baseline front: 1..4 s, error 0.4..0.1.
+        def coverage(upper, latency):
+            runtime, accuracy, verdict = pp._rules(upper, latency, [1.0, 2.0, 4.0], [0.4, 0.2, 0.1])
+            record = json.loads(json.dumps({"verdict": verdict, "rules": [runtime.to_dict(), accuracy.to_dict()]}))
+            entry = self.run_at()._coverage({"decision/id_n32": {"record": record}}, "budget")["id_n32"]
+            self.assertEqual({name: rule["reason"] for name, rule in entry["rules"].items()},
+                             {"equal_runtime": runtime.reason, "equal_accuracy": accuracy.reason})
+            return (entry["verdict"], entry["basis"],
+                    [(entry["rules"][r]["evaluable"], entry["rules"][r]["claim"])
+                     for r in ("equal_runtime", "equal_accuracy")])
+
+        lost, blind = (True, False), (False, False)
+        for upper, latency, expected in (
+                (0.3, 2.0, ("H0", "compared", [lost, lost])),
+                (0.2, 8.0, ("H0", "compared", [blind, lost])),          # slower than the front, error inside it
+                (0.5, 2.0, ("H0", "compared", [lost, blind])),
+                (0.05, 8.0, ("H0", "not_evaluable", [blind, blind])),   # more accurate than any baseline point
+                (0.5, 8.0, ("H0", "not_evaluable", [blind, blind])),
+                (0.05, 2.0, ("advantage", "compared", [(True, True), blind])),
+                (0.15, 2.0, ("advantage", "compared", [(True, True), (True, True)]))):
+            with self.subTest(upper=upper, latency=latency):
+                self.assertEqual(coverage(upper, latency), expected)
+        # Every test set of the plan has its own entry, and a missing decision keeps its reason.
+        entries = self.run_at()._coverage({}, "measurement budget exhausted")
+        self.assertEqual(entries, {key: {"basis": "no_decision", "reason": "measurement budget exhausted"}
+                                   for key in ("id_n32", "resolution_ood_n16", "composite_ood_n32")})
+
+    def test_a_claim_that_was_not_made_says_whether_it_was_compared(self):
+        plan = dataclasses.replace(_PLAN, pairs=(("resolution_ood", 16),), final_seeds=(0, 1, 2, 3, 4))
+        self.run_at(plan=plan).execute()
+        run = self.run_at(plan=plan)
+        run._open()
+        run._selected, run.plan = plan.grid[0], copy.copy(plan)
+        object.__setattr__(run.plan, "mode", "registered")
+        real = run.load
+
+        def decide(error, drift):
+            """Baseline 1..4 s with error 0.4..0.1; GINO takes 2 s with ``error`` on every seed and sample."""
+            def load(name):
+                body = copy.deepcopy(real(name))
+                if name.startswith("test/"):
+                    body["rel_l2"] = [error] * len(body["rel_l2"])
+                elif name.startswith("latency/"):
+                    body["times_s"] = [[2.0] * len(row) for row in body["times_s"]]
+                elif name.startswith("latency_after/"):
+                    body["after_over_before"] = drift
+                elif name.startswith("baseline/"):
+                    body = [{**body[0], "median_wall_time_s": t, "mean_rel_l2": e}
+                            for t, e in ((1.0, 0.4), (2.0, 0.2), (4.0, 0.1))]
+                return body
+
+            with patch.object(run, "load", load):
+                out = json.loads(pr._json_bytes(run._decision("resolution_ood", 16, real("manifest"), 1.0)))
+
+            def seen(rules):
+                return [(r["rule"], r["evaluable"], r["claim"]) for r in rules]
+
+            again, by_seed = out["latency_drift"], out["seed_sensitivity"]
+            # The shorter maps of claims say the same, without the reason.
+            self.assertEqual(again["claims_with_latency_after"],
+                             {r["rule"]: r["claim"] for r in again["rules_with_latency_after"]})
+            self.assertEqual(by_seed["claims_with_seed_t_upper"],
+                             {r["rule"]: r["claim"] for r in by_seed["rules_with_seed_t_upper"]})
+            return (set(out["break_even_queries"].values()), seen([out["break_even_rule"]]),
+                    seen(again["rules_with_latency_after"]), seen(by_seed["rules_with_seed_t_upper"]))
+
+        def rules(runtime, accuracy):
+            return [("equal_runtime", *runtime), ("equal_accuracy", *accuracy)]
+
+        lost, blind = (True, False), (False, False)
+        # Compared and lost: 2 s against 4/3 s at error 0.3. After the drift the latency leaves the front.
+        # The second bound lies on the other side of the coarsest baseline error than the registered one.
+        with patch.object(pp, "seed_t_upper", return_value=0.6):
+            self.assertEqual(decide(0.3, 4.0), ({None}, [("equal_accuracy", *lost)],
+                                                rules(blind, lost), rules(lost, blind)))
+        # Above the coarsest baseline error: the same None and the same False, but nothing was compared.
+        with patch.object(pp, "seed_t_upper", return_value=0.3):
+            self.assertEqual(decide(0.5, 4.0), ({None}, [("equal_accuracy", *blind)],
+                                                rules(blind, blind), rules(lost, lost)))
 
     def test_a_finished_run_is_not_computed_again(self):
         first = self.run_at().execute()
@@ -480,6 +563,7 @@ class TestFailures(_Base):
             report = self.run_at().execute()
         self.assertEqual((report["status"], report["decisions"]), ("no_decision", {}))
         self.assertIn("[1]", report["reason"])
+        self.assertEqual(list(report["coverage"].values()), 3 * [{"basis": "no_decision", "reason": report["reason"]}])
         self.assertEqual({n[-5:] for n in report["test_errors"]}, {"seed0"})
 
     def test_no_configuration_left_opens_no_test_set(self):
@@ -763,7 +847,11 @@ class TestDecisionShaped(_Base):
             report = run.execute()
         self.assertEqual((report["status"], report["mode"]), ("complete", "registered"))
         for key in ("id_n32", "resolution_ood_n16"):
-            self.assertIn(report["decisions"][f"decision/{key}"]["record"]["verdict"], ("H0", "advantage"))
+            record, seen = report["decisions"][f"decision/{key}"]["record"], report["coverage"][key]
+            self.assertIn(record["verdict"], ("H0", "advantage"))
+            self.assertEqual(seen["verdict"], record["verdict"])
+            self.assertEqual([(name, r["evaluable"], r["claim"]) for name, r in seen["rules"].items()],
+                             [(r["rule"], r["evaluable"], r["claim"]) for r in record["rules"]])
         self.assertEqual(set(report["ood_loss"]), {"resolution_ood_n16"})
         checked = pv.verify_run(run.dir)
         # Nothing is wrong but what makes this no registered result.

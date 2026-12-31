@@ -1,0 +1,16 @@
+Phase 1 report: "not evaluable" told apart from "no advantage measured" (spec/PHASE1_PROTOCOL_v1.md section 5, spec/PHASE1_RUN_v1.md 1.4). PARTIAL gate, 2026-12-31
+Code under test: commit 558d42e978d6599f11c7cd61fe03b5248e56864c, clean tree; the later commit adds this log only. Base 1f2b575. The preregistration is a DRAFT;
+no model was fit, tuned or evaluated on T1 data. Windows laptop under load of other jobs, Python 3.12.10, torch 2.6.0+cpu, numpy 2.5.3, neuraloperator 2.0.0.
+
+A. The 40 cells of the external review against results/2026-12-30_phase1-design_reach.json: 0 differ. 28 have a value; the other 12 are exactly the cells whose
+   latency lies beyond the slow end of the front, none before its fast end. id 3 (G4, G5, G6), N=16 1 (G2), N=64, N=128 and torus 8 each. No configuration has all five.
+   Two configurations of the same size differ by up to 43 % in latency (N=64, G1/G2); on id (G3/G4) and N=16 (G1/G2) one of a pair is inside and the other is not.
+B. ruff check src scripts: 0 findings. verify_sources: 79 + 24 + 38 PASS.
+C. Tests, each part exit 0: TestDecisionShaped 2, TestDocsContract 21 (discovery counts 2424, all 866 mutants statically valid), TestRehearsal 10,
+   TestFailures and TestBudget 8, TestVerifyAndStatus 3. Two longer selections before had been stopped by a time limit of 230 s without a failure; they do not count.
+D. Reverts: 8 of 8 red by an assertion and green again (run DK-20261231T165729-e749cc327805). In the first round one was blind (DK-20261231T164847-29c059da43b1):
+   both bounds of the test gave the same evaluability. The test was changed, not the code.
+E. Negative control: _decision and _report of 1f2b575 and of this code on the same numbers (compared H0, advantage, nothing compared, drift out of the range).
+   Equal in every field but the added ones. The old fields for claims after the drift and break-even were the same in three of these four cases, which is the defect.
+   src/toolkit/phase1_protocol_hex_v3.py and spec/PREREGISTRATION_PHASE1_v1.md are unchanged.
+Not run: the complete suite of 2424 tests, the 866 mutants, TestRealBackend, Linux, any rehearsal with the real backend, any Phase 1 run.
