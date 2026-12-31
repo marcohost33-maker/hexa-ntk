@@ -545,8 +545,10 @@ set or verdict changes, and the preregistration stays a DRAFT.
 
 - *Two kinds of H0.* `H0` says that no rule made a claim. If at least one rule
   was evaluable, it is an H0 after a comparison: no advantage was measured. If
-  no rule was evaluable, nothing was compared, and the H0 is no finding about
-  GINO. Neither kind shows that GINO and the baseline are equivalent; the rules
+  no rule was evaluable, no rule compared anything, and the H0 does not measure
+  the absence of an advantage. It can still hide a disadvantage: an operator
+  slower and less accurate than every point of the baseline curve also lands
+  here. Read its error and latency next to the curve. Neither kind shows that GINO and the baseline are equivalent; the rules
   test for an advantage only. The record keeps the two apart by `evaluable` and
   `reason` of each rule; the run report repeats them per test set
   (`spec/PHASE1_RUN_v1.md` section 7d). Whoever reports an `H0` names its kind.

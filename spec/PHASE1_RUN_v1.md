@@ -194,7 +194,7 @@ therefore has `coverage`, one entry per test set and lattice of the plan, also f
 | `basis` | Meaning | Beside it |
 |---|---|---|
 | `compared` | at least one rule was evaluable | `verdict` and, per rule, `evaluable`, `claim`, `reason` |
-| `not_evaluable` | no rule was evaluable; the `H0` is no finding about GINO | the same |
+| `not_evaluable` | no rule was evaluable; the `H0` is no measured "no advantage" and may hide a disadvantage (slower and less accurate than the whole curve) | the same |
 | `no_decision` | the run ended before this decision | `reason` |
 | `rehearsal` | synthetic data, no verdict | `reason` |
 
