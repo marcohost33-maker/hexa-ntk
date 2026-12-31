@@ -1,6 +1,6 @@
 # PHASE1_RUN_v1 — the program that runs Phase 1
 
-**Version:** 1.3 (2026-12-30: approval read strictly and asked at the source of the T1 data, latency names its inputs; 1.2: restarts, status, verification, second bound, free disk; 1.1: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
+**Version:** 1.4 (2026-12-31: coverage per test set in the report, section 7d; 1.3 of 2026-12-30: approval read strictly and asked at the source of the T1 data, latency names its inputs; 1.2: restarts, status, verification, second bound, free disk; 1.1: loss on the shifted sets, latency drift, deviations, power, storable decisions; 1.0 of the same day)
 **Status:** PROPOSED. Execution code only. It changes no rule, threshold, set or number of
 `spec/PREREGISTRATION_PHASE1_v1.md`, and it refuses the registered run while that text is a DRAFT.
 **Implementation:** `src/toolkit/phase1_run_hex_v3.py`, `src/toolkit/phase1_verify_hex_v3.py`, command line `scripts/run_phase1.py`.
@@ -184,6 +184,24 @@ rule makes a claim, so H0 is certain there and says nothing about GINO's error. 
 the front ended at 16 to 17 ms (0, 0, 2 and 1 of the eight configurations inside, in four runs); on `id` 32 to 65 ms against 49 to 70 ms (8, 7,
 8 and 3 inside). A few per cent of latency decide which. Steps 128 and 256 would move the end of the front beyond every measured GINO
 latency (`--part front`); that changes the preregistered grid and is the owner's decision (section 9). Measure all of it on the D5 machine (section 8).
+These counts are pilot data and no probability of success (`spec/PHASE1_PROTOCOL_v1.md` section 5, amendment 2026-12-31).
+
+## 7d. "Not evaluable" is not "no advantage measured"
+
+`H0` stands both after a failed comparison and where no rule could compare (protocol section 5, amendment 2026-12-31). The report
+therefore has `coverage`, one entry per test set and lattice of the plan, also for those without a decision:
+
+| `basis` | Meaning | Beside it |
+|---|---|---|
+| `compared` | at least one rule was evaluable | `verdict` and, per rule, `evaluable`, `claim`, `reason` |
+| `not_evaluable` | no rule was evaluable; the `H0` is no finding about GINO | the same |
+| `no_decision` | the run ended before this decision | `reason` |
+| `rehearsal` | synthetic data, no verdict | `reason` |
+
+It copies the records, decides nothing and has no total over the test sets. In a decision file a claim of `false` or a missing number has the
+same two sources, so the whole rule stands beside each: `rules_with_seed_t_upper`, `rules_with_latency_after`, and `break_even_rule` (the
+equal-accuracy rule: not evaluable, or GINO is not faster) for a `break_even_queries` of `null`.
+The decision record itself is unchanged; it always carried `evaluable` and `reason`.
 
 ## 8. Before the approval, on the D5 machine
 

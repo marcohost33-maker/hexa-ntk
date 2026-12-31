@@ -121,3 +121,6 @@ python scripts/run_phase1.py --verify C:\phase1\lauf1
 
 Die Prüfung rechnet Auswahl, Entscheidungen und OOD-Verlust aus den Rohwerten nach. Sie muss auf dem Commit des Laufs geschehen. Erst wenn `problems` leer
 ist, kommen `plan.json`, `ledger.jsonl`, `steps/` und `report_*.json` nach `results/`. Die Gewichte getrennt aufbewahren. Ein H0 wird genauso berichtet wie ein Vorteil.
+
+Vor dem Urteil je Testset `coverage` im Bericht lesen: `compared` heißt verglichen, `not_evaluable` heißt, dass keine Regel vergleichen konnte. Ein H0 mit
+`not_evaluable` ist kein gemessenes "kein Vorteil" und erst recht kein Beleg für Gleichwertigkeit.

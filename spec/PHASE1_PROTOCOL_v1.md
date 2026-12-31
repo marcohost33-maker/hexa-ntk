@@ -539,6 +539,50 @@ The verdict is `advantage` if at least one rule claims, otherwise `H0` (no
 advantage). Each rule's verdict, reason and the numbers it used are returned.
 A verdict names its test set and its `N` and extends to nothing else.
 
+**Coverage, and an H0 without a comparison (amendment 2026-12-31, external
+review of the Phase 1 coverage).** A clarification: no rule, threshold, test
+set or verdict changes, and the preregistration stays a DRAFT.
+
+- *Two kinds of H0.* `H0` says that no rule made a claim. If at least one rule
+  was evaluable, it is an H0 after a comparison: no advantage was measured. If
+  no rule was evaluable, nothing was compared, and the H0 is no finding about
+  GINO. Neither kind shows that GINO and the baseline are equivalent; the rules
+  test for an advantage only. The record keeps the two apart by `evaluable` and
+  `reason` of each rule; the run report repeats them per test set
+  (`spec/PHASE1_RUN_v1.md` section 7d). Whoever reports an `H0` names its kind.
+- *Per rule.* A latency beyond the slowest point of the front makes the
+  equal-runtime rule not evaluable. The equal-accuracy rule remains evaluable
+  if the bound lies in the front's error range; it then compares and cannot
+  claim, because every time of the front is below the latency. "Outside the
+  time range" is therefore not the same as "nothing compared".
+- *Known values are pilot data.* `results/2026-12-30_phase1-design_reach.json`
+  (source 7cece8b) holds, for five lattices and the eight configurations
+  G1-G8 of the D4 grid, the baseline error at GINO's latency. It was measured
+  with random weights, on pilot ids, on a Linux container that is not the D5
+  machine. It serves planning only: none of its values enters a decision or
+  stands in for a value missing in a run.
+- *Coverage is no probability of success.* In that file the latency lies inside
+  the front's time range for 3 of 8 configurations on `id` (G4, G5, G6), 1 of 8
+  on `resolution_ood` `N = 16` (G2) and 8 of 8 on each of `N = 64`, `N = 128`
+  and `composite_ood` `N = 32`: 28 of 40. This counts where the equal-runtime
+  rule can compare, not how often GINO wins. It is one of four runs; the others
+  had 8, 7 and 8 on `id` and 0, 0 and 2 on `N = 16`
+  (`results/2026-12-30_phase1-run_r3_local-gate.log`, part E). G1-G8 are model
+  configurations, not groups of observations, and not independent: G1/G2,
+  G3/G4, G5/G6 and G7/G8 differ in the learning rate only, on which no latency
+  depends. Yet G4 is inside on `id` and G3 is not, G2 on `N = 16` and G1 is not:
+  at the end of the front the scatter of the timing decides.
+- *Missing values stay missing*, with the reason. They are not set to zero, not
+  extrapolated, and not taken from another lattice, test set, configuration or
+  pilot run. `id` and `composite_ood` are two test sets although both have
+  `N = 32`.
+- *Every test set is reported on its own.* A registered run selects one
+  configuration by its validation error and decides for that one alone, once
+  per test set and lattice; there is no pooled verdict. A statement over all
+  eight configurations is not among its results. Whoever makes one, for
+  planning or from an additional measurement, needs eight evaluable comparisons
+  on the lattice in question, and otherwise names the missing ones.
+
 ## 5a. Decision-grade entry from raw errors (amendment 2026-10-21, GPT-6 HEX-P1-01)
 
 `decide_preregistered(test_set, n, errors, sample_ids, seeds, run_manifest,

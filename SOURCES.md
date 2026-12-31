@@ -1483,3 +1483,7 @@
 | 4F253B610A12F6C9 | 2026-12-31 00:14 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
 | FA231BC0C64240A6 | 2026-12-31 00:16 | src/toolkit | tests of the Phase 1 program, synthetic tensors only: test_gino_phase1_run_hex_v3.py |
 | 6994858C0FE5E372 | 2026-12-30 23:24 | src/toolkit | an assertion without a pattern where no refusal is expected: test_gino_phase1_run_hex_v3.py |
+| 348D47FFEBFBFF3B | 2026-12-31 17:30 | spec | amendment 2026-12-31, coverage and an H0 without a comparison: PHASE1_PROTOCOL_v1.md |
+| 27CCF0E783B92000 | 2026-12-31 17:30 | spec | section 7d, coverage per test set in the report: PHASE1_RUN_v1.md |
+| 04C7792CAA30C42F | 2026-12-31 17:42 | src/toolkit | the report tells not evaluable from no advantage measured: phase1_run_hex_v3.py |
+| 40F502513B4E496E | 2026-12-31 17:42 | src/toolkit | tests of the coverage in the report, synthetic numbers only: test_gino_phase1_run_hex_v3.py |

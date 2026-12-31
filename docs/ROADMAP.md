@@ -22,6 +22,14 @@ Status-Konvention: `[x]` erledigt (mit Evidenz) · `[ ]` offen · `[~]` bewusst 
 
 ## Erledigt (verifiziert)
 
+- [x] **"Nicht auswertbar" liest sich im Phase-1-Bericht nicht mehr wie "kein Vorteil gemessen" (2026-12-31).** Anlass: externe
+  Durchsicht der Abdeckung (28 von 40 Zellen in `results/2026-12-30_phase1-design_reach.json`, nachgerechnet, 0 Abweichungen). Neu:
+  `coverage` je Testset im Bericht (`spec/PHASE1_RUN_v1.md` Abschnitt 7d) und die ganze Regel neben jedem `claim = false` und jedem
+  leeren Break-even der Entscheidungsdatei. Der Entscheidungs-Record trug `evaluable` und `reason` schon und ist unveraendert; keine
+  Regel, Schwelle und kein Urteil geaendert, Vorregistrierung weiter DRAFT. Klarstellung in `spec/PHASE1_PROTOCOL_v1.md` Abschnitt 5: G1 bis G8 sind
+  Modellkonfigurationen, je zwei unterscheiden sich nur in der Lernrate; dass auf N = 16 G2 im Zeitbereich liegt und G1 nicht, ist
+  Messstreuung. _Offen:_ Die D5-Tabelle nennt Windows 10.0.26200, der Rechner meldet am 2026-12-31 10.0.26300; der registrierte Lauf
+  wuerde so verweigert. _Evidenz:_ `results/2026-12-31_phase1-coverage_local-gate.log`.
 - [x] **Ein Programm fuehrt Phase 1 aus, von den Daten bis zur Entscheidung (2026-12-30).** `scripts/run_phase1.py`,
   `src/toolkit/phase1_run_hex_v3.py`, Vertrag `spec/PHASE1_RUN_v1.md`. Vorher gab es alle Teile, aber nichts, das sie verband:
   Reihenfolge, "jedes Testset genau einmal", Budget, gescheiterte Laeufe und Fortsetzen nach einem Absturz waren Handarbeit.
