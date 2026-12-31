@@ -443,13 +443,14 @@ class TestRehearsal(_Base):
 
         lost, blind = (True, False), (False, False)
         # Compared and lost: 2 s against 4/3 s at error 0.3. After the drift the latency leaves the front.
-        with patch.object(pp, "seed_t_upper", return_value=0.35):
-            self.assertEqual(decide(0.3, 4.0), ({None}, [("equal_accuracy", *lost)],
-                                                rules(blind, lost), rules(lost, lost)))
-        # Above the coarsest baseline error: the same None and the same False, but nothing was compared.
+        # The second bound lies on the other side of the coarsest baseline error than the registered one.
         with patch.object(pp, "seed_t_upper", return_value=0.6):
+            self.assertEqual(decide(0.3, 4.0), ({None}, [("equal_accuracy", *lost)],
+                                                rules(blind, lost), rules(lost, blind)))
+        # Above the coarsest baseline error: the same None and the same False, but nothing was compared.
+        with patch.object(pp, "seed_t_upper", return_value=0.3):
             self.assertEqual(decide(0.5, 4.0), ({None}, [("equal_accuracy", *blind)],
-                                                rules(blind, blind), rules(lost, blind)))
+                                                rules(blind, blind), rules(lost, lost)))
 
     def test_a_finished_run_is_not_computed_again(self):
         first = self.run_at().execute()
